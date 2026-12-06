@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum EditorNavigation {
-    case open(URL), diagnose(URL), cover(URL), create, close(Int), quit
+    case open(URL), diagnose(URL), diagnoseUUID(URL), cover(URL), create, close(Int), quit
 }
 
 extension WorkspaceStore {
@@ -10,7 +10,7 @@ extension WorkspaceStore {
     var canApplyEdits: Bool { hasPendingEdits && editDraft?.validationError == nil && !busy }
 
     func discardEdits() {
-        guard !busy, let archive else { return }
+        guard !busy, let archive, archive.permitsEditing else { return }
         editDraft = ArchiveEditDraft(archive: archive); status = .localized("Entwurf verworfen · NUP unverändert.")
     }
     func restoreStagedFiles(_ indices: Set<Int>) { editDraft?.restoreFiles(indices) }
@@ -40,7 +40,7 @@ extension WorkspaceStore {
         if !deferNavigation(.quit) { NSApp.terminate(nil) }
     }
     func saveDraftAs() {
-        guard !busy, let archive, editDraft?.validationError == nil,
+        guard !busy, let archive, archive.permitsEditing, editDraft?.validationError == nil,
               let target = FilePanels.save(name: archive.url.deletingPathExtension().lastPathComponent + L10n.text("-bearbeitet.nup"), title: L10n.text("Gesamten Entwurf als neue NUP speichern")) else { return }
         applyEdits(destination: target)
     }
@@ -61,6 +61,7 @@ extension WorkspaceStore {
         switch action {
         case .open(let url): open(url)
         case .diagnose(let url): diagnose(url)
+        case .diagnoseUUID(let url): diagnose(url, uuidOnly: true)
         case .cover(let url): requestLibraryCover(url)
         case .create: pack()
         case .close(let number): NSApp.windows.first { $0.windowNumber == number }?.performClose(nil)

@@ -13,6 +13,8 @@ struct NUPArchive: Sendable {
     let header: Data
     let toc: Data
     let revision: FileRevision
+    let hasCanonicalUUID: Bool
+    let hasCanonicalLayout: Bool
     let permitsEditing: Bool
     let romfsRepairs: [ArchiveROMFSRepair]
     private var nodeParents: [Int] = []
@@ -21,7 +23,6 @@ struct NUPArchive: Sendable {
     init(url: URL, context: JobContext = JobContext(), recoverPendingMetadata: Bool = true,
          validation: ArchiveValidation = .strict, repairLayout: ArchiveRepairLayout? = nil) throws {
         self.url = url
-        permitsEditing = validation == .strict && repairLayout == nil
         try require(repairLayout == nil || !recoverPendingMetadata, L10n.text("Eine Reparaturvorschau darf keine Wiederherstellung auslösen."))
         if recoverPendingMetadata {
             try ArchiveRepairJournal.recoverIfNeeded(url: url)
@@ -37,18 +38,27 @@ struct NUPArchive: Sendable {
         try require(header.count == 128, L10n.text("Ungültige Headergröße."))
         try require(try header.bytes(0, 4) == Data([78, 85, 80, 1]), L10n.text("Keine unterstützte NUP-v1-Datei."))
         let headerSize = try header.uint(4, 2)
+        let declaredSize = try header.uint(64, 8)
         try require(headerSize >= 128 && header.uint(6, 2) >= 1, L10n.text("Ungültiger NUP-Header."))
-        try require(try header.uint(64, 8) == fileSize, L10n.text("Containergröße stimmt nicht mit der Datei überein."))
         try require(try header.uint(76, 4) == 0 && header.isZero(96, 32), L10n.text("Unbekannte Header-Flags oder reservierte Felder."))
         let tocOffset = try header.uint(8, 8)
         let tocSize = try header.uint(16, 8)
-        try require(tocOffset == headerSize, L10n.text("Ungültiger TOC-Offset."))
         try bounded(tocOffset, tocSize, by: fileSize)
         // Explicit resource limits avoid allocations controlled by malformed input.
         try require(tocSize <= 256 * 1024 * 1024, L10n.text("Inhaltsverzeichnis überschreitet das Limit von 256 MB."))
         blobOffset = try header.uint(56, 8)
-        try require(blobOffset % 16 == 0 && blobOffset >= tocOffset + tocSize && blobOffset <= fileSize,
+        // Some streaming LZ4B producers append the TOC, leave blob_offset at
+        // EOF and retain the original uncompressed container size. Accept only
+        // this bounded layout for reading; never use it for normal editing.
+        let trailingTOC = validation != .strict && repairLayout == nil && headerSize == 128 &&
+            tocOffset > headerSize && tocOffset % 16 == 0 && tocOffset + tocSize == fileSize &&
+            blobOffset == fileSize && declaredSize >= fileSize
+        hasCanonicalLayout = !trailingTOC
+        try require(declaredSize == fileSize || trailingTOC, L10n.text("Containergröße stimmt nicht mit der Datei überein."))
+        try require(tocOffset == headerSize || trailingTOC, L10n.text("Ungültiger TOC-Offset."))
+        try require(trailingTOC || (blobOffset % 16 == 0 && blobOffset >= tocOffset + tocSize && blobOffset <= fileSize),
                     L10n.text("Ungültiger Blob-Bereich."))
+        let dataLimit = trailingTOC ? tocOffset : fileSize
         try context.check()
         toc = try repairLayout?.toc ?? readRange(input, offset: tocOffset, count: integer(tocSize))
         try require(UInt64(toc.count) == tocSize, L10n.text("TOC-Größe stimmt nicht überein."))
@@ -113,8 +123,8 @@ struct NUPArchive: Sendable {
             if package.metaSize > 0 {
                 // SPEC §3.1/§5 gives metadata an absolute offset, independently
                 // of the file-extents blob. It may occupy the post-TOC gap.
-                try require(package.metaOffset >= tocOffset + tocSize, L10n.text("Metadaten überlappen den Header oder die TOC."))
-                try bounded(package.metaOffset, UInt64(package.metaSize), by: fileSize)
+                try require(package.metaOffset >= (trailingTOC ? headerSize : tocOffset + tocSize), L10n.text("Metadaten überlappen den Header oder die TOC."))
+                try bounded(package.metaOffset, UInt64(package.metaSize), by: dataLimit)
                 package.metadata = try MetadataCodec.parse(readRange(input, offset: package.metaOffset, count: package.metaSize))
             } else {
                 try require(package.metaOffset == 0, L10n.text("Leere Metadaten mit ungültigem Offset."))
@@ -157,14 +167,14 @@ struct NUPArchive: Sendable {
                                offset: try toc.uint(position + 16, 8), storedSize: try toc.uint(position + 24, 8),
                                hash: try toc.bytes(position + 32, 32), codec: UInt8(try toc.uint(position + 64, 1)))
             try safeName(file.name)
-            try require(file.codec <= 1, L10n.text("Unbekannter Kompressionscodec."))
+            try require(file.codec <= 2, L10n.text("Unbekannter Kompressionscodec."))
             try require(try toc.isZero(position + 65, 15), L10n.text("Unbekannte Codec-Flags oder reservierte Felder."))
             if file.size == 0 {
                 try require(file.offset == 0 && file.storedSize == 0 && file.codec == 0, L10n.text("Ungültige leere Datei."))
             } else {
-                try require(file.offset >= blobOffset && file.offset % 16 == 0 && file.storedSize > 0,
+                try require(file.offset >= (trailingTOC ? headerSize : blobOffset) && file.offset % 16 == 0 && file.storedSize > 0,
                             L10n.text("Ungültiger Dateibereich."))
-                try bounded(file.offset, file.storedSize, by: fileSize)
+                try bounded(file.offset, file.storedSize, by: dataLimit)
             }
             try require(file.codec != 0 || file.storedSize == file.size, L10n.text("Falsche Größe einer unkomprimierten Datei."))
             parsedFiles.append(file)
@@ -174,21 +184,23 @@ struct NUPArchive: Sendable {
         directories = parsedDirectories
         files = parsedFiles
         uuid = try header.bytes(80, 16)
-        try validateGraph(context: context, validation: validation)
-        try validateRegions(context: context)
         var identity = Data()
         for package in packages {
             identity.appendLE(package.titleID, width: 8)
             identity.appendLE(UInt64(package.version), width: 4)
             identity.append(package.kind)
         }
+        hasCanonicalUUID = Data(identity.sha256.prefix(16)) == uuid
+        permitsEditing = validation != .packageDiagnosis && repairLayout == nil && hasCanonicalUUID && hasCanonicalLayout
+        try validateGraph(context: context, validation: validation)
+        try validateRegions(context: context)
         if validation == .strict {
-            try require(Data(identity.sha256.prefix(16)) == uuid, L10n.text("Paket-UUID stimmt nicht überein."))
+            try require(hasCanonicalUUID, L10n.text("Paket-UUID stimmt nicht überein."))
         }
     }
 
     private mutating func validateGraph(context: JobContext, validation: ArchiveValidation) throws {
-        if validation == .strict {
+        if validation != .packageDiagnosis {
             try require(packages.filter { $0.kind == 0 }.count <= 1, L10n.text("Mehrere Basispakete sind nicht zulässig."))
         }
         let hasBase = packages.contains { $0.kind == 0 }
@@ -196,7 +208,7 @@ struct NUPArchive: Sendable {
         nodePackages = Array(repeating: -1, count: nodeParents.count)
         var visitedCount = 0
         for package in packages {
-            if package.kind == 1 && validation == .strict {
+            if package.kind == 1 && validation != .packageDiagnosis {
                 try require(hasBase || package.flags & 1 == 1, L10n.text("Update ohne Basis benötigt das Standalone-Flag."))
             }
             var stack: [(Int, Int)] = [(package.root, 0)]
@@ -299,7 +311,8 @@ struct NUPArchive: Sendable {
     }
 
     func verify(deep: Bool, context: JobContext) throws {
-        let current = try NUPArchive(url: url, context: context)
+        let current = try NUPArchive(url: url, context: context,
+                                    validation: hasCanonicalUUID && hasCanonicalLayout ? .strict : .browsing)
         try require(current.header == header && current.toc == toc, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
         guard deep else { return }
         let input = try regularFile(url)

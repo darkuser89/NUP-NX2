@@ -1,6 +1,6 @@
 import Foundation
 
-enum ArchiveValidation: Sendable { case strict, packageDiagnosis }
+enum ArchiveValidation: Sendable { case strict, browsing, packageDiagnosis }
 
 /// Only repair diagnostics/journal replay use an in-memory layout. The parser
 /// still validates its hash, all bounds, trees, metadata and data regions.

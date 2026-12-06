@@ -21,6 +21,10 @@ struct ArchiveView: View {
     }
 
     private var package: NUPPackage { archive.packages[min(store.packageIndex, archive.packages.count - 1)] }
+    private var icon: Data? {
+        if let draft = store.editDraft?.packages[package.id] { return draft.icon }
+        return package.metadata[3]
+    }
     private var destination: ArchiveFileLocation {
         if selection.count == 1, let id = selection.first,
            let pending = store.editDraft?.additions.first(where: { $0.nodeID == id }),
@@ -94,13 +98,29 @@ struct ArchiveView: View {
     }
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if !archive.hasCanonicalLayout {
+                HStack(spacing: 12) {
+                    Label(language.text("Nur Lesen · Abweichender Containeraufbau. Prüfen und Entpacken sind verfügbar."), systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange)
+                    Spacer()
+                    Button(language.text("Containeraufbau reparieren …")) { store.diagnose(archive.url) }.disabled(store.busy)
+                }
+            } else if !archive.hasCanonicalUUID {
+                HStack(spacing: 12) {
+                    Label(language.text("Nur Lesen · Die Paket-UUID weicht ab. Prüfen und Entpacken sind verfügbar."), systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange)
+                    Spacer()
+                    Button(language.text("UUID reparieren …")) { store.diagnose(archive.url, uuidOnly: true) }
+                        .disabled(store.busy)
+                }
+            }
             if store.library != nil {
                 Button { store.section = .library } label: { Label(language.text("Zur Bibliothek"), systemImage: "folder") }
                     .buttonStyle(.borderless).font(.caption)
             }
             HStack(alignment: .top, spacing: 14) {
                 Group {
-                    if let data = store.editDraft?.packages[package.id].icon, let image = NSImage(data: data) {
+                    if let data = icon, let image = NSImage(data: data) {
                         Image(nsImage: image).resizable().scaledToFit()
                     } else { Image(systemName: "shippingbox.fill").resizable().scaledToFit().padding(12).foregroundStyle(.tint) }
                 }.frame(width: 64, height: 64).background(.quaternary, in: RoundedRectangle(cornerRadius: 13)).clipShape(RoundedRectangle(cornerRadius: 13))
@@ -146,14 +166,14 @@ struct ArchiveView: View {
                 }
                 Button { store.addFiles(directory: destination.directory) } label: {
                     Label(language.text("Dateien hinzufügen …"), systemImage: "plus")
-                }
+                }.disabled(!archive.permitsEditing)
                 Button {
                     pendingRemoval = selectedFiles.subtracting(store.editDraft?.removals ?? [])
                     pendingNewRemoval = Set(selection.filter { $0 < 0 })
                     confirmRemoval = true
                 } label: {
                     Label(language.text("Dateien entfernen …"), systemImage: "trash")
-                }.disabled(selectedFiles.subtracting(store.editDraft?.removals ?? []).isEmpty && !selection.contains(where: { $0 < 0 }))
+                }.disabled(!archive.permitsEditing || (selectedFiles.subtracting(store.editDraft?.removals ?? []).isEmpty && !selection.contains(where: { $0 < 0 })))
                 if !selectedFiles.intersection(store.editDraft?.removals ?? []).isEmpty {
                     Button(language.text("Entfernen zurücknehmen")) { store.restoreStagedFiles(selectedFiles) }
                 }
@@ -182,7 +202,7 @@ struct ArchiveView: View {
                     Text(size(node.storedSize)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }.width(100)
                 TableColumn(language.text("Codec")) { node in
-                    Text(node.id < 0 ? language.text("Neu") : (node.codec.map { $0 == 0 ? "RAW" : "ZSTD" } ?? "—"))
+                    Text(node.id < 0 ? language.text("Neu") : (node.codec.map { ["RAW", "ZSTD", "LZ4"][Int($0)] } ?? "—"))
                         .font(.system(size: 10, design: .monospaced))
                 }.width(54)
             }.padding(.horizontal, 16)

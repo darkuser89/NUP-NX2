@@ -1,0 +1,244 @@
+import XCTest
+@testable import NUPStudio
+
+extension NUPCoreTests {
+    // Independent raw LZ4 fixture: one literal A, a 4090-byte overlapping
+    // match (distance 1), then the required five final literals BCDEF.
+    private var lz4PlainBlock: Data { Data(repeating: 65, count: 4091) + Data("BCDEF".utf8) }
+    private var lz4CompressedBlock: Data {
+        Data([0x1f, 65, 1, 0] + [UInt8](repeating: 255, count: 15) + [246, 0x50, 66, 67, 68, 69, 70])
+    }
+
+    private func lz4Extent(_ blocks: [Data], shift: UInt64 = 12) -> Data {
+        var data = Data("LZ4B".utf8)
+        data.appendLE(shift, width: 4)
+        data.appendLE(UInt64(blocks.count), width: 4)
+        data.appendLE(0, width: 4)
+        var offset = UInt64(16 + (blocks.count + 1) * 8)
+        data.appendLE(offset, width: 8)
+        for block in blocks { offset += UInt64(block.count); data.appendLE(offset, width: 8) }
+        for block in blocks { data.append(block) }
+        return data
+    }
+
+    private func consumeLZ4(_ extent: Data, plain: Data, hash: Data? = nil,
+                            context: JobContext = JobContext(), sink: (Data) throws -> Void = { _ in }) throws {
+        let url = try write(UUID().uuidString + ".bin", extent)
+        let input = try regularFile(url); defer { try? input.close() }
+        let file = NUPFile(name: "lz4.bin", size: UInt64(plain.count), offset: 0,
+                           storedSize: UInt64(extent.count), hash: hash ?? plain.sha256, codec: 2)
+        try StreamCodec.consume(file, input: input, context: context, sink: sink)
+    }
+
+    func testLZ4BOpenVerifyExtractAndMetadataPreserveExtents() throws {
+        let plain = lz4PlainBlock + Data("tail".utf8)
+        let extent = lz4Extent([lz4CompressedBlock, Data("tail".utf8)])
+        try write("lz4-dump/romfs/lz4.bin", plain)
+        let url = root.appendingPathComponent("lz4.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("lz4-dump"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        let initial = try NUPArchive(url: url)
+        var bytes = try Data(contentsOf: url), toc = initial.toc
+        while bytes.count % 16 != 0 { bytes.append(0) }
+        let offset = bytes.count
+        bytes.append(extent)
+        let position = 48 + initial.packages.count * 64 + initial.directories.count * 24
+        toc.put(UInt64(offset), at: position + 16, width: 8)
+        toc.put(UInt64(extent.count), at: position + 24, width: 8)
+        toc.put(2, at: position + 64, width: 1)
+        bytes.put(toc, at: 128); bytes.put(toc.sha256, at: 24)
+        bytes.put(UInt64(bytes.count), at: 64, width: 8)
+        try bytes.write(to: url)
+
+        let archive = try NUPArchive(url: url)
+        XCTAssertEqual(archive.files[0].codec, 2)
+        try archive.verify(deep: true, context: JobContext())
+        let destination = root.appendingPathComponent("lz4-extracted")
+        try archive.extract(package: 0, subtree: nil, destination: destination, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("romfs/lz4.bin")), plain)
+        let edited = root.appendingPathComponent("lz4-edited.nup")
+        try archive.saveMetadata(package: 0, changes: MetadataEdit(name: "LZ4", publisher: "", displayVersion: "", icon: nil),
+                                 profile: .specification, destination: edited, context: JobContext())
+        let updated = try NUPArchive(url: edited)
+        XCTAssertEqual(updated.files[0].codec, 2)
+        XCTAssertEqual(updated.files[0].offset, archive.files[0].offset)
+        try updated.verify(deep: true, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+    }
+
+    func testLZ4BRejectsMalformedHeadersTablesAndBlocks() throws {
+        let plain = lz4PlainBlock + Data("tail".utf8)
+        let valid = lz4Extent([lz4CompressedBlock, Data("tail".utf8)])
+        // Header, shift bounds, count, flags, first offset, monotonicity,
+        // extent bounds, oversized block and extra trailing bytes.
+        let mutations: [(Int, UInt64, Int)] = [
+            (0, 0, 1), (4, 11, 4), (4, 17, 4), (8, 1, 4), (8, UInt64(UInt32.max), 4),
+            (12, 1, 4), (16, 39, 8), (24, 40, 8), (24, UInt64(valid.count + 1), 8),
+            (32, UInt64(valid.count - 1), 8), (40, 0, 4)
+        ]
+        for (offset, value, width) in mutations {
+            var damaged = valid; damaged.put(value, at: offset, width: width)
+            XCTAssertThrowsError(try consumeLZ4(damaged, plain: plain), "offset \(offset), value \(value)")
+        }
+        XCTAssertThrowsError(try consumeLZ4(valid + Data([0]), plain: plain))
+        XCTAssertThrowsError(try consumeLZ4(Data(valid.prefix(15)), plain: plain))
+        XCTAssertThrowsError(try consumeLZ4(Data(valid.dropLast()), plain: plain))
+        XCTAssertThrowsError(try consumeLZ4(valid, plain: plain, hash: Data(count: 32)))
+        // Apple's buffer API returns capacity for truncated output: the decoder
+        // must reserve a sentinel byte to detect this oversized expansion.
+        XCTAssertThrowsError(try consumeLZ4(lz4Extent([lz4CompressedBlock]), plain: Data(lz4PlainBlock.dropLast())))
+        XCTAssertThrowsError(try consumeLZ4(lz4Extent([]), plain: Data()))
+    }
+
+    func testLZ4BChecksRawBlocksAndCancellation() throws {
+        let plain = lz4PlainBlock + Data("tail".utf8)
+        let extent = lz4Extent([lz4PlainBlock, Data("tail".utf8)])
+        var decoded = Data()
+        try consumeLZ4(extent, plain: plain) { decoded.append($0) }
+        XCTAssertEqual(decoded, plain)
+        let context = JobContext()
+        XCTAssertThrowsError(try consumeLZ4(extent, plain: plain, context: context) { _ in context.cancel() }) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+    }
+
+    func testLZ4BPagesLargeOffsetTables() throws {
+        let blocks = [Data](repeating: lz4CompressedBlock, count: 8193)
+        var plain = Data()
+        for _ in blocks { plain.append(lz4PlainBlock) }
+        var size = 0
+        try consumeLZ4(lz4Extent(blocks), plain: plain) { size += $0.count }
+        XCTAssertEqual(size, plain.count)
+        var damaged = lz4Extent(blocks)
+        damaged.put(0, at: 16 + 8192 * 8, width: 8)
+        XCTAssertThrowsError(try consumeLZ4(damaged, plain: plain))
+    }
+
+    private func noncanonicalUUIDFixture() throws -> URL {
+        var options = PackOptions(); options.name = "UUID compatibility"
+        let source = try fixture()
+        var npdm = Data(count: 192)
+        npdm.put(Data("META".utf8), at: 0)
+        npdm.put(128, at: 0x70, width: 4); npdm.put(64, at: 0x74, width: 4)
+        npdm.put(Data("ACI0".utf8), at: 128); npdm.put(0x040074A01BF12000, at: 144, width: 8)
+        try write("dump/base/exefs/main.npdm", npdm)
+        let url = root.appendingPathComponent("uuid.nup")
+        try NUPWriter.pack(source: source, destination: url, options: options, context: JobContext())
+        let archive = try NUPArchive(url: url)
+        let handle = try regularFile(archive.url, writable: true)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: 80)
+        try handle.write(contentsOf: Data(repeating: 0x42, count: 16))
+        return archive.url
+    }
+
+    func testBrowsingNoncanonicalUUIDAllowsVerifiedReadsButRejectsWrites() throws {
+        let url = try noncanonicalUUIDFixture(), before = try Data(contentsOf: url)
+        XCTAssertThrowsError(try NUPArchive(url: url))
+        let archive = try NUPArchive(url: url, validation: .browsing)
+        XCTAssertFalse(archive.hasCanonicalUUID); XCTAssertFalse(archive.permitsEditing)
+        try archive.verify(deep: true, context: JobContext())
+        let metadata = try LibraryMetadataReader.read(url, context: JobContext())
+        XCTAssertEqual(metadata.item.title, "UUID compatibility")
+        let target = root.appendingPathComponent("uuid-extracted")
+        try archive.extract(package: 0, subtree: nil, destination: target, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/large.bin")),
+                       Data(repeating: 65, count: 3 * 1024 * 1024 + 133))
+        let copy = root.appendingPathComponent("uuid-edit.nup")
+        XCTAssertThrowsError(try archive.saveMetadata(package: 0,
+            changes: MetadataEdit(name: "Blocked", publisher: "", displayVersion: "", icon: nil),
+            profile: .specification, destination: copy, context: JobContext()))
+        XCTAssertFalse(fm.fileExists(atPath: copy.path))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
+    func testBrowsingKeepsCodecAndPackageStructureValidation() throws {
+        let archive = try packed()
+        let fileStart = 48 + archive.packages.count * 64 + archive.directories.count * 24
+        let unknownCodec = try mutate(archive) { $0.put(99, at: fileStart + 64, width: 1) }
+        XCTAssertThrowsError(try NUPArchive(url: unknownCodec, validation: .browsing))
+        let duplicateBase = try mutate(archive) { $0.put(0, at: 48 + 64 + 24, width: 1) }
+        XCTAssertThrowsError(try NUPArchive(url: duplicateBase, validation: .browsing))
+        let missingStandalone = try mutate(archive) { $0.put(2, at: 48 + 24, width: 1) }
+        XCTAssertThrowsError(try NUPArchive(url: missingStandalone, validation: .browsing))
+        let valid = try NUPArchive(url: archive.url, validation: .browsing)
+        XCTAssertTrue(valid.hasCanonicalUUID); XCTAssertTrue(valid.permitsEditing)
+    }
+
+    @MainActor func testWorkspaceOpensNoncanonicalUUIDReadOnlyAndEnablesEditingAfterRepair() async throws {
+        let url = try noncanonicalUUIDFixture(), before = try Data(contentsOf: url)
+        let suite = "NUPUUIDBrowsing-\(UUID().uuidString)", preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: preferences)
+        func finish() async throws {
+            let deadline = Date().addingTimeInterval(10)
+            while store.busy {
+                if Date() > deadline { throw NUPError("UUID browsing did not finish") }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        store.open(url); try await finish()
+        XCTAssertEqual(store.archive?.url, url); XCTAssertNil(store.error); XCTAssertNil(store.repairReport)
+        XCTAssertFalse(try XCTUnwrap(store.archive).permitsEditing)
+        XCTAssertNil(store.editDraft); XCTAssertFalse(store.canApplyEdits)
+        store.discardEdits()
+        store.editFiles(directory: 0, removing: [0])
+        store.save(changes: MetadataEdit(name: "Blocked", publisher: "", displayVersion: "", icon: nil))
+        XCTAssertNil(store.editDraft); XCTAssertEqual(try Data(contentsOf: url), before)
+        store.diagnose(url, uuidOnly: true); try await finish()
+        let report = try XCTUnwrap(store.repairReport)
+        XCTAssertTrue(report.uuidOnly); XCTAssertEqual(report.repairTargets, [.uuid])
+        XCTAssertTrue(report.canRepair); XCTAssertTrue(report.uuidChanged)
+        store.repair(report, selection: [.uuid]); try await finish()
+        XCTAssertNil(store.error); XCTAssertNil(store.repairReport)
+        XCTAssertTrue(try XCTUnwrap(store.archive).permitsEditing)
+        XCTAssertNotNil(store.editDraft)
+        try store.archive?.verify(deep: true, context: JobContext())
+    }
+
+    func testFocusedUUIDRepairChangesOnlyUUIDAndDoesNotInterpretPackageEvidence() throws {
+        // The ordinary fixture intentionally has a minimal, non-META NPDM.
+        // UUID repair derives a field from the validated TOC without changing
+        // or guessing any package identity based on embedded program metadata.
+        let initial = try packed()
+        var before = try Data(contentsOf: initial.url)
+        before.put(Data(repeating: 0x42, count: 16), at: 80)
+        try before.write(to: initial.url)
+        XCTAssertFalse(try ArchiveDiagnosis.inspect(initial.url).blockers.isEmpty)
+        let report = try ArchiveDiagnosis.inspectUUID(initial.url)
+        XCTAssertTrue(report.uuidOnly); XCTAssertTrue(report.canRepair)
+        XCTAssertEqual(report.repairTargets, [.uuid]); XCTAssertTrue(report.packages.isEmpty)
+        XCTAssertEqual(report.proposed?.toc, initial.toc)
+        XCTAssertEqual(try Data(contentsOf: initial.url), before)
+        let source = try XCTUnwrap(report.source)
+        let repaired = try ArchiveRepair.apply(report, selection: [.uuid])
+        var expected = before; expected.put(initial.uuid, at: 80)
+        XCTAssertEqual(try Data(contentsOf: initial.url), expected)
+        XCTAssertEqual(repaired.revision.inode, source.revision.inode)
+        XCTAssertTrue(repaired.hasCanonicalUUID); XCTAssertTrue(repaired.permitsEditing)
+        try repaired.verify(deep: true, context: JobContext())
+        let healthy = try ArchiveDiagnosis.inspectUUID(initial.url)
+        XCTAssertFalse(healthy.canRepair); XCTAssertTrue(healthy.repairTargets.isEmpty)
+        XCTAssertThrowsError(try ArchiveRepair.apply(healthy))
+    }
+
+    func testFocusedUUIDRepairRollsBackCancellationAndRefusesStalePreview() throws {
+        let url = try noncanonicalUUIDFixture(), before = try Data(contentsOf: url)
+        for phase in [0.8, 0.9] {
+            let report = try ArchiveDiagnosis.inspectUUID(url)
+            final class Box: @unchecked Sendable { var context: JobContext? }
+            let box = Box()
+            let cancelAt = phase == 0.8 ? L10n.text("Reparaturdatensätze korrigiert …") : L10n.text("Prüfe reparierte NUP …")
+            box.context = JobContext { _, message in if message.text(in: L10n.language) == cancelAt { box.context?.cancel() } }
+            defer { box.context = nil }
+            XCTAssertThrowsError(try ArchiveRepair.apply(report, context: box.context!)) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertEqual(try Data(contentsOf: url), before)
+            XCTAssertFalse(fm.fileExists(atPath: ArchiveRepairJournal.journals(for: url).pending.path))
+        }
+        let report = try ArchiveDiagnosis.inspectUUID(url)
+        var changed = before; changed.put(Data(repeating: 0x43, count: 16), at: 80)
+        try changed.write(to: url)
+        XCTAssertThrowsError(try ArchiveRepair.apply(report))
+        XCTAssertEqual(try Data(contentsOf: url), changed)
+    }
+}

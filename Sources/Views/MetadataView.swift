@@ -6,11 +6,13 @@ struct MetadataView: View {
     let package: NUPPackage
 
     var body: some View {
-        if let draft = store.editDraft?.packages[package.id] {
+        if let draft = store.editDraft?.packages[package.id] ?? store.archive.map({ _ in ArchivePackageDraft(package) }) {
             Form {
                 Section {
                     LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
-                    Text(language.text("Änderungen werden vorgemerkt und erst mit Übernehmen gespeichert."))
+                    Text(store.archive?.permitsEditing == true
+                         ? language.text("Änderungen werden vorgemerkt und erst mit Übernehmen gespeichert.")
+                         : language.text("Metadaten sind in diesem Nur-Lesen-Modus schreibgeschützt."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section(language.text("Anwendungsdaten")) {
@@ -56,7 +58,7 @@ struct MetadataView: View {
                     LabeledContent(language.text("Interne Version"), value: String(package.version))
                 }
                 if let error = draft.validationError { Text(error).font(.caption).foregroundStyle(.red) }
-            }.formStyle(.grouped).textFieldStyle(.roundedBorder).disabled(store.busy)
+            }.formStyle(.grouped).textFieldStyle(.roundedBorder).disabled(store.busy || store.archive?.permitsEditing != true)
         }
     }
 

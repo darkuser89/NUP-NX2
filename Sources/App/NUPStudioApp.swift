@@ -43,7 +43,7 @@ struct NUPStudioApp: App {
             CommandGroup(replacing: .saveItem) {
                 Button(language.text("Übernehmen")) { store.applyEdits() }.keyboardShortcut("s").disabled(!store.canApplyEdits)
                 Button(language.text("Speichern unter …"), action: store.saveDraftAs).keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(store.archive == nil || store.busy || store.editDraft?.validationError != nil)
+                    .disabled(store.editDraft == nil || store.busy || store.editDraft?.validationError != nil)
             }
             CommandGroup(after: .saveItem) {
                 Button(language.text("Fenster schließen")) { store.requestWindowClose() }.keyboardShortcut("w")

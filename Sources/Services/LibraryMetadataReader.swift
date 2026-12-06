@@ -6,7 +6,7 @@ enum LibraryMetadataReader {
     static func read(_ url: URL, context: JobContext) throws -> LibraryMetadataResult {
         try context.check()
         // Library previews never recover journals or write to the user's NUP.
-        let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
+        let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
         try context.check()
         let result = metadata(from: archive.packages)
         try archive.revision.requireCurrent(at: url)

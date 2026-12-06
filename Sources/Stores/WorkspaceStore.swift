@@ -155,7 +155,13 @@ final class WorkspaceStore: ObservableObject {
         section = .archive
         perform(.localized("Container öffnen")) { context in
             do {
-                let archive = try NUPArchive(url: url, context: context)
+                let archive = try NUPArchive(url: url, context: context, validation: .browsing)
+                if !archive.hasCanonicalLayout {
+                    return JobResult(message: .localized("Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden."), archive: archive)
+                }
+                if !archive.hasCanonicalUUID {
+                    return JobResult(message: .localized("Nur Lesen · Paket-UUID weicht ab. Inhalte können geprüft und entpackt werden."), archive: archive)
+                }
                 return JobResult(message: .localized("\(String(describing: archive.packages.count)) Pakete · Struktur und TOC-Hash geprüft"), archive: archive)
             } catch is CancellationError { throw CancellationError() }
             catch {
@@ -168,12 +174,12 @@ final class WorkspaceStore: ObservableObject {
         guard !busy, let url = FilePanels.archive() else { return }
         diagnose(url)
     }
-    func diagnose(_ url: URL) {
+    func diagnose(_ url: URL, uuidOnly: Bool = false) {
         guard !busy else { return }
-        if deferNavigation(.diagnose(url)) { return }
+        if deferNavigation(uuidOnly ? .diagnoseUUID(url) : .diagnose(url)) { return }
         repairError = nil
         perform(.localized("NUP diagnostizieren")) { context in
-            let report = try ArchiveDiagnosis.inspect(url, context: context)
+            let report = try uuidOnly ? ArchiveDiagnosis.inspectUUID(url, context: context) : ArchiveDiagnosis.inspect(url, context: context)
             return JobResult(message: .localized("Diagnose abgeschlossen · Datei unverändert."), repairReport: report)
         }
     }
@@ -186,6 +192,14 @@ final class WorkspaceStore: ObservableObject {
         repairError = nil
         perform(.localized("NUP direkt reparieren"), reportFailure: { [weak self] in self?.repairError = $0 }) { context in
             let archive = try ArchiveRepair.apply(report, selection: selection, context: context)
+            if report.layoutPlan != nil {
+                return JobResult(message: .localized("Containeraufbau repariert · Bearbeitung freigeschaltet. Vorhandene Spieldaten erhalten."),
+                                 archive: archive, reveal: archive.url, repaired: true)
+            }
+            if report.uuidOnly {
+                return JobResult(message: .localized("UUID repariert · Container wieder zur Bearbeitung geöffnet. Dateiinhalte unverändert."),
+                                 archive: archive, reveal: archive.url, repaired: true)
+            }
             return JobResult(message: .localized("Ausgewählte Korrekturen gespeichert · Struktur, TOC-Hash und UUID geprüft. Dateiinhalte unverändert; gemeldete Inhaltsfehler bleiben bestehen."),
                              archive: archive, reveal: archive.url, repaired: true)
         }
@@ -312,6 +326,7 @@ final class WorkspaceStore: ObservableObject {
         if archive?.url.standardizedFileURL != url.standardizedFileURL && deferNavigation(.cover(url)) { return }
         libraryCoverError = nil
         if let archive, archive.url.standardizedFileURL == url.standardizedFileURL {
+            guard archive.permitsEditing else { diagnose(url); return }
             libraryCoverDraft = LibraryCoverDraft(archive: archive, packageIndex: archive.packages.first(where: { $0.kind == 0 })?.id ?? 0)
             return
         }
@@ -355,7 +370,7 @@ final class WorkspaceStore: ObservableObject {
                     // Prepare the first immutable tree off the main thread; later view updates reuse it.
                     if let opened = result.archive {
                         _ = opened.browserNodes(package: 0)
-                        result.editDraft = ArchiveEditDraft(archive: opened)
+                        result.editDraft = opened.permitsEditing ? ArchiveEditDraft(archive: opened) : nil
                     }
                     return result
                 }.value
@@ -374,7 +389,7 @@ final class WorkspaceStore: ObservableObject {
                     lastInspection = nil
                     let sameFile = archive?.url.standardizedFileURL == opened.url.standardizedFileURL
                     archive = opened
-                    editDraft = result.editDraft ?? ArchiveEditDraft(archive: opened)
+                    editDraft = result.editDraft
                     library = library?.updatingFile(opened)
                     packageIndex = sameFile ? min(packageIndex, opened.packages.count - 1) : 0
                     section = .archive

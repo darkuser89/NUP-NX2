@@ -15,13 +15,22 @@ struct ArchiveRepairView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label(language.text("NUP prüfen und reparieren"), systemImage: "checkmark.shield").font(.title2.bold())
+            Label(report.layoutPlan != nil ? language.text("Containeraufbau reparieren") : (report.uuidOnly ? language.text("UUID reparieren") : language.text("NUP prüfen und reparieren")), systemImage: "checkmark.shield").font(.title2.bold())
             Text(report.url.lastPathComponent).font(.headline).textSelection(.enabled)
             Text(report.url.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     summary
+                    if let plan = report.layoutPlan, let source = report.source {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(language.text("Containeraufbau korrigieren")).font(.headline)
+                            Text(language.text("Das Inhaltsverzeichnis wird an den Dateianfang gesetzt. Größenangaben und Datenverweise werden korrigiert; vorhandene Inhalte bleiben erhalten."))
+                            LabeledContent(language.text("Zu verschiebende Daten"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: plan.moves.reduce(UInt64(0)) { $0 + $1.source.count }), countStyle: .file))
+                            LabeledContent(language.text("Zusätzlicher Platz für Daten"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: ((try? plan.header.uint(64, 8)) ?? source.fileSize) - source.fileSize), countStyle: .file))
+                            LabeledContent(language.text("Temporäres Rücknahmeprotokoll"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: 208 + plan.prefixSize + UInt64(source.toc.count + plan.toc.count)), countStyle: .file))
+                        }.font(.callout)
+                    }
                     if let check = report.fileCheck, check.failed > 0 {
                         ArchiveFileFailuresView(store: store, report: report, check: check)
                         Divider()
@@ -56,8 +65,19 @@ struct ArchiveRepairView: View {
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                     }
-                    if report.repairTargets.contains(.uuid) { repairToggle(language.text("Abweichende Container-UUID korrigieren"), target: .uuid) }
-                    if !report.repairTargets.isEmpty {
+                    if report.repairTargets.contains(.uuid), let source = report.source {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if report.uuidOnly { Text(language.text("Abweichende Container-UUID korrigieren")).font(.headline) }
+                            else { repairToggle(language.text("Abweichende Container-UUID korrigieren"), target: .uuid) }
+                            LabeledContent(language.text("Gespeicherte UUID"), value: source.uuid.hex)
+                            if let proposed = report.proposed, let uuid = try? proposed.header.bytes(80, 16) {
+                                LabeledContent(language.text("Berechnete UUID"), value: uuid.hex)
+                            }
+                            Text(language.text("Die berechnete UUID ergibt sich aus den vorhandenen Paketangaben."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.font(.callout.monospaced()).textSelection(.enabled)
+                    }
+                    if report.layoutPlan == nil && !report.uuidOnly && !report.repairTargets.isEmpty {
                         Text(language.text("Zugehörige Prüfsummen und die UUID werden passend zur Auswahl aktualisiert. Abhängige Strukturfehler müssen gemeinsam ausgewählt werden."))
                             .font(.caption).foregroundStyle(.secondary)
                         HStack {
@@ -72,7 +92,11 @@ struct ArchiveRepairView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(minHeight: 240, maxHeight: 500)
-            Text(language.text("Die Prüfung verändert nichts und liest den gespeicherten Stand. „Auswahl reparieren“ schreibt nur ausgewählte, belegte Korrekturen direkt in dieselbe NUP; kein erneutes Packen. Defekte Dateiinhalte und ihre Hashes werden nicht umgeschrieben. Ein Rücknahmeprotokoll schützt die Reparatur."))
+            Text(report.layoutPlan != nil
+                 ? language.text("„Containeraufbau reparieren“ aktualisiert diese NUP direkt, ohne erneute Kompression. Betroffene Datenblöcke werden kopiert und zurückgeprüft. Ein Rücknahmeprotokoll schützt den Vorgang. Nach erfolgreicher Reparatur ist der Container bearbeitbar.")
+                 : report.uuidOnly
+                 ? language.text("„UUID reparieren“ speichert nur die berechnete UUID direkt in dieser NUP. Paketangaben, Metadaten und Spieldaten bleiben unverändert. Ein Rücknahmeprotokoll schützt den Vorgang.")
+                 : language.text("Die Prüfung verändert nichts und liest den gespeicherten Stand. „Auswahl reparieren“ schreibt nur ausgewählte, belegte Korrekturen direkt in dieselbe NUP; kein erneutes Packen. Defekte Dateiinhalte und ihre Hashes werden nicht umgeschrieben. Ein Rücknahmeprotokoll schützt die Reparatur."))
                 .font(.caption).foregroundStyle(.secondary)
             if store.hasPendingEdits { Text(language.text("Dein Entwurf bleibt erhalten. Vor einer Reparatur Änderungen erst übernehmen oder verwerfen und erneut prüfen.")).font(.caption).foregroundStyle(.orange) }
             if let selectionError { Text(selectionError).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
@@ -87,7 +111,7 @@ struct ArchiveRepairView: View {
                     Button(language.text("Schließen")) { store.repairReport = nil; store.repairError = nil }.keyboardShortcut(.cancelAction)
                     Button(report.deepInspection ? language.text("Erneut vollständig prüfen") : language.text("Vollständig prüfen")) { store.inspect(report.url, deep: true) }
                     Spacer()
-                    Button(language.text("Auswahl reparieren (\(String(describing: selection.count)))")) { store.repair(report, selection: selection) }
+                    Button(report.layoutPlan != nil ? language.text("Containeraufbau reparieren") : (report.uuidOnly ? language.text("UUID reparieren") : language.text("Auswahl reparieren (\(String(describing: selection.count)))"))) { store.repair(report, selection: selection) }
                         .buttonStyle(.borderedProminent)
                         .disabled(!report.canRepair || selection.isEmpty || validatedSelection != selection || store.hasPendingEdits)
                 }
@@ -114,7 +138,9 @@ struct ArchiveRepairView: View {
                   systemImage: check.failed == 0 ? "checkmark.circle" : "exclamationmark.triangle")
                 .font(.headline).foregroundStyle(check.failed == 0 ? Color.green : Color.orange)
         } else {
-            Text(report.deepInspection ? language.text("Dateiinhalte konnten wegen der Strukturfehler nicht geprüft werden.") : language.text("Struktur und Paketbelege geprüft. Noch keine vollständige Prüfung der Dateiinhalte."))
+            Text(report.layoutPlan != nil || report.uuidOnly
+                 ? language.text("Containerstruktur und UUID geprüft. Dateiinhalte wurden dabei nicht vollständig geprüft.")
+                 : (report.deepInspection ? language.text("Dateiinhalte konnten wegen der Strukturfehler nicht geprüft werden.") : language.text("Struktur und Paketbelege geprüft. Noch keine vollständige Prüfung der Dateiinhalte.")))
                 .font(.callout).foregroundStyle(.secondary)
         }
     }

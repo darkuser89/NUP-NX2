@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B24D6F11857F008872222CF9 /* TrailingTOCCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24D6F11857F008872222CFA /* TrailingTOCCompatibilityTests.swift */; };
+		A24D6F11857F008872222CF9 /* LZ4CompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24D6F11857F008872222CFA /* LZ4CompatibilityTests.swift */; };
 		02B6A6E00758E14D407EEA06 /* ArchiveInspectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9BB9F501263C9F58E33E40B /* ArchiveInspectionTests.swift */; };
 		0AD9C979C9AA122940717A08 /* FinderOpenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB18608AA7694264FA62C648 /* FinderOpenTests.swift */; };
 		0B6237EF39F64202F5878B7B /* fse_compress.c in Sources */ = {isa = PBXBuildFile; fileRef = D550B3F316F6E6F5DD342D07 /* fse_compress.c */; };
@@ -216,6 +218,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B24D6F11857F008872222CFA /* TrailingTOCCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailingTOCCompatibilityTests.swift; sourceTree = "<group>"; };
+		A24D6F11857F008872222CFA /* LZ4CompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LZ4CompatibilityTests.swift; sourceTree = "<group>"; };
 		011914EF8C4CF22A56E3081F /* zstdmt_compress.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zstdmt_compress.h; sourceTree = "<group>"; };
 		01E6A84DD10A3CBC57776781 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		0294CB7385FCF3960A7C97ED /* WorkspaceApplicationDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceApplicationDelegate.swift; sourceTree = "<group>"; };
@@ -495,6 +499,8 @@
 				F754E204FD682F6B3CF248DC /* LibraryTests.swift */,
 				ECE6F9E9587AA68CB437D102 /* MetadataTransactionTests.swift */,
 				C11E96EE0F10122DF1F1C548 /* NUPCoreTests.swift */,
+				A24D6F11857F008872222CFA /* LZ4CompatibilityTests.swift */,
+				B24D6F11857F008872222CFA /* TrailingTOCCompatibilityTests.swift */,
 				93F3DC582E5EAD78FD8F75C6 /* PreBlobMetadataTests.swift */,
 				2AAAB0DB3D96CA345628D14E /* ReferenceFixtures.swift */,
 				AB122A8CF98DEBD3A8E1C017 /* SpecificationWorkflowTests.swift */,
@@ -789,6 +795,8 @@
 				DF26ECAC8AAF6F05C23EFA24 /* LibraryTests.swift in Sources */,
 				8EC096F1A32F4B731C72E012 /* MetadataTransactionTests.swift in Sources */,
 				451C3FDBCE46C8E4689456F5 /* NUPCoreTests.swift in Sources */,
+				A24D6F11857F008872222CF9 /* LZ4CompatibilityTests.swift in Sources */,
+				B24D6F11857F008872222CF9 /* TrailingTOCCompatibilityTests.swift in Sources */,
 				7AD066E086C15505226A9FA3 /* PreBlobMetadataTests.swift in Sources */,
 				E9084EED838A5C2299EF43D7 /* ReferenceFixtures.swift in Sources */,
 				D6BF3E993CAAC7073B18FDEF /* SpecificationWorkflowTests.swift in Sources */,

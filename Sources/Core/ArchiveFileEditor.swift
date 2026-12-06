@@ -82,9 +82,66 @@ extension ArchiveFilePlan {
     func writeHeader(to output: FileHandle) throws {
         try output.seek(toOffset: 0); try output.write(contentsOf: header); try output.synchronize()
     }
+
+    func verifyCopies(_ extents: [ArchiveCopiedExtent], input: FileHandle, context: JobContext) throws {
+        for extent in extents {
+            var hash = SHA256(), position: UInt64 = 0
+            while position < extent.count {
+                try context.check()
+                let data = try readRange(input, offset: extent.offset + position,
+                    count: Int(min(UInt64(StreamCodec.chunkSize), extent.count - position)))
+                hash.update(data: data); position += UInt64(data.count)
+            }
+            try require(Data(hash.finalize()) == extent.digest, L10n.text("Ein verschobener Datenblock stimmt nicht überein."))
+        }
+    }
 }
 
 extension NUPArchive {
+    func repairContainerLayout(_ expected: ArchiveFilePlan, context: JobContext) throws -> NUPArchive {
+        try require(!hasCanonicalLayout, L10n.text("Der Containeraufbau benötigt keine Reparatur."))
+        let output = try regularFile(url, writable: true); defer { try? output.close() }
+        try MetadataTransaction.lock(output)
+        try ArchiveContentJournal.requireNoPendingChanges(at: url)
+        try revision.requireCurrent(at: url)
+        let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+        let plan = try ArchiveFilePlan(archive: current, groups: [], stageSize: 0, normalizeLayout: true)
+        try require(current.header == header && current.toc == toc && plan.header == expected.header && plan.toc == expected.toc,
+                    L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
+        let input = try regularFile(url); defer { try? input.close() }
+        let journal = ArchiveContentJournal(archive: current, plan: plan)
+        try journal.prepare(url: url, file: input, context: context)
+        var mutated = false, committed = false
+        do {
+            try context.check(); try revision.requireCurrent(at: url)
+            mutated = true
+            let copied = try plan.appendPayloads(input: input, output: output, stage: input, context: context)
+            try context.report(0.8, .localized("Schreibe reparierten Containeraufbau …"), force: true)
+            try context.check(); try plan.writeTOC(to: output)
+            try context.check(); try plan.writeHeader(to: output)
+            try context.report(0.9, .localized("Prüfe reparierten Containeraufbau …"), force: true)
+            let updated = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
+            try require(updated.header == plan.header && updated.toc == plan.toc, L10n.text("Gespeichertes Inhaltsverzeichnis stimmt nicht überein."))
+            try plan.verifyCopies(copied, input: input, context: context)
+            try FileRevision(handle: output).requireCurrent(at: url)
+            try context.check(); try ArchiveContentJournal.markCommitted(url: url)
+            committed = true
+            try? FileManager.default.removeItem(at: ArchiveContentJournal.journals(for: url).committed)
+            MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
+            return updated
+        } catch {
+            if !committed {
+                do {
+                    if mutated { try ArchiveContentJournal.rollback(url: url, file: output) }
+                    else { try FileManager.default.removeItem(at: ArchiveContentJournal.journals(for: url).pending) }
+                } catch {
+                    throw NUPError(L10n.text("Aufbaureparatur unterbrochen. Wiederherstellungsprotokoll neben der NUP belassen und erneut öffnen."))
+                }
+            }
+            throw error
+        }
+    }
+
     func editFiles(package: Int, directory: Int, adding urls: [URL] = [], removing: Set<Int> = [],
                    context: JobContext = JobContext()) throws -> NUPArchive {
         do {
@@ -151,16 +208,7 @@ extension NUPArchive {
             try context.report(0.9, .localized("Prüfe geänderten Container …"), force: true)
             let updated = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
             try require(updated.header == plan.header && updated.toc == plan.toc, L10n.text("Gespeichertes Inhaltsverzeichnis stimmt nicht überein."))
-            for extent in copied {
-                var hash = SHA256(), position: UInt64 = 0
-                while position < extent.count {
-                    try context.check()
-                    let data = try readRange(input, offset: extent.offset + position,
-                        count: Int(min(UInt64(StreamCodec.chunkSize), extent.count - position)))
-                    hash.update(data: data); position += UInt64(data.count)
-                }
-                try require(Data(hash.finalize()) == extent.digest, L10n.text("Ein verschobener Datenblock stimmt nicht überein."))
-            }
+            try plan.verifyCopies(copied, input: input, context: context)
             for index in plan.addedIndices { try StreamCodec.consume(updated.files[index], input: input, context: context) }
             for block in plan.metadataWrites {
                 try require(try readRange(input, offset: block.offset, count: block.data.count) == block.data, L10n.text("Gespeicherte Metadaten stimmen nicht überein."))

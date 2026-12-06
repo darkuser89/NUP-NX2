@@ -7,9 +7,9 @@ struct ArchiveFileLocation {
 
 /// Rebuild only the TOC. Existing compressed extents keep their bytes and, where
 /// possible, their offsets. Only extents overtaken by the growing TOC move to EOF.
-struct ArchiveFilePlan {
-    struct Extent: Hashable { let offset: UInt64; let count: UInt64 }
-    struct Move { let source: Extent; let destination: UInt64 }
+struct ArchiveFilePlan: Sendable {
+    struct Extent: Hashable, Sendable { let offset: UInt64; let count: UInt64 }
+    struct Move: Sendable { let source: Extent; let destination: UInt64 }
     let header: Data
     let toc: Data
     let moves: [Move]
@@ -26,7 +26,9 @@ struct ArchiveFilePlan {
     }
 
     init(archive: NUPArchive, groups: [ArchiveFilePlanGroup], stageSize: UInt64,
-         metadata: [Int: [UInt16: Data]] = [:]) throws {
+         metadata: [Int: [UInt16: Data]] = [:], normalizeLayout: Bool = false) throws {
+        try require(!normalizeLayout || (!archive.hasCanonicalLayout && groups.isEmpty && stageSize == 0 && metadata.isEmpty),
+                    L10n.text("Containeraufbau kann nicht mit Dateiänderungen kombiniert werden."))
         try require(metadata.keys.allSatisfy { archive.packages.indices.contains($0) }, L10n.text("Metadaten-Paket existiert nicht."))
         try Self.validateTargets(archive: archive, groups: groups, stageSize: stageSize)
         let removing = groups.reduce(into: Set<Int>()) { $0.formUnion($1.removing) }
@@ -66,11 +68,11 @@ struct ArchiveFilePlan {
             totalMetadata += packages[index].metaSize
             try require(totalMetadata <= 256 * 1024 * 1024, L10n.text("Metadaten überschreiten das Speicherlimit."))
         }
-        let tocStart = try archive.header.uint(8, 8)
+        let tocStart = try normalizeLayout ? UInt64(128) : archive.header.uint(8, 8)
         let changesFiles = groups.contains { !$0.additions.isEmpty || !$0.removing.isEmpty }
         var rebuiltTOC = changesFiles ? try Self.serialize(packages: packages, directories: dirs, files: files) : archive.toc
         let tocSize = rebuiltTOC.count
-        let blob = max(archive.blobOffset, try aligned(tocStart + UInt64(tocSize)))
+        let blob = max(normalizeLayout ? 0 : archive.blobOffset, try aligned(tocStart + UInt64(tocSize)))
         var cursor = max(archive.fileSize, blob), relocations: [Extent: UInt64] = [:], moves: [Move] = []
         func relocate(_ extent: Extent) throws -> UInt64 {
             if let existing = relocations[extent] { return existing }
@@ -85,7 +87,7 @@ struct ArchiveFilePlan {
         }
         for index in packages.indices where blocks[index] == nil && packages[index].metaSize > 0 && packages[index].metaOffset < blob {
             // Metadata outside the growing TOC need not move for metadata-only edits.
-            if changesFiles { packages[index].metaOffset = try relocate(Extent(offset: packages[index].metaOffset, count: UInt64(packages[index].metaSize))) }
+            if changesFiles || normalizeLayout { packages[index].metaOffset = try relocate(Extent(offset: packages[index].metaOffset, count: UInt64(packages[index].metaSize))) }
         }
         self.stageSize = stageSize
         stageOffset = stageSize > 0 ? try aligned(cursor) : cursor
@@ -103,6 +105,10 @@ struct ArchiveFilePlan {
         for index in files.indices { rebuiltTOC.put(files[index].offset, at: fileStart + index * 80 + 16, width: 8) }
         toc = rebuiltTOC
         var header = archive.header
+        if normalizeLayout {
+            header.put(tocStart, at: 8, width: 8)
+            header.put(try ArchiveDiagnosis.uuid(toc: toc), at: 80)
+        }
         header.put(UInt64(toc.count), at: 16, width: 8); header.put(toc.sha256, at: 24)
         header.put(blob, at: 56, width: 8); header.put(cursor, at: 64, width: 8)
         self.header = header

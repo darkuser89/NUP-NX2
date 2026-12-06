@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Compression
 
 enum StreamCodec {
     static let chunkSize = 1 << 20
@@ -101,7 +102,9 @@ enum StreamCodec {
                 remaining -= UInt64(data.count)
                 try accept(data)
             }
-        } else {
+        } else if file.codec == 2 {
+            try consumeLZ4Blocks(file, input: input, context: context, sink: accept)
+        } else if file.codec == 1 {
             guard let decoder = ZSTD_createDCtx() else { throw NUPError(L10n.text("Zstandard-Speicher konnte nicht reserviert werden.")) }
             defer { ZSTD_freeDCtx(decoder) }
             _ = try checked(ZSTD_DCtx_setParameter(decoder, ZSTD_d_windowLogMax, 27))
@@ -134,8 +137,69 @@ enum StreamCodec {
                 }
             }
             try require(result == 0, L10n.text("Abgeschnittener Zstandard-Frame."))
+        } else {
+            throw NUPError(L10n.text("Unbekannter Kompressionscodec."))
         }
         try require(produced == file.size, L10n.text("Falsche Dateigröße: \(String(describing: file.name))"))
         try require(Data(hash.finalize()) == file.hash, L10n.text("SHA-256 stimmt nicht überein: \(String(describing: file.name))"))
+    }
+
+    /// Codec 2 uses the LZ4B extension described in a55uka/nup#43:
+    /// independent raw LZ4 blocks with an extent-relative offset table.
+    private static func consumeLZ4Blocks(_ file: NUPFile, input: FileHandle, context: JobContext,
+                                         sink: (Data) throws -> Void) throws {
+        try context.check()
+        try require(file.size > 0 && file.storedSize >= 16, L10n.text("Ungültiger LZ4B-Header."))
+        let header = try readExactly(input, 16)
+        let shift = try header.uint(4, 4)
+        let count = try header.uint(8, 4)
+        try require(try header.bytes(0, 4) == Data("LZ4B".utf8) && (12...16).contains(shift) &&
+                    header.uint(12, 4) == 0, L10n.text("Ungültiger LZ4B-Header."))
+        let blockSize = UInt64(1) << shift
+        // Division avoids overflowing when the declared logical size is huge.
+        try require(count == (file.size - 1) / blockSize + 1, L10n.text("Ungültige LZ4B-Blockanzahl."))
+        let tableEnd = 16 + (count + 1) * 8
+        try require(tableEnd <= file.storedSize, L10n.text("Ungültige LZ4B-Offsettabelle."))
+        try bounded(file.offset, file.storedSize, by: UInt64.max)
+        var buffer = [UInt8](repeating: 0, count: Int(blockSize) + 1)
+        var block: UInt64 = 0
+        var previousEnd = tableEnd
+        // Page the index rather than allocating memory proportional to file size.
+        while block < count {
+            try context.check()
+            let pageCount = min(count - block, 8192)
+            let offsets = try readRange(input, offset: file.offset + 16 + block * 8,
+                                        count: Int(pageCount + 1) * 8)
+            let first = try offsets.uint(0, 8)
+            try require(first == previousEnd, L10n.text("Ungültige LZ4B-Offsettabelle."))
+            try input.seek(toOffset: file.offset + first)
+            for index in 0..<Int(pageCount) {
+                try context.check()
+                let start = try offsets.uint(index * 8, 8)
+                let end = try offsets.uint((index + 1) * 8, 8)
+                let rawSize = Int(min(blockSize, file.size - block * blockSize))
+                try require(start >= tableEnd && start < end && end <= file.storedSize &&
+                            end - start <= UInt64(rawSize), L10n.text("Ungültiger LZ4B-Blockbereich."))
+                let data = try readExactly(input, Int(end - start))
+                if data.count == rawSize {
+                    try sink(data)
+                } else {
+                    let decoded = data.withUnsafeBytes { source in
+                        buffer.withUnsafeMutableBufferPointer { target in
+                            // An extra byte detects output exceeding the declared size;
+                            // Apple's decoder returns capacity when output is truncated.
+                            compression_decode_buffer(target.baseAddress!, rawSize + 1,
+                                source.bindMemory(to: UInt8.self).baseAddress!, source.count,
+                                nil, COMPRESSION_LZ4_RAW)
+                        }
+                    }
+                    try require(decoded == rawSize, L10n.text("Ungültiger LZ4B-Block oder falsche Blockgröße."))
+                    try sink(Data(buffer.prefix(decoded)))
+                }
+                previousEnd = end
+                block += 1
+            }
+        }
+        try require(previousEnd == file.storedSize, L10n.text("Zusätzliche Daten hinter den LZ4B-Blöcken."))
     }
 }

@@ -760,6 +760,29 @@
         }
       }
     },
+    "Abweichender Containeraufbau: nur Lesen, Prüfen und Entpacken verfügbar. Keine automatische Strukturreparatur.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abweichender Containeraufbau: nur Lesen, Prüfen und Entpacken verfügbar. Keine automatische Strukturreparatur."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nonstandard container layout: only browsing, verification and extraction are available. No automatic structural repair."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Structură de container nestandard: sunt disponibile doar citirea, verificarea și extragerea. Fără reparare automată a structurii."
+          }
+        }
+      }
+    },
     "Aktive Sprache": {
       "extractionState": "manual",
       "localizations": {
@@ -1266,6 +1289,29 @@
         }
       }
     },
+    "Aufbaureparatur unterbrochen. Wiederherstellungsprotokoll neben der NUP belassen und erneut öffnen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aufbaureparatur unterbrochen. Wiederherstellungsprotokoll neben der NUP belassen und erneut öffnen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout repair interrupted. Keep the recovery journal beside the NUP and reopen it."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repararea structurii a fost întreruptă. Păstrează jurnalul de recuperare lângă NUP și redeschide-l."
+          }
+        }
+      }
+    },
     "Aus Paket übernehmen": {
       "extractionState": "manual",
       "localizations": {
@@ -1515,6 +1561,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fișierele de referință depășesc limita de diagnosticare."
+          }
+        }
+      }
+    },
+    "Berechnete UUID": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Berechnete UUID"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calculated UUID"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID calculat"
           }
         }
       }
@@ -2278,6 +2347,144 @@
         }
       }
     },
+    "Containeraufbau kann nicht mit Dateiänderungen kombiniert werden.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containeraufbau kann nicht mit Dateiänderungen kombiniert werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Container layout repair cannot be combined with file changes."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repararea structurii containerului nu poate fi combinată cu modificări de fișiere."
+          }
+        }
+      }
+    },
+    "Containeraufbau korrigieren": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containeraufbau korrigieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct container layout"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corectează structura containerului"
+          }
+        }
+      }
+    },
+    "Containeraufbau muss als vollständige Korrektur ausgewählt werden.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containeraufbau muss als vollständige Korrektur ausgewählt werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Container layout must be selected as a complete correction."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Structura containerului trebuie selectată ca o corecție completă."
+          }
+        }
+      }
+    },
+    "Containeraufbau reparieren": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containeraufbau reparieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repair container layout"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repară structura containerului"
+          }
+        }
+      }
+    },
+    "Containeraufbau reparieren …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containeraufbau reparieren …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repair container layout…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repară structura containerului…"
+          }
+        }
+      }
+    },
+    "Containeraufbau repariert · Bearbeitung freigeschaltet. Vorhandene Spieldaten erhalten.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containeraufbau repariert · Bearbeitung freigeschaltet. Vorhandene Spieldaten erhalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Container layout repaired · Editing enabled. Existing game data preserved."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Structura containerului a fost reparată · Editarea este activată. Datele existente ale jocului au fost păstrate."
+          }
+        }
+      }
+    },
     "Containergröße stimmt nicht mit der Datei überein.": {
       "extractionState": "manual",
       "localizations": {
@@ -2297,6 +2504,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dimensiunea declarată a containerului nu corespunde fișierului."
+          }
+        }
+      }
+    },
+    "Containerstruktur und UUID geprüft. Dateiinhalte wurden dabei nicht vollständig geprüft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Containerstruktur und UUID geprüft. Dateiinhalte wurden dabei nicht vollständig geprüft."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Container structure and UUID checked. File contents have not been fully verified."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Structura containerului și UUID-ul au fost verificate. Conținutul fișierelor nu a fost verificat complet."
           }
         }
       }
@@ -2941,6 +3171,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Jurnalul de fișiere aparține altui fișier NUP."
+          }
+        }
+      }
+    },
+    "Das Inhaltsverzeichnis wird an den Dateianfang gesetzt. Größenangaben und Datenverweise werden korrigiert; vorhandene Inhalte bleiben erhalten.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Inhaltsverzeichnis wird an den Dateianfang gesetzt. Größenangaben und Datenverweise werden korrigiert; vorhandene Inhalte bleiben erhalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The table of contents is moved to the start of the file. Sizes and data references are corrected; existing contents are preserved."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cuprinsul este mutat la începutul fișierului. Dimensiunile și referințele la date sunt corectate; conținutul existent este păstrat."
           }
         }
       }
@@ -3727,6 +3980,29 @@
         }
       }
     },
+    "Der Containeraufbau benötigt keine Reparatur.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Containeraufbau benötigt keine Reparatur."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The container layout does not need repair."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Structura containerului nu necesită reparare."
+          }
+        }
+      }
+    },
     "Der Header wurde anderweitig verändert.": {
       "extractionState": "manual",
       "localizations": {
@@ -4417,6 +4693,29 @@
         }
       }
     },
+    "Die Reparaturvorschau ist veraltet. Bitte erneut prüfen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The repair preview is outdated. Please check again."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previzualizarea reparării este învechită. Verifică din nou."
+          }
+        }
+      }
+    },
     "Die TOC wurde inzwischen anderweitig verändert.": {
       "extractionState": "manual",
       "localizations": {
@@ -4509,6 +4808,29 @@
         }
       }
     },
+    "Die berechnete UUID ergibt sich aus den vorhandenen Paketangaben.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die berechnete UUID ergibt sich aus den vorhandenen Paketangaben."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The calculated UUID is derived from the existing package information."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID-ul calculat este derivat din informațiile existente ale pachetelor."
+          }
+        }
+      }
+    },
     "Die control.nacp enthält keine lesbaren Anwendungsdaten.": {
       "extractionState": "manual",
       "localizations": {
@@ -4597,6 +4919,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zonele nemodificate ale cuprinsului nu mai corespund."
+          }
+        }
+      }
+    },
+    "Die ursprüngliche TOC wurde inzwischen anderweitig verändert.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die ursprüngliche TOC wurde inzwischen anderweitig verändert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original TOC has since been changed externally."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TOC-ul original a fost modificat între timp din exterior."
           }
         }
       }
@@ -6073,6 +6418,29 @@
         }
       }
     },
+    "Gespeicherte UUID": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gespeicherte UUID"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stored UUID"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID stocat"
+          }
+        }
+      }
+    },
     "Gespeichertes Inhaltsverzeichnis stimmt nicht überein.": {
       "extractionState": "manual",
       "localizations": {
@@ -7311,6 +7679,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Metadatele nu au putut fi citite: %@"
+          }
+        }
+      }
+    },
+    "Metadaten sind bis zur UUID-Korrektur schreibgeschützt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadaten sind bis zur UUID-Korrektur schreibgeschützt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadata is read only until the UUID is corrected."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadatele sunt doar pentru citire până la corectarea UUID-ului."
+          }
+        }
+      }
+    },
+    "Metadaten sind in diesem Nur-Lesen-Modus schreibgeschützt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadaten sind in diesem Nur-Lesen-Modus schreibgeschützt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadata is write-protected in this read-only mode."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metadatele sunt protejate la scriere în acest mod doar pentru citire."
           }
         }
       }
@@ -8557,6 +8971,98 @@
         }
       }
     },
+    "Nur Lesen · Abweichender Containeraufbau. Prüfen und Entpacken sind verfügbar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Lesen · Abweichender Containeraufbau. Prüfen und Entpacken sind verfügbar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only · Nonstandard container layout. Verification and extraction are available."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doar citire · Structură de container nestandard. Verificarea și extragerea sunt disponibile."
+          }
+        }
+      }
+    },
+    "Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only · Container layout differs. Contents can be verified and extracted."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doar citire · Structura containerului diferă. Conținutul poate fi verificat și extras."
+          }
+        }
+      }
+    },
+    "Nur Lesen · Die Paket-UUID weicht ab. Prüfen und Entpacken sind verfügbar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Lesen · Die Paket-UUID weicht ab. Prüfen und Entpacken sind verfügbar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only · The package UUID differs. Verification and extraction are available."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doar citire · UUID-ul pachetului diferă. Verificarea și extragerea sunt disponibile."
+          }
+        }
+      }
+    },
+    "Nur Lesen · Paket-UUID weicht ab. Inhalte können geprüft und entpackt werden.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Lesen · Paket-UUID weicht ab. Inhalte können geprüft und entpackt werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only · Package UUID differs. Contents can be verified and extracted."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doar citire · UUID-ul pachetului diferă. Conținutul poate fi verificat și extras."
+          }
+        }
+      }
+    },
     "Nur RomFS entpacken …": {
       "extractionState": "manual",
       "localizations": {
@@ -9684,6 +10190,29 @@
         }
       }
     },
+    "Prüfe reparierten Containeraufbau …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe reparierten Containeraufbau …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying repaired container layout…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se verifică structura reparată a containerului…"
+          }
+        }
+      }
+    },
     "Prüfen": {
       "extractionState": "manual",
       "localizations": {
@@ -10324,6 +10853,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Închide"
+          }
+        }
+      }
+    },
+    "Schreibe reparierten Containeraufbau …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schreibe reparierten Containeraufbau …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing repaired container layout…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se scrie structura reparată a containerului…"
           }
         }
       }
@@ -11133,6 +11685,29 @@
         }
       }
     },
+    "Temporäres Rücknahmeprotokoll": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temporäres Rücknahmeprotokoll"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temporary rollback journal"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jurnal temporar de revenire"
+          }
+        }
+      }
+    },
     "Titel": {
       "extractionState": "manual",
       "localizations": {
@@ -11267,6 +11842,121 @@
           "stringUnit": {
             "state": "translated",
             "value": "ID-ul titlului trebuie să conțină exact 16 caractere hexazecimale."
+          }
+        }
+      }
+    },
+    "UUID geprüft · Reparaturvorschau bereit · Datei unverändert.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID geprüft · Reparaturvorschau bereit · Datei unverändert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID checked · Repair preview ready · File unchanged."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID verificat · Previzualizarea reparării este gata · Fișierul este nemodificat."
+          }
+        }
+      }
+    },
+    "UUID prüfen / korrigieren …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID prüfen / korrigieren …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check / correct UUID…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifică / corectează UUID-ul…"
+          }
+        }
+      }
+    },
+    "UUID reparieren": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID reparieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repair UUID"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repară UUID-ul"
+          }
+        }
+      }
+    },
+    "UUID reparieren …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID reparieren …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repair UUID…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repară UUID-ul…"
+          }
+        }
+      }
+    },
+    "UUID repariert · Container wieder zur Bearbeitung geöffnet. Dateiinhalte unverändert.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID repariert · Container wieder zur Bearbeitung geöffnet. Dateiinhalte unverändert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID repaired · Container reopened for editing. File contents unchanged."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID reparat · Container redeschis pentru editare. Conținutul fișierelor este nemodificat."
           }
         }
       }
@@ -11593,6 +12283,29 @@
         }
       }
     },
+    "Ungültige Knotenanzahl im Datei-Protokoll.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungültige Knotenanzahl im Datei-Protokoll."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid node count in the file journal."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Număr de noduri nevalid în jurnalul fișierului."
+          }
+        }
+      }
+    },
     "Ungültige Knotenzahlen im Metadaten-Protokoll.": {
       "extractionState": "manual",
       "localizations": {
@@ -11612,6 +12325,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Număr nevalid de noduri în jurnalul de metadate."
+          }
+        }
+      }
+    },
+    "Ungültige LZ4B-Blockanzahl.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungültige LZ4B-Blockanzahl."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid LZ4B block count."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Număr de blocuri LZ4B nevalid."
+          }
+        }
+      }
+    },
+    "Ungültige LZ4B-Offsettabelle.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungültige LZ4B-Offsettabelle."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid LZ4B offset table."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabel de offseturi LZ4B nevalid."
           }
         }
       }
@@ -12003,6 +12762,75 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zonă nevalidă de noduri copil."
+          }
+        }
+      }
+    },
+    "Ungültiger LZ4B-Block oder falsche Blockgröße.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungültiger LZ4B-Block oder falsche Blockgröße."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid LZ4B block or incorrect block size."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloc LZ4B nevalid sau dimensiune incorectă a blocului."
+          }
+        }
+      }
+    },
+    "Ungültiger LZ4B-Blockbereich.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungültiger LZ4B-Blockbereich."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid LZ4B block range."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interval de bloc LZ4B nevalid."
+          }
+        }
+      }
+    },
+    "Ungültiger LZ4B-Header.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungültiger LZ4B-Header."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid LZ4B header."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antet LZ4B nevalid."
           }
         }
       }
@@ -13272,6 +14100,29 @@
         }
       }
     },
+    "Zu verschiebende Daten": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu verschiebende Daten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Data to relocate"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date de relocat"
+          }
+        }
+      }
+    },
     "Zu viele Dateiknoten.": {
       "extractionState": "manual",
       "localizations": {
@@ -13383,6 +14234,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Date suplimentare după cadrul Zstandard."
+          }
+        }
+      }
+    },
+    "Zusätzliche Daten hinter den LZ4B-Blöcken.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusätzliche Daten hinter den LZ4B-Blöcken."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extra data after the LZ4B blocks."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Date suplimentare după blocurile LZ4B."
+          }
+        }
+      }
+    },
+    "Zusätzlicher Platz für Daten": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zusätzlicher Platz für Daten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Additional space for data"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spațiu suplimentar pentru date"
           }
         }
       }
@@ -13774,6 +14671,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aplică și continuă"
+          }
+        }
+      }
+    },
+    "„Containeraufbau reparieren“ aktualisiert diese NUP direkt, ohne erneute Kompression. Betroffene Datenblöcke werden kopiert und zurückgeprüft. Ein Rücknahmeprotokoll schützt den Vorgang. Nach erfolgreicher Reparatur ist der Container bearbeitbar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Containeraufbau reparieren“ aktualisiert diese NUP direkt, ohne erneute Kompression. Betroffene Datenblöcke werden kopiert und zurückgeprüft. Ein Rücknahmeprotokoll schützt den Vorgang. Nach erfolgreicher Reparatur ist der Container bearbeitbar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Repair container layout” updates this NUP directly without recompression. Affected data blocks are copied and verified by reading them back. A rollback journal protects the operation. After a successful repair, the container can be edited."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Repară structura containerului” actualizează direct acest NUP fără recompresie. Blocurile de date afectate sunt copiate și verificate prin recitire. Un jurnal de revenire protejează operațiunea. După reparare, containerul poate fi editat."
+          }
+        }
+      }
+    },
+    "„UUID reparieren“ speichert nur die berechnete UUID direkt in dieser NUP. Paketangaben, Metadaten und Spieldaten bleiben unverändert. Ein Rücknahmeprotokoll schützt den Vorgang.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„UUID reparieren“ speichert nur die berechnete UUID direkt in dieser NUP. Paketangaben, Metadaten und Spieldaten bleiben unverändert. Ein Rücknahmeprotokoll schützt den Vorgang."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Repair UUID” saves only the calculated UUID directly in this NUP. Package information, metadata and game data remain unchanged. A rollback journal protects the operation."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Repară UUID-ul” salvează doar UUID-ul calculat direct în acest NUP. Informațiile pachetelor, metadatele și datele jocului rămân nemodificate. Un jurnal de revenire protejează operațiunea."
           }
         }
       }

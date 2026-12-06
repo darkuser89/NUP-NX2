@@ -4,14 +4,19 @@ enum ArchiveRepair {
     static func apply(_ report: ArchiveRepairReport, selection: Set<ArchiveRepairTarget>? = nil,
                       context: JobContext = JobContext()) throws -> NUPArchive {
         try require(report.canRepair, L10n.text("Dieser Befund ist nicht sicher automatisch reparierbar."))
+        if let plan = report.layoutPlan, let source = report.source {
+            try require(selection == nil || selection == [.layout], L10n.text("Containeraufbau muss als vollständige Korrektur ausgewählt werden."))
+            return try source.repairContainerLayout(plan, context: context)
+        }
         guard let source = report.source, let complete = report.proposed else { throw NUPError(L10n.text("Reparaturvorschau fehlt.")) }
         let selected = selection ?? report.repairTargets
         let file = try regularFile(report.url, writable: true); defer { try? file.close() }
         try MetadataTransaction.lock(file)
         try ArchiveRepairJournal.requireNoPendingChanges(at: report.url)
         try source.revision.requireCurrent(at: report.url)
-        // Re-read and hash evidence under the write lock; never act on a stale preview.
-        let fresh = try ArchiveDiagnosis.inspect(report.url, context: context)
+        // Re-read the same scope under the write lock; never act on a stale preview.
+        let fresh = try report.uuidOnly ? ArchiveDiagnosis.inspectUUID(report.url, context: context)
+                                       : ArchiveDiagnosis.inspect(report.url, context: context)
         try require(fresh.canRepair && fresh.source?.header == source.header && fresh.source?.toc == source.toc &&
                     fresh.proposed?.header == complete.header && fresh.proposed?.toc == complete.toc,
                     L10n.text("Die Belege haben sich seit der Vorschau geändert. Bitte erneut diagnostizieren."))

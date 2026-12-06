@@ -12,6 +12,7 @@ struct ArchiveRepairReport: Identifiable, Sendable {
     let id = UUID()
     let url: URL
     let originalError: String?
+    var uuidOnly = false
     var packages: [ArchivePackageFinding] = []
     var romfs: [ArchiveROMFSRepair] = []
     var blockers: [String] = []
@@ -21,7 +22,8 @@ struct ArchiveRepairReport: Identifiable, Sendable {
     var fileCheck: ArchiveFileCheck?
     var source: NUPArchive?
     var proposed: ArchiveRepairLayout?
-    var canRepair: Bool { blockers.isEmpty && proposed != nil && (uuidChanged || !romfs.isEmpty || packages.contains(where: \.changed)) }
+    var layoutPlan: ArchiveFilePlan?
+    var canRepair: Bool { blockers.isEmpty && (layoutPlan != nil || (proposed != nil && (uuidChanged || !romfs.isEmpty || packages.contains(where: \.changed)))) }
 }
 
 enum ArchiveDiagnosis {
@@ -36,6 +38,29 @@ enum ArchiveDiagnosis {
         return Data(identity.sha256.prefix(16))
     }
 
+    /// Recompute only the derived UUID from the existing package table. No
+    /// package identity or payload hash is inferred or changed in this scope.
+    static func inspectUUID(_ url: URL, context: JobContext = JobContext()) throws -> ArchiveRepairReport {
+        var report = ArchiveRepairReport(url: url, originalError: nil, uuidOnly: true)
+        do {
+            try ArchiveRepairJournal.requireNoPendingChanges(at: url)
+            let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+            report.source = archive
+            if !archive.hasCanonicalUUID {
+                var header = archive.header
+                header.put(try uuid(toc: archive.toc), at: 80)
+                let layout = ArchiveRepairLayout(header: header, toc: archive.toc)
+                _ = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, repairLayout: layout)
+                report.uuidChanged = true
+                report.proposed = layout
+            }
+            try archive.revision.requireCurrent(at: url)
+            try context.report(1, .localized("UUID geprüft · Reparaturvorschau bereit · Datei unverändert."))
+        } catch is CancellationError { throw CancellationError() }
+        catch { report.proposed = nil; report.blockers.append(error.localizedDescription) }
+        return report
+    }
+
     static func inspect(_ url: URL, originalError: String? = nil, context: JobContext = JobContext()) throws -> ArchiveRepairReport {
         var report = ArchiveRepairReport(url: url, originalError: originalError)
         do {
@@ -43,6 +68,13 @@ enum ArchiveDiagnosis {
             let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .packageDiagnosis)
             report.source = archive
             report.romfs = archive.romfsRepairs
+            if !archive.hasCanonicalLayout {
+                let source = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+                report.source = source
+                report.layoutPlan = try ArchiveFilePlan(archive: source, groups: [], stageSize: 0, normalizeLayout: true)
+                try source.revision.requireCurrent(at: url)
+                return report
+            }
             let input = try regularFile(url)
             defer { try? input.close() }
             var budget = 64 * 1024 * 1024, count = 0
