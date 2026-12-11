@@ -53,6 +53,7 @@ struct ContentView: View {
         .onChange(of: store.libraryCoverDraft == nil) { _, _ in store.drainPendingOpenIfPossible() }
         .onChange(of: store.repairReport == nil) { _, _ in store.drainPendingOpenIfPossible() }
         .onChange(of: store.pendingNavigation == nil) { _, _ in store.drainPendingOpenIfPossible() }
+        .onChange(of: store.showingConversion) { _, _ in store.drainPendingOpenIfPossible() }
         .toolbar {
             ToolbarItemGroup {
                 Button(action: store.openPanel) { Label(language.text("Öffnen"), systemImage: "folder") }.disabled(store.busy)
@@ -65,6 +66,8 @@ struct ContentView: View {
                     Button { store.verify(deep: true) } label: { Label(language.text("Prüfen"), systemImage: "checkmark.shield") }
                         .disabled(store.busy)
                     Button { store.extract() } label: { Label(language.text("Entpacken"), systemImage: "square.and.arrow.down") }
+                        .disabled(store.busy)
+                    Button(action: store.showConversion) { Label(language.text("Konvertieren"), systemImage: "arrow.triangle.2.circlepath") }
                         .disabled(store.busy)
                 }
             }
@@ -104,6 +107,9 @@ struct ContentView: View {
         }
         .sheet(item: $store.repairReport) { report in
             ArchiveRepairView(store: store, report: report).id(report.id)
+        }
+        .sheet(isPresented: $store.showingConversion) {
+            if let archive = store.archive { ArchiveConversionView(store: store, archive: archive) }
         }
     }
 }

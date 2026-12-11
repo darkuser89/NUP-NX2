@@ -143,6 +143,7 @@ struct ArchiveView: View {
                         Button(language.text("Letztes Prüfergebnis anzeigen")) { store.repairReport = report }
                     }
                     Divider()
+                    Button(language.text("Kompression konvertieren …"), action: store.showConversion)
                     Button(language.text("Paket entpacken …")) { store.extract() }
                     Button(language.text("Nur ExeFS entpacken …")) { store.extract(subtree: "exefs") }.disabled(package.exefs == nil)
                     Button(language.text("Nur RomFS entpacken …")) { store.extract(subtree: "romfs") }.disabled(package.romfs == nil)

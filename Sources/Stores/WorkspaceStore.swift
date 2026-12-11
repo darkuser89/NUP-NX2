@@ -30,6 +30,7 @@ struct JobResult: Sendable {
     var coverDraft: LibraryCoverDraft? = nil
     var repairReport: ArchiveRepairReport? = nil
     var repaired = false
+    var converted = false
     var editDraft: ArchiveEditDraft? = nil
     var preferLibrary = false
 }
@@ -47,6 +48,8 @@ final class WorkspaceStore: ObservableObject {
     @Published var libraryCoverError: String?
     @Published var repairReport: ArchiveRepairReport?
     @Published var repairError: String?
+    @Published var showingConversion = false
+    @Published var conversionError: String?
     @Published var fileSelection: ArchiveFileSelection?
     @Published var lastInspection: ArchiveRepairReport?
     @Published private(set) var rememberedLibraryFolder: URL?
@@ -91,7 +94,7 @@ final class WorkspaceStore: ObservableObject {
         open(url)
     }
 
-    var canReceiveFiles: Bool { pendingNavigation == nil && repairReport == nil && (!busy || restoringLibrary) }
+    var canReceiveFiles: Bool { pendingNavigation == nil && repairReport == nil && !showingConversion && (!busy || restoringLibrary) }
 
     @discardableResult
     func receiveFileURLs(_ urls: [URL]) -> Bool {
@@ -117,14 +120,14 @@ final class WorkspaceStore: ObservableObject {
     func receiveExternalFileURLs(_ urls: [URL]) -> Bool {
         do {
             let url = try FileDropReader.validate(urls)
-            if libraryCoverDraft != nil || repairReport != nil || pendingNavigation != nil {
+            if libraryCoverDraft != nil || repairReport != nil || pendingNavigation != nil || showingConversion {
                 pendingOpenURL = url
             } else { open(url) }
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
     func drainPendingOpenIfPossible() {
-        guard !busy, libraryCoverDraft == nil, repairReport == nil, pendingNavigation == nil,
+        guard !busy, libraryCoverDraft == nil, repairReport == nil, pendingNavigation == nil, !showingConversion,
               let url = pendingOpenURL else { return }
         pendingOpenURL = nil
         open(url)
@@ -384,6 +387,7 @@ final class WorkspaceStore: ObservableObject {
                 if let draft = result.coverDraft { libraryCoverDraft = draft }
                 if let report = result.repairReport { self.error = nil; repairError = nil; repairReport = report; lastInspection = report }
                 if result.repaired { repairReport = nil; repairError = nil }
+                if result.converted { showingConversion = false; conversionError = nil }
                 if let opened = result.archive {
                     fileSelection = nil
                     lastInspection = nil

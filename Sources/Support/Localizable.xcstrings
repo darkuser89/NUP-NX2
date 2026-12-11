@@ -829,6 +829,52 @@
         }
       }
     },
+    "Aktuelle Größe": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktuelle Größe"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current size"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dimensiune actuală"
+          }
+        }
+      }
+    },
+    "Aktuelle Kompression": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktuelle Kompression"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current compression"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compresie actuală"
+          }
+        }
+      }
+    },
     "Alle %@ Dateien geprüft.": {
       "extractionState": "manual",
       "localizations": {
@@ -1768,6 +1814,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Alege imaginea…"
+          }
+        }
+      }
+    },
+    "Bitte Zstandard oder LZ4B auswählen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitte Zstandard oder LZ4B auswählen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please select Zstandard or LZ4B."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selectează Zstandard sau LZ4B."
           }
         }
       }
@@ -3497,6 +3566,29 @@
         }
       }
     },
+    "Datei überschreitet das LZ4B-Blocklimit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datei überschreitet das LZ4B-Blocklimit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File exceeds the LZ4B block limit."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fișierul depășește limita de blocuri LZ4B."
+          }
+        }
+      }
+    },
     "Datei-Protokoll ist beschädigt.": {
       "extractionState": "manual",
       "localizations": {
@@ -4325,6 +4417,29 @@
         }
       }
     },
+    "Die App speichert eine neue NUP. Die Originaldatei bleibt erhalten. Pakete, Metadaten und Inhalte werden übernommen und per SHA-256 geprüft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die App speichert eine neue NUP. Die Originaldatei bleibt erhalten. Pakete, Metadaten und Inhalte werden übernommen und per SHA-256 geprüft."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app saves a new NUP and keeps the original file. Packages, metadata and contents are preserved, with SHA-256 verification."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicația salvează un NUP nou și păstrează fișierul original. Pachetele, metadatele și conținutul sunt păstrate, cu verificare SHA-256."
+          }
+        }
+      }
+    },
     "Die Belege haben sich seit der Vorschau geändert. Bitte erneut diagnostizieren.": {
       "extractionState": "manual",
       "localizations": {
@@ -4739,6 +4854,29 @@
         }
       }
     },
+    "Die Zieldatei existiert bereits.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Zieldatei existiert bereits."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The destination file already exists."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fișierul destinație există deja."
+          }
+        }
+      }
+    },
     "Die abgeschlossene Dateiänderung wurde danach verändert.": {
       "extractionState": "manual",
       "localizations": {
@@ -4896,6 +5034,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Metadatele salvate nu corespund modificării cerute."
+          }
+        }
+      }
+    },
+    "Die konvertierte NUP benötigt einen neuen Dateinamen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die konvertierte NUP benötigt einen neuen Dateinamen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The converted NUP needs a new filename."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NUP-ul convertit necesită un nume de fișier nou."
+          }
+        }
+      }
+    },
+    "Die konvertierte Zieldatei konnte nicht angelegt werden. Vorhandene Dateien werden nicht ersetzt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die konvertierte Zieldatei konnte nicht angelegt werden. Vorhandene Dateien werden nicht ersetzt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create the converted destination file. Existing files are never replaced."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nu s-a putut crea fișierul destinație convertit. Fișierele existente nu sunt înlocuite."
           }
         }
       }
@@ -6165,6 +6349,29 @@
         }
       }
     },
+    "Falsche LZ4B-Blockanzahl beim Konvertieren.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falsche LZ4B-Blockanzahl beim Konvertieren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Incorrect LZ4B block count during conversion."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Număr incorect de blocuri LZ4B la conversie."
+          }
+        }
+      }
+    },
     "Fehler": {
       "extractionState": "manual",
       "localizations": {
@@ -6299,6 +6506,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Folosește Aplică modificările pentru a salva în fișierul original."
+          }
+        }
+      }
+    },
+    "Für die neue NUP wird zusätzlicher freier Speicherplatz benötigt. Die Platzersparnis hängt von den Inhalten ab. Es wird kein vollständig entpackter Spielordner angelegt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für die neue NUP wird zusätzlicher freier Speicherplatz benötigt. Die Platzersparnis hängt von den Inhalten ab. Es wird kein vollständig entpackter Spielordner angelegt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The new NUP requires additional free space. Savings depend on the contents. A fully unpacked game folder is not created."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noul NUP necesită spațiu liber suplimentar. Economia depinde de conținut. Nu se creează un dosar cu jocul complet dezarhivat."
           }
         }
       }
@@ -7200,6 +7430,52 @@
         }
       }
     },
+    "Kompression konvertieren": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression konvertieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert compression"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertește compresia"
+          }
+        }
+      }
+    },
+    "Kompression konvertieren …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression konvertieren …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert compression…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertește compresia…"
+          }
+        }
+      }
+    },
     "Kompression und Format": {
       "extractionState": "manual",
       "localizations": {
@@ -7265,6 +7541,144 @@
           "stringUnit": {
             "state": "translated",
             "value": "Datele lingvistice NACP comprimate sunt deteriorate."
+          }
+        }
+      }
+    },
+    "Konvertiere %@/%@: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertiere %@/%@: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converting %@/%@: %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se convertește %@/%@: %@"
+          }
+        }
+      }
+    },
+    "Konvertieren": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertește"
+          }
+        }
+      }
+    },
+    "Konvertiert: %@ → %@ · %@ gespart · SHA-256 geprüft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertiert: %@ → %@ · %@ gespart · SHA-256 geprüft."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converted: %@ → %@ · %@ saved · SHA-256 verified."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertit: %@ → %@ · %@ economisiți · SHA-256 verificat."
+          }
+        }
+      }
+    },
+    "Konvertiert: %@ → %@ · Keine Platzersparnis · SHA-256 geprüft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertiert: %@ → %@ · Keine Platzersparnis · SHA-256 geprüft."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converted: %@ → %@ · No space saved · SHA-256 verified."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertit: %@ → %@ · Fără economie de spațiu · SHA-256 verificat."
+          }
+        }
+      }
+    },
+    "Konvertierte NUP speichern": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertierte NUP speichern"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save converted NUP"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvează NUP-ul convertit"
+          }
+        }
+      }
+    },
+    "Konvertierte NUP speichern …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konvertierte NUP speichern …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save converted NUP…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvează NUP-ul convertit…"
           }
         }
       }
@@ -8810,6 +9224,29 @@
         }
       }
     },
+    "NUP-Kompression konvertieren": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NUP-Kompression konvertieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert NUP compression"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertește compresia NUP"
+          }
+        }
+      }
+    },
     "NUP-Ordner": {
       "extractionState": "manual",
       "localizations": {
@@ -9289,6 +9726,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pot fi adăugate doar fișiere locale."
+          }
+        }
+      }
+    },
+    "Nur lokale Dateien werden unterstützt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur lokale Dateien werden unterstützt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only local files are supported."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunt acceptate doar fișiere locale."
           }
         }
       }
@@ -10190,6 +10650,29 @@
         }
       }
     },
+    "Programmdateien in ExeFS bleiben unkomprimiert. Andere Dateien werden nur komprimiert gespeichert, wenn sie kleiner werden; dadurch können gemischte Inhalte entstehen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Programmdateien in ExeFS bleiben unkomprimiert. Andere Dateien werden nur komprimiert gespeichert, wenn sie kleiner werden; dadurch können gemischte Inhalte entstehen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Program files in ExeFS stay uncompressed. Other files are compressed only when this makes them smaller, so the result may use mixed compression."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fișierele program din ExeFS rămân necomprimate. Alte fișiere sunt comprimate doar dacă devin mai mici; rezultatul poate folosi compresie mixtă."
+          }
+        }
+      }
+    },
     "Prüfbefunde ausgewählt": {
       "extractionState": "manual",
       "localizations": {
@@ -10301,6 +10784,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Se verifică containerul modificat…"
+          }
+        }
+      }
+    },
+    "Prüfe konvertierte Datei %@/%@: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe konvertierte Datei %@/%@: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying converted file %@/%@: %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se verifică fișierul convertit %@/%@: %@"
           }
         }
       }
@@ -12812,6 +13318,29 @@
         }
       }
     },
+    "Ungültige Zstandard-Stufe.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungültige Zstandard-Stufe."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid Zstandard level."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nivel Zstandard nevalid."
+          }
+        }
+      }
+    },
     "Ungültige leere Datei.": {
       "extractionState": "manual",
       "localizations": {
@@ -13594,6 +14123,29 @@
         }
       }
     },
+    "Vor der Konvertierung Änderungen übernehmen oder verwerfen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vor der Konvertierung Änderungen übernehmen oder verwerfen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply or discard changes before converting."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplică sau renunță la modificări înainte de conversie."
+          }
+        }
+      }
+    },
     "Vorgang fehlgeschlagen": {
       "extractionState": "manual",
       "localizations": {
@@ -14054,6 +14606,29 @@
         }
       }
     },
+    "Zielkompression": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zielkompression"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target compression"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compresie destinație"
+          }
+        }
+      }
+    },
     "Zielordner gehört nicht zum Paket.": {
       "extractionState": "manual",
       "localizations": {
@@ -14250,7 +14825,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zstandard Level: %@"
+            "value": "Zstandard level: %@"
           }
         },
         "ro": {

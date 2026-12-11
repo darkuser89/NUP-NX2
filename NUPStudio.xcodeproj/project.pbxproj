@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B34D6F11857F008872222CF9 /* ArchiveConversionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B34D6F11857F008872222CFA /* ArchiveConversionTests.swift */; };
+		A34D6F11857F008872222CF9 /* ArchiveConversionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A34D6F11857F008872222CFA /* ArchiveConversionView.swift */; };
+		F24D6F11857F008872222CF9 /* WorkspaceConversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24D6F11857F008872222CFA /* WorkspaceConversion.swift */; };
+		E24D6F11857F008872222CF9 /* ArchiveFileCompressor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E24D6F11857F008872222CFA /* ArchiveFileCompressor.swift */; };
+		D24D6F11857F008872222CF9 /* ArchiveConversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = D24D6F11857F008872222CFA /* ArchiveConversion.swift */; };
 		C24D6F11857F008872222CF9 /* ArchiveCompression.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24D6F11857F008872222CFA /* ArchiveCompression.swift */; };
 		B24D6F11857F008872222CF9 /* TrailingTOCCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24D6F11857F008872222CFA /* TrailingTOCCompatibilityTests.swift */; };
 		A24D6F11857F008872222CF9 /* LZ4CompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24D6F11857F008872222CFA /* LZ4CompatibilityTests.swift */; };
@@ -219,6 +224,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B34D6F11857F008872222CFA /* ArchiveConversionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveConversionTests.swift; sourceTree = "<group>"; };
+		A34D6F11857F008872222CFA /* ArchiveConversionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveConversionView.swift; sourceTree = "<group>"; };
+		F24D6F11857F008872222CFA /* WorkspaceConversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceConversion.swift; sourceTree = "<group>"; };
+		E24D6F11857F008872222CFA /* ArchiveFileCompressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveFileCompressor.swift; sourceTree = "<group>"; };
+		D24D6F11857F008872222CFA /* ArchiveConversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveConversion.swift; sourceTree = "<group>"; };
 		C24D6F11857F008872222CFA /* ArchiveCompression.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveCompression.swift; sourceTree = "<group>"; };
 		B24D6F11857F008872222CFA /* TrailingTOCCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailingTOCCompatibilityTests.swift; sourceTree = "<group>"; };
 		A24D6F11857F008872222CFA /* LZ4CompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LZ4CompatibilityTests.swift; sourceTree = "<group>"; };
@@ -438,6 +448,7 @@
 		32D05E20F05B81AB399E4F28 /* Stores */ = {
 			isa = PBXGroup;
 			children = (
+				F24D6F11857F008872222CFA /* WorkspaceConversion.swift */,
 				BC9F8F320DF369EAC751197D /* LibraryMetadataStore.swift */,
 				8051224E5CB3A719B7F55CAA /* WorkspaceApplicationData.swift */,
 				EC4D2FCB9E7018F98A928A2F /* WorkspaceEditing.swift */,
@@ -485,6 +496,7 @@
 		411B7E4E4ED07B92C1A3D201 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				B34D6F11857F008872222CFA /* ArchiveConversionTests.swift */,
 				7D25EEBA0BB1E74796A07A9F /* AppLanguageTests.swift */,
 				1793DF60BB374D79007F4488 /* ApplicationControlTests.swift */,
 				9EED01D22BC48C3352868508 /* ArchiveEditDraftTests.swift */,
@@ -513,6 +525,7 @@
 		437CAB11C035E2E115A596E5 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				A34D6F11857F008872222CFA /* ArchiveConversionView.swift */,
 				04F182F0E2B452FC4B84A8AB /* AppSettingsView.swift */,
 				D8006D9F5C25CC0CE4F76B80 /* ArchiveEditBar.swift */,
 				C933155954DE1A8C6DF76456 /* ArchiveFileFailuresView.swift */,
@@ -533,6 +546,8 @@
 		46A75F638EEA156A2C74D86F /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				E24D6F11857F008872222CFA /* ArchiveFileCompressor.swift */,
+				D24D6F11857F008872222CFA /* ArchiveConversion.swift */,
 				889B44B55C0FDF90920DFF34 /* ApplicationControl.swift */,
 				30A7B8020773EFC5CD6BA1C4 /* ArchiveContentJournal.swift */,
 				1E00D5E50C28C8C173BF6B2C /* ArchiveDiagnosis.swift */,
@@ -782,6 +797,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B34D6F11857F008872222CF9 /* ArchiveConversionTests.swift in Sources */,
 				D00F5885E814EEA937B7F931 /* AppLanguageTests.swift in Sources */,
 				0E6BE4D3CC314A17F6C98C53 /* ApplicationControlTests.swift in Sources */,
 				A3A223F814EE6FAF7463168C /* ArchiveEditDraftTests.swift in Sources */,
@@ -843,6 +859,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A34D6F11857F008872222CF9 /* ArchiveConversionView.swift in Sources */,
+				F24D6F11857F008872222CF9 /* WorkspaceConversion.swift in Sources */,
+				E24D6F11857F008872222CF9 /* ArchiveFileCompressor.swift in Sources */,
+				D24D6F11857F008872222CF9 /* ArchiveConversion.swift in Sources */,
 				17192BC1CB070B315AD99A68 /* AppLanguage.swift in Sources */,
 				53B2045B0CB881F9917B6BE3 /* AppSettingsView.swift in Sources */,
 				2AB0C9BF5CFAC9899EB1EDEF /* ApplicationControl.swift in Sources */,

@@ -62,6 +62,17 @@ extension NUPCoreTests {
         XCTAssertEqual(try Data(contentsOf: url), before)
     }
 
+    func testTrailingTOCConversionCreatesCanonicalCopyWithoutChangingSource() throws {
+        let url = try trailingTOCFixture(), before = try Data(contentsOf: url)
+        let archive = try NUPArchive(url: url, validation: .browsing)
+        let result = try archive.converted(to: root.appendingPathComponent("converted.nup"),
+            options: ArchiveConversionOptions(codec: .lz4b), context: JobContext())
+        XCTAssertTrue(result.hasCanonicalLayout); XCTAssertTrue(result.permitsEditing)
+        XCTAssertEqual(result.files.map(\.hash), archive.files.map(\.hash))
+        XCTAssertEqual(result.packages.map(\.metadata), archive.packages.map(\.metadata))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
     func testTrailingTOCStillRejectsTruncationUnknownLayoutsAndOverlaps() throws {
         let url = try trailingTOCFixture(), before = try Data(contentsOf: url)
         let tocOffset = try integer(before.uint(8, 8))

@@ -60,6 +60,8 @@ struct NUPStudioApp: App {
                 Button(language.text("Paket entpacken …")) { store.extract() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(store.archive == nil || store.busy)
+                Button(language.text("Kompression konvertieren …"), action: store.showConversion)
+                    .disabled(store.archive == nil || store.busy)
                 Divider()
                 Button(language.text("Abbrechen"), action: store.cancel).keyboardShortcut(".").disabled(!store.busy)
             }
