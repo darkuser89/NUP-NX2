@@ -109,6 +109,7 @@ final class LibraryMetadataTests: XCTestCase {
         let before = try Data(contentsOf: file)
         let result = try LibraryMetadataReader.read(file, context: JobContext())
         XCTAssertEqual(result.item.title, "Metadaten-Spiel")
+        XCTAssertEqual(result.item.compression?.title(in: .de), "RAW (unkomprimiert)")
         XCTAssertEqual(try Data(contentsOf: file), before)
         XCTAssertThrowsError(try NUPArchive(url: file).verify(deep: true, context: JobContext()))
         let context = JobContext(); context.cancel()
@@ -154,6 +155,7 @@ final class LibraryMetadataTests: XCTestCase {
             profile: .specification, destination: file, replacingOriginal: true, context: JobContext())
         catalog.update(try NUPArchive(url: file))
         try await waitFor { catalog.items[file]?.title == "Nachher" }
+        XCTAssertEqual(catalog.items[file]?.compression?.count(.raw), 1)
         XCTAssertNil(defaults.object(forKey: "libraryMetadataPolicy"))
         let other = root.appendingPathComponent("leer"); try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         catalog.load(try LibraryScanner.scan(other))

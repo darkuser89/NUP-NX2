@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C24D6F11857F008872222CF9 /* ArchiveCompression.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24D6F11857F008872222CFA /* ArchiveCompression.swift */; };
 		B24D6F11857F008872222CF9 /* TrailingTOCCompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24D6F11857F008872222CFA /* TrailingTOCCompatibilityTests.swift */; };
 		A24D6F11857F008872222CF9 /* LZ4CompatibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24D6F11857F008872222CFA /* LZ4CompatibilityTests.swift */; };
 		02B6A6E00758E14D407EEA06 /* ArchiveInspectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9BB9F501263C9F58E33E40B /* ArchiveInspectionTests.swift */; };
@@ -218,6 +219,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C24D6F11857F008872222CFA /* ArchiveCompression.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveCompression.swift; sourceTree = "<group>"; };
 		B24D6F11857F008872222CFA /* TrailingTOCCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailingTOCCompatibilityTests.swift; sourceTree = "<group>"; };
 		A24D6F11857F008872222CFA /* LZ4CompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LZ4CompatibilityTests.swift; sourceTree = "<group>"; };
 		011914EF8C4CF22A56E3081F /* zstdmt_compress.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zstdmt_compress.h; sourceTree = "<group>"; };
@@ -598,6 +600,7 @@
 				51BCDB04AF714D4261D75790 /* LibraryMetadata.swift */,
 				594C879B34E452A40012A0E5 /* LibrarySnapshot.swift */,
 				D200D5356A156BE38BAF6559 /* NUPModels.swift */,
+				C24D6F11857F008872222CFA /* ArchiveCompression.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -883,6 +886,7 @@
 				D86E53AAAF7292972D7E43C1 /* MetadataView.swift in Sources */,
 				95A56A3CA37A1DA9D44E138D /* NUPArchive.swift in Sources */,
 				1F0EABFC112595A193A89BDD /* NUPModels.swift in Sources */,
+				C24D6F11857F008872222CF9 /* ArchiveCompression.swift in Sources */,
 				64A8E575089B3728A87E350D /* NUPStudioApp.swift in Sources */,
 				31B0046FB3EAD5F3723C2F0B /* NUPWriter.swift in Sources */,
 				A8216604DF0B127332AAAE5F /* NativeMenuLocalization.swift in Sources */,

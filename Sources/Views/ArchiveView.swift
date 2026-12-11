@@ -131,6 +131,9 @@ struct ArchiveView: View {
                     Text(archive.url.lastPathComponent).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
                     Text(language.text("\(String(describing: archive.packages.count)) Pakete · \(String(describing: archive.files.count)) Dateien · \(String(describing: ByteCountFormatter.string(fromByteCount: Int64(clamping: archive.fileSize), countStyle: .file)))"))
                         .font(.caption).foregroundStyle(.secondary)
+                    Text(language.text("Kompression: \(archive.compression.title(in: language))"))
+                        .font(.caption).textSelection(.enabled)
+                        .help(archive.compression.details + "\n" + language.text("Kompression der gespeicherten Dateien. Leere Dateien werden nicht mitgezählt."))
                 }
                 Spacer()
                 Menu {
@@ -153,6 +156,10 @@ struct ArchiveView: View {
                 }.frame(maxWidth: 300).disabled(store.busy)
                 LabeledContent(language.text("Titel-ID")) { Text(package.titleIDString).monospaced().textSelection(.enabled) }.font(.caption)
                 if package.flags & 1 != 0 { Text(language.text("Standalone-Update")).font(.caption).foregroundStyle(.secondary) }
+            }
+            if archive.packages.count > 1 {
+                LabeledContent(language.text("Paket-Kompression"), value: archive.compression(package: package.id).title(in: language))
+                    .font(.caption).textSelection(.enabled).help(archive.compression(package: package.id).details)
             }
         }
     }
@@ -202,8 +209,9 @@ struct ArchiveView: View {
                     Text(size(node.storedSize)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }.width(100)
                 TableColumn(language.text("Codec")) { node in
-                    Text(node.id < 0 ? language.text("Neu") : (node.codec.map { ["RAW", "ZSTD", "LZ4"][Int($0)] } ?? "—"))
+                    Text(node.id < 0 ? language.text("Neu") : (node.codec.flatMap(NUPCompressionCodec.init(rawValue:))?.shortName ?? "—"))
                         .font(.system(size: 10, design: .monospaced))
+                        .help(node.codec.flatMap(NUPCompressionCodec.init(rawValue:))?.name(in: language) ?? "")
                 }.width(54)
             }.padding(.horizontal, 16)
                 .disabled(store.busy)

@@ -34,6 +34,9 @@ extension NUPCoreTests {
         let plain = lz4PlainBlock + Data("tail".utf8)
         let extent = lz4Extent([lz4CompressedBlock, Data("tail".utf8)])
         try write("lz4-dump/romfs/lz4.bin", plain)
+        try write("lz4-dump/romfs/raw.txt", Data([7, 8, 9]))
+        try write("lz4-dump/romfs/zstd.bin", Data(repeating: 68, count: 8192))
+        try write("lz4-dump/romfs/zz-empty.bin", Data())
         let url = root.appendingPathComponent("lz4.nup")
         try NUPWriter.pack(source: root.appendingPathComponent("lz4-dump"), destination: url,
                            options: PackOptions(), context: JobContext())
@@ -52,6 +55,11 @@ extension NUPCoreTests {
 
         let archive = try NUPArchive(url: url)
         XCTAssertEqual(archive.files[0].codec, 2)
+        XCTAssertEqual(archive.compression.title(in: .de), "Gemischt: RAW + Zstandard + LZ4B")
+        XCTAssertEqual(archive.compression.count(.raw), 1)
+        XCTAssertEqual(archive.compression.count(.zstandard), 1)
+        XCTAssertEqual(archive.compression.count(.lz4b), 1)
+        XCTAssertEqual(try LibraryMetadataReader.read(url, context: JobContext()).item.compression, archive.compression)
         try archive.verify(deep: true, context: JobContext())
         let destination = root.appendingPathComponent("lz4-extracted")
         try archive.extract(package: 0, subtree: nil, destination: destination, context: JobContext())

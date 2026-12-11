@@ -44,6 +44,9 @@ struct LibraryView: View {
                         Text(entry.relativePath).lineLimit(1).foregroundStyle(.secondary)
                             .help(entry.url.path)
                     }.width(min: 150, ideal: 330)
+                    TableColumn(language.text("Kompression")) { entry in
+                        LibraryCompressionCell(url: entry.url, metadata: metadata)
+                    }.width(min: 140, ideal: 210)
                     TableColumn(language.text("Größe")) { entry in
                         Text(entry.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
                             .monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
@@ -126,5 +129,18 @@ struct LibraryView: View {
 
     private func editCover(_ selected: Set<URL>) {
         if selected.count == 1, let url = selected.first { store.requestLibraryCover(url) }
+    }
+}
+
+private struct LibraryCompressionCell: View {
+    @Environment(\.appLanguage) private var language
+    let url: URL
+    @ObservedObject var metadata: LibraryMetadataStore
+
+    var body: some View {
+        let item = metadata.items[url]
+        Text(item?.compression?.title(in: language) ?? (item?.notice == nil ? "—" : language.text("Unbekannt")))
+            .font(.caption).lineLimit(2)
+            .help(item?.compression?.details ?? item?.notice ?? "")
     }
 }

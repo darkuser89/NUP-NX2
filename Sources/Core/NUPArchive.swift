@@ -19,6 +19,12 @@ struct NUPArchive: Sendable {
     let romfsRepairs: [ArchiveROMFSRepair]
     private var nodeParents: [Int] = []
     private var nodePackages: [Int] = []
+    private(set) var compression = ArchiveCompressionSummary()
+    private var packageCompressions: [ArchiveCompressionSummary] = []
+
+    func compression(package index: Int) -> ArchiveCompressionSummary {
+        packageCompressions.indices.contains(index) ? packageCompressions[index] : ArchiveCompressionSummary()
+    }
 
     init(url: URL, context: JobContext = JobContext(), recoverPendingMetadata: Bool = true,
          validation: ArchiveValidation = .strict, repairLayout: ArchiveRepairLayout? = nil) throws {
@@ -206,6 +212,8 @@ struct NUPArchive: Sendable {
         let hasBase = packages.contains { $0.kind == 0 }
         nodeParents = Array(repeating: -1, count: directories.count + files.count)
         nodePackages = Array(repeating: -1, count: nodeParents.count)
+        compression = ArchiveCompressionSummary()
+        packageCompressions = Array(repeating: ArchiveCompressionSummary(), count: packages.count)
         var visitedCount = 0
         for package in packages {
             if package.kind == 1 && validation != .packageDiagnosis {
@@ -234,6 +242,9 @@ struct NUPArchive: Sendable {
                     else {
                         try require(nodePackages[child] == -1, L10n.text("Mehrfach referenzierter Dateiknoten."))
                         nodePackages[child] = package.id
+                        let file = files[child - directories.count]
+                        compression.include(file)
+                        packageCompressions[package.id].include(file)
                         visitedCount += 1
                     }
                 }

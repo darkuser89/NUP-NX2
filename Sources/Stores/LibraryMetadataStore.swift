@@ -91,11 +91,11 @@ final class LibraryMetadataStore: ObservableObject {
     func update(_ archive: NUPArchive) {
         guard snapshot?.entries.contains(where: { $0.url == archive.url }) == true else { return }
         // Keep edits fresh without rebuilding the whole catalog or decoding images on the main thread.
-        let identifier = generation, token = UUID(), url = archive.url, packages = archive.packages
+        let identifier = generation, token = UUID(), url = archive.url, packages = archive.packages, compression = archive.compression
         entryRevisions[url] = token
         Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
-                autoreleasepool { LibraryMetadataReader.metadata(from: packages) }
+                autoreleasepool { LibraryMetadataReader.metadata(from: packages, compression: compression) }
             }.value
             guard let self, self.generation == identifier, self.entryRevisions[url] == token else { return }
             self.apply(result, to: url)

@@ -74,12 +74,29 @@ final class NUPCoreTests: XCTestCase {
         XCTAssertEqual(large.codec, 1)
         XCTAssertEqual(large.offset, duplicate.offset)
         XCTAssertEqual(archive.files.first { $0.name == "raw.bin" }?.codec, 0)
+        XCTAssertEqual(archive.compression.title(in: .de), "Gemischt: RAW + Zstandard")
+        XCTAssertEqual(archive.compression.count(.raw), 4)
+        XCTAssertEqual(archive.compression.count(.zstandard), 4)
+        XCTAssertEqual(archive.compression(package: 0).count(.raw), 2)
+        XCTAssertEqual(archive.compression(package: 0).count(.zstandard), 4)
+        XCTAssertEqual(archive.compression(package: 1).title(in: .en), "RAW (uncompressed)")
+        XCTAssertEqual(archive.compression(package: 2).count(.raw), 1)
         try archive.verify(deep: true, context: JobContext())
         let target = root.appendingPathComponent("unpacked")
         try archive.extract(package: 0, subtree: nil, destination: target, context: JobContext())
         XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/large.bin")), Data(repeating: 65, count: 3 * 1024 * 1024 + 133))
         XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/日本語.txt")), Data("Grüße 🌍".utf8))
         XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/empty")), Data())
+    }
+
+    func testCompressionSummaryDoesNotLabelEmptyFilesAsRawCompression() throws {
+        try write("empty-only/romfs/empty", Data())
+        let url = root.appendingPathComponent("empty-only.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("empty-only"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        let archive = try NUPArchive(url: url)
+        XCTAssertEqual(archive.compression.title(in: .de), "Keine Dateidaten")
+        XCTAssertEqual(archive.compression.count(.raw), 0)
     }
     func testSpecificationProfileAndLocalizedMetadata() throws {
         var options = PackOptions()

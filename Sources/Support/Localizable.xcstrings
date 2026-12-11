@@ -6349,6 +6349,29 @@
         }
       }
     },
+    "Gemischt: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemischt: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mixed: %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mixt: %@"
+          }
+        }
+      }
+    },
     "Gesamten Entwurf als neue NUP speichern": {
       "extractionState": "manual",
       "localizations": {
@@ -6855,6 +6878,29 @@
         }
       }
     },
+    "Keine Dateidaten": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Dateidaten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No file data"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fără date de fișier"
+          }
+        }
+      }
+    },
     "Keine Korrektur auswählen": {
       "extractionState": "manual",
       "localizations": {
@@ -7108,6 +7154,52 @@
         }
       }
     },
+    "Kompression": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compression"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compresie"
+          }
+        }
+      }
+    },
+    "Kompression der gespeicherten Dateien. Leere Dateien werden nicht mitgezählt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression der gespeicherten Dateien. Leere Dateien werden nicht mitgezählt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compression of the saved files. Empty files are not counted."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compresia fișierelor salvate. Fișierele goale nu sunt numărate."
+          }
+        }
+      }
+    },
     "Kompression und Format": {
       "extractionState": "manual",
       "localizations": {
@@ -7127,6 +7219,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Compresie și format"
+          }
+        }
+      }
+    },
+    "Kompression: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompression: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compression: %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compresie: %@"
           }
         }
       }
@@ -9822,6 +9937,29 @@
         }
       }
     },
+    "Paket-Kompression": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paket-Kompression"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Package compression"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compresia pachetului"
+          }
+        }
+      }
+    },
     "Paket-Metadaten stimmen nicht überein.": {
       "extractionState": "manual",
       "localizations": {
@@ -10370,6 +10508,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dosarul sursă are o adâncime de peste 256 de niveluri."
+          }
+        }
+      }
+    },
+    "RAW (unkomprimiert)": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW (unkomprimiert)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW (uncompressed)"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW (necomprimat)"
           }
         }
       }
@@ -11957,6 +12118,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "UUID reparat · Container redeschis pentru editare. Conținutul fișierelor este nemodificat."
+          }
+        }
+      }
+    },
+    "Unbekannt": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unbekannt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Necunoscut"
           }
         }
       }

@@ -7,6 +7,7 @@ struct LibraryItemMetadata: Sendable {
     }
     var hasCover = false
     var notice: String?
+    var compression: ArchiveCompressionSummary?
     private(set) var searchKey: String?
 
     init(title: String? = nil, hasCover: Bool = false, notice: String? = nil) {

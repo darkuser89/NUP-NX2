@@ -8,12 +8,12 @@ enum LibraryMetadataReader {
         // Library previews never recover journals or write to the user's NUP.
         let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
         try context.check()
-        let result = metadata(from: archive.packages)
+        let result = metadata(from: archive.packages, compression: archive.compression)
         try archive.revision.requireCurrent(at: url)
         return result
     }
 
-    static func metadata(from packages: [NUPPackage]) -> LibraryMetadataResult {
+    static func metadata(from packages: [NUPPackage], compression: ArchiveCompressionSummary? = nil) -> LibraryMetadataResult {
         let ordered = packages.filter { $0.kind == 0 } + packages.filter { $0.kind != 0 }
         var title: String?, cover: Data?
         for package in ordered {
@@ -26,7 +26,9 @@ enum LibraryMetadataReader {
             if cover == nil { cover = localizedValue(package.metadata[profile.type(10)], valid: isImage) }
         }
         let thumbnail = cover.flatMap(makeThumbnail)
-        return LibraryMetadataResult(item: LibraryItemMetadata(title: title, hasCover: thumbnail != nil), thumbnail: thumbnail)
+        var item = LibraryItemMetadata(title: title, hasCover: thumbnail != nil)
+        item.compression = compression
+        return LibraryMetadataResult(item: item, thumbnail: thumbnail)
     }
 
     private static func readableText(_ data: Data?) -> String? {
