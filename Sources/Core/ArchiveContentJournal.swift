@@ -78,9 +78,10 @@ struct ArchiveContentJournal {
         try write(oldTOC); try write(newTOC)
         try output.write(contentsOf: Data(hash.finalize()))
         try output.synchronize()
+        try output.close()
         try context.check()
-        try require(renamex_np(temporary.path, pending.path, UInt32(RENAME_EXCL)) == 0,
-                    L10n.text("Wiederherstellungsprotokoll kann nicht veröffentlicht werden."))
+        try TransactionJournal.publish(temporary, to: pending,
+                    failure: L10n.text("Wiederherstellungsprotokoll kann nicht veröffentlicht werden."))
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
 
@@ -202,17 +203,18 @@ struct ArchiveContentJournal {
 
     static func rollback(url: URL, file: FileHandle) throws {
         let paths = journals(for: url)
-        let input = try regularFile(paths.pending)
+        let input = try TransactionJournal.open(paths.pending)
         defer { try? input.close() }
         let journal = try Self(input: input)
         try journal.restore(url: url, file: file, input: input)
+        try input.close()
         try FileManager.default.removeItem(at: paths.pending)
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
     static func markCommitted(url: URL) throws {
         let paths = journals(for: url)
-        try require(renamex_np(paths.pending.path, paths.committed.path, UInt32(RENAME_EXCL)) == 0,
-                    L10n.text("Dateiänderung konnte nicht abgeschlossen werden."))
+        try TransactionJournal.commit(paths.pending, to: paths.committed,
+                    failure: L10n.text("Dateiänderung konnte nicht abgeschlossen werden."))
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
     static func recoverIfNeeded(url: URL) throws {
@@ -224,7 +226,7 @@ struct ArchiveContentJournal {
         let file = try regularFile(url, writable: true)
         defer { try? file.close() }
         try MetadataTransaction.lock(file)
-        let input = try regularFile(pending ? paths.pending : paths.committed)
+        let input = try TransactionJournal.open(pending ? paths.pending : paths.committed)
         defer { try? input.close() }
         let journal = try Self(input: input)
         try journal.requireIdentity(file)
@@ -234,6 +236,7 @@ struct ArchiveContentJournal {
             try require(current.header == journal.newHeader && current.toc == journal.newTOC,
                         L10n.text("Die abgeschlossene Dateiänderung wurde danach verändert."))
         }
+        try input.close()
         try fm.removeItem(at: pending ? paths.pending : paths.committed)
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }

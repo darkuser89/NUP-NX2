@@ -141,7 +141,8 @@ struct ArchiveRepairJournal {
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close(); try? FileManager.default.removeItem(at: temporary) }
         try file.write(contentsOf: data); try file.synchronize()
-        try require(renamex_np(temporary.path, pending.path, UInt32(RENAME_EXCL)) == 0, L10n.text("Reparaturprotokoll kann nicht veröffentlicht werden."))
+        try file.close()
+        try TransactionJournal.publish(temporary, to: pending, failure: L10n.text("Reparaturprotokoll kann nicht veröffentlicht werden."))
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
 
@@ -195,11 +196,11 @@ struct ArchiveRepairJournal {
     }
     static func markCommitted(url: URL) throws {
         let p = journals(for: url)
-        try require(renamex_np(p.pending.path, p.committed.path, UInt32(RENAME_EXCL)) == 0, L10n.text("Reparatur kann nicht abgeschlossen werden."))
+        try TransactionJournal.commit(p.pending, to: p.committed, failure: L10n.text("Reparatur kann nicht abgeschlossen werden."))
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
     private static func read(_ url: URL) throws -> Self {
-        let file = try regularFile(url); defer { try? file.close() }
+        let file = try TransactionJournal.open(url); defer { try? file.close() }
         let count = try file.seekToEnd(); try require(count <= UInt64(limit), L10n.text("Reparaturprotokoll ist zu groß."))
         return try Self(data: readRange(file, offset: 0, count: integer(count)))
     }

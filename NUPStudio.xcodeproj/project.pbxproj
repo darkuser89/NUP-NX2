@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D34D6F11857F008872222CF9 /* TransactionJournalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D34D6F11857F008872222CFA /* TransactionJournalTests.swift */; };
+		C34D6F11857F008872222CF9 /* TransactionJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C34D6F11857F008872222CFA /* TransactionJournal.swift */; };
 		B34D6F11857F008872222CF9 /* ArchiveConversionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B34D6F11857F008872222CFA /* ArchiveConversionTests.swift */; };
 		A34D6F11857F008872222CF9 /* ArchiveConversionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A34D6F11857F008872222CFA /* ArchiveConversionView.swift */; };
 		F24D6F11857F008872222CF9 /* WorkspaceConversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24D6F11857F008872222CFA /* WorkspaceConversion.swift */; };
@@ -224,6 +226,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D34D6F11857F008872222CFA /* TransactionJournalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionJournalTests.swift; sourceTree = "<group>"; };
+		C34D6F11857F008872222CFA /* TransactionJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionJournal.swift; sourceTree = "<group>"; };
 		B34D6F11857F008872222CFA /* ArchiveConversionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveConversionTests.swift; sourceTree = "<group>"; };
 		A34D6F11857F008872222CFA /* ArchiveConversionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveConversionView.swift; sourceTree = "<group>"; };
 		F24D6F11857F008872222CFA /* WorkspaceConversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceConversion.swift; sourceTree = "<group>"; };
@@ -496,6 +500,7 @@
 		411B7E4E4ED07B92C1A3D201 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				D34D6F11857F008872222CFA /* TransactionJournalTests.swift */,
 				B34D6F11857F008872222CFA /* ArchiveConversionTests.swift */,
 				7D25EEBA0BB1E74796A07A9F /* AppLanguageTests.swift */,
 				1793DF60BB374D79007F4488 /* ApplicationControlTests.swift */,
@@ -546,6 +551,7 @@
 		46A75F638EEA156A2C74D86F /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				C34D6F11857F008872222CFA /* TransactionJournal.swift */,
 				E24D6F11857F008872222CFA /* ArchiveFileCompressor.swift */,
 				D24D6F11857F008872222CFA /* ArchiveConversion.swift */,
 				889B44B55C0FDF90920DFF34 /* ApplicationControl.swift */,
@@ -797,6 +803,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D34D6F11857F008872222CF9 /* TransactionJournalTests.swift in Sources */,
 				B34D6F11857F008872222CF9 /* ArchiveConversionTests.swift in Sources */,
 				D00F5885E814EEA937B7F931 /* AppLanguageTests.swift in Sources */,
 				0E6BE4D3CC314A17F6C98C53 /* ApplicationControlTests.swift in Sources */,
@@ -859,6 +866,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C34D6F11857F008872222CF9 /* TransactionJournal.swift in Sources */,
 				A34D6F11857F008872222CF9 /* ArchiveConversionView.swift in Sources */,
 				F24D6F11857F008872222CF9 /* WorkspaceConversion.swift in Sources */,
 				E24D6F11857F008872222CF9 /* ArchiveFileCompressor.swift in Sources */,

@@ -123,8 +123,9 @@ struct MetadataTransaction {
         defer { try? output.close(); try? FileManager.default.removeItem(at: temporary) }
         try output.write(contentsOf: journalData)
         try output.synchronize()
-        try require(renamex_np(temporary.path, paths.pending.path, UInt32(RENAME_EXCL)) == 0,
-                    L10n.text("Metadaten-Protokoll kann nicht veröffentlicht werden."))
+        try output.close()
+        try TransactionJournal.publish(temporary, to: paths.pending,
+                    failure: L10n.text("Metadaten-Protokoll kann nicht veröffentlicht werden."))
         Self.syncDirectory(url.deletingLastPathComponent())
     }
 
@@ -145,8 +146,8 @@ struct MetadataTransaction {
     }
     func markCommitted(url: URL) throws {
         let paths = Self.journals(for: url)
-        try require(renamex_np(paths.pending.path, paths.committed.path, UInt32(RENAME_EXCL)) == 0,
-                    L10n.text("Metadaten-Aktualisierung konnte nicht abgeschlossen werden."))
+        try TransactionJournal.commit(paths.pending, to: paths.committed,
+                    failure: L10n.text("Metadaten-Aktualisierung konnte nicht abgeschlossen werden."))
         Self.syncDirectory(url.deletingLastPathComponent())
     }
 
@@ -300,12 +301,13 @@ struct MetadataTransaction {
         defer { try? file.close() }
         try lock(file)
         let journalURL = pending ? paths.pending : paths.committed
-        let journalFile = try regularFile(journalURL)
+        let journalFile = try TransactionJournal.open(journalURL)
         defer { try? journalFile.close() }
         let size = try journalFile.seekToEnd()
         try require(size <= UInt64(journalLimit), L10n.text("Metadaten-Protokoll ist zu groß."))
         try journalFile.seek(toOffset: 0)
         let transaction = try MetadataTransaction(journal: readExactly(journalFile, integer(size)))
+        try journalFile.close()
         try transaction.requireIdentity(file)
         if pending {
             try transaction.restore(url: url, file: file)
