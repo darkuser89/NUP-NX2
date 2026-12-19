@@ -18,7 +18,9 @@ git tag v1.0.1
 git push origin v1.0.1
 ```
 
-Das Versions-Tag hat das Format `vMAJOR.MINOR.PATCH`. Die App erhält die Tag-Version und GitHubs Laufnummer als Buildnummer. Ein bereits veröffentlichtes Release wird nicht ersetzt. Unter **Actions → macOS Build und Release → Run workflow** lässt sich zusätzlich ein Build ohne Veröffentlichung starten. `script/ci_build.sh` ist ausschließlich für GitHub Actions vorgesehen; der lokale Run-Button bleibt unverändert.
+Das Versions-Tag hat das Format `vMAJOR.MINOR.PATCH` und bestimmt die Versionsnummer der veröffentlichten App. Alle GitHub-Builds übernehmen die Buildnummer aus `CURRENT_PROJECT_VERSION` des Xcode-App-Targets `NUPStudio`. Vor dem Verpacken prüft der Workflow, ob `CFBundleVersion` in der fertigen App mit diesem Wert übereinstimmt.
+
+Ein bereits veröffentlichtes Release bleibt unverändert. Unter **Actions → macOS Build und Release → Run workflow** lässt sich zusätzlich ein Build ohne Veröffentlichung starten. `script/ci_build.sh` ist ausschließlich für GitHub Actions vorgesehen.
 
 ## Öffnen und starten
 

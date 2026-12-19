@@ -6,19 +6,21 @@ if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
   echo "Dieses Skript ist ausschließlich für GitHub Actions vorgesehen." >&2
   exit 1
 fi
-: "${RUNNER_TEMP:?}" "${GITHUB_OUTPUT:?}" "${GITHUB_RUN_NUMBER:?}"
+: "${RUNNER_TEMP:?}" "${GITHUB_OUTPUT:?}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$RUNNER_TEMP/NUPStudio"
 DIST_DIR="$RUNNER_TEMP/NUPStudio-distribution"
 APP_BUNDLE="$BUILD_DIR/Build/Products/Release/NUP Studio.app"
-VERSION_ARGS=("CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER")
+RELEASE_ARGS=(-project NUPStudio.xcodeproj -scheme NUPStudio
+  -configuration Release -destination 'platform=macOS,arch=arm64'
+  -derivedDataPath "$BUILD_DIR" ENABLE_DEBUG_DYLIB=NO)
 ZIP_NAME="NUP-Studio-macOS-arm64.zip"
 if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
   if [[ ! "${GITHUB_REF_NAME:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Release-Tags müssen dem Format v1.0.0 entsprechen." >&2
     exit 1
   fi
-  VERSION_ARGS+=("MARKETING_VERSION=${GITHUB_REF_NAME#v}")
+  RELEASE_ARGS+=("MARKETING_VERSION=${GITHUB_REF_NAME#v}")
   ZIP_NAME="NUP-Studio-${GITHUB_REF_NAME}-macOS-arm64.zip"
 fi
 cd "$ROOT_DIR"
@@ -31,16 +33,23 @@ xcodebuild -project NUPStudio.xcodeproj -scheme NUPStudio \
   -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120 \
   test 2>&1 | tee "$RUNNER_TEMP/NUPStudio-test.log"
 
-xcodebuild -project NUPStudio.xcodeproj -scheme NUPStudio \
-  -configuration Release -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath "$BUILD_DIR" \
-  ENABLE_DEBUG_DYLIB=NO \
-  "${VERSION_ARGS[@]}" build 2>&1 | tee "$RUNNER_TEMP/NUPStudio-build.log"
+# Read the resolved build number for the app, excluding libraries and tests.
+PROJECT_BUILD="$(xcodebuild "${RELEASE_ARGS[@]}" -showBuildSettings -json | python3 -c '
+import json, sys
+app, = [item["buildSettings"] for item in json.load(sys.stdin) if item["target"] == "NUPStudio"]
+print(app["CURRENT_PROJECT_VERSION"])
+')"
+xcodebuild "${RELEASE_ARGS[@]}" build 2>&1 | tee "$RUNNER_TEMP/NUPStudio-build.log"
 
 [[ -d "$APP_BUNDLE" ]]
 [[ "$(lipo -archs "$APP_BUNDLE/Contents/MacOS/NUP Studio")" == "arm64" ]]
 codesign --verify --deep --strict "$APP_BUNDLE"
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_BUNDLE/Contents/Info.plist")" == "$GITHUB_RUN_NUMBER" ]]
+APP_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_BUNDLE/Contents/Info.plist")"
+if [[ -z "$PROJECT_BUILD" || "$APP_BUILD" != "$PROJECT_BUILD" ]]; then
+  echo "::error::Buildnummer der App ($APP_BUILD) weicht vom Xcode-Projekt ($PROJECT_BUILD) ab."
+  exit 1
+fi
+echo "::notice title=NUP Studio::Buildnummer $APP_BUILD stimmt mit dem Xcode-Projekt überein."
 if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist")" == "${GITHUB_REF_NAME#v}" ]]
 fi
