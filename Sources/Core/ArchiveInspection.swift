@@ -9,6 +9,7 @@ struct ArchiveFileFailure: Identifiable, Sendable {
 
 struct ArchiveFileCheck: Sendable {
     var checked = 0
+    var reused = 0
     var failed = 0
     var failures: [ArchiveFileFailure] = []
     static let detailLimit = 10_000
@@ -25,9 +26,28 @@ enum ArchiveInspection {
         defer { try? input.close() }
         try require(FileRevision(handle: input) == source.revision, L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))
         var check = ArchiveFileCheck()
+        // validateRegions guarantees equal stored size, codec, logical size and
+        // SHA-256 for shared offsets. Never reuse failures or empty-file hashes.
+        var verifiedOffsets = Set<UInt64>()
+        let total = max(1, source.files.reduce(0.0) { $0 + Double(max(1, $1.size)) })
+        var completed = 0.0
         for (index, file) in source.files.enumerated() {
-            try context.report(Double(index) / Double(max(1, source.files.count)), .localized("Datei \(String(describing: index + 1))/\(String(describing: source.files.count)): \(String(describing: file.name))"), force: index == 0)
-            do { try StreamCodec.consume(file, input: input, context: context) }
+            let message = AppMessage.localized("Datei \(String(describing: index + 1))/\(String(describing: source.files.count)): \(String(describing: file.name))")
+            try context.report(completed / total, message, force: index == 0)
+            do {
+                if file.size > 0 && verifiedOffsets.contains(file.offset) {
+                    check.reused += 1
+                } else {
+                    var processed = 0.0
+                    try StreamCodec.consume(file, input: input, context: context) { data in
+                        processed += Double(data.count)
+                        if processed < Double(file.size) {
+                            try context.report((completed + processed) / total, message)
+                        }
+                    }
+                    if file.size > 0 { verifiedOffsets.insert(file.offset) }
+                }
+            }
             catch is CancellationError { throw CancellationError() }
             catch {
                 try source.revision.requireCurrent(at: url)
@@ -41,6 +61,7 @@ enum ArchiveInspection {
                 }
             }
             check.checked += 1
+            completed += Double(max(1, file.size))
         }
         try source.revision.requireCurrent(at: url)
         try require(FileRevision(handle: input) == source.revision, L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))

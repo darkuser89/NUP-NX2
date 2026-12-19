@@ -3,9 +3,12 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum FilePanels {
-    static func archive() -> URL? {
+    static func archive(forDiagnosis: Bool = false) -> URL? {
         let panel = NSOpenPanel()
         panel.title = L10n.text("NUP-Container öffnen")
+        if !forDiagnosis {
+            panel.message = L10n.text("Beim Öffnen korrigiert NUP Studio die Sortierung und UUID bei Bedarf direkt in der Datei. Für eine Prüfung ohne Änderungen wähle „Diagnose / Reparatur“.")
+        }
         panel.prompt = L10n.text("Öffnen")
         panel.allowedContentTypes = [UTType(filenameExtension: "nup") ?? .data]
         return panel.runModal() == .OK ? panel.url : nil

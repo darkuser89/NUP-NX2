@@ -23,6 +23,7 @@ struct ArchiveRepairReport: Identifiable, Sendable {
     var source: NUPArchive?
     var proposed: ArchiveRepairLayout?
     var layoutPlan: ArchiveFilePlan?
+    var repairsOrder: Bool { layoutPlan != nil && source?.orderRepairs.isEmpty == false }
     var canRepair: Bool { blockers.isEmpty && (layoutPlan != nil || (proposed != nil && (uuidChanged || !romfs.isEmpty || packages.contains(where: \.changed)))) }
 }
 
@@ -46,6 +47,9 @@ enum ArchiveDiagnosis {
             try ArchiveRepairJournal.requireNoPendingChanges(at: url)
             let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
             report.source = archive
+            if !archive.orderRepairs.isEmpty {
+                return try inspect(url, context: context)
+            }
             if !archive.hasCanonicalUUID {
                 var header = archive.header
                 header.put(try uuid(toc: archive.toc), at: 80)
@@ -68,10 +72,11 @@ enum ArchiveDiagnosis {
             let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .packageDiagnosis)
             report.source = archive
             report.romfs = archive.romfsRepairs
-            if !archive.hasCanonicalLayout {
+            if !archive.hasCanonicalLayout || !archive.orderRepairs.isEmpty {
                 let source = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
                 report.source = source
-                report.layoutPlan = try ArchiveFilePlan(archive: source, groups: [], stageSize: 0, normalizeLayout: true)
+                report.layoutPlan = try ArchiveFilePlan.repair(source, context: context)
+                report.uuidChanged = !source.hasCanonicalUUID
                 try source.revision.requireCurrent(at: url)
                 return report
             }

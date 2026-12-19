@@ -1588,6 +1588,29 @@
         }
       }
     },
+    "Beim Öffnen korrigiert NUP Studio die Sortierung und UUID bei Bedarf direkt in der Datei. Für eine Prüfung ohne Änderungen wähle „Diagnose / Reparatur“.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Öffnen korrigiert NUP Studio die Sortierung und UUID bei Bedarf direkt in der Datei. Für eine Prüfung ohne Änderungen wähle „Diagnose / Reparatur“."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NUP Studio automatically corrects the sort order and UUID in the original file when you open it if needed. To check without making changes, choose Diagnose / Repair."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La deschidere, NUP Studio corectează ordinea și UUID-ul direct în fișier, dacă este necesar. Pentru a verifica fără modificări, alege Diagnosticare / Reparare."
+          }
+        }
+      }
+    },
     "Belegdateien überschreiten das Diagnose-Limit.": {
       "extractionState": "manual",
       "localizations": {
@@ -1745,6 +1768,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Conținutul deteriorat necesită un fișier sursă intact. Selectează problemele pentru a evidenția fișierele în lista de conținut. Fișierele nu sunt șterse."
+          }
+        }
+      }
+    },
+    "Betroffene Verzeichnisse": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Betroffene Verzeichnisse"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Affected directories"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Directoare afectate"
           }
         }
       }
@@ -2991,6 +3037,29 @@
         }
       }
     },
+    "Coveransicht": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Coveransicht"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cover view"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vizualizare coperți"
+          }
+        }
+      }
+    },
     "DLC": {
       "extractionState": "manual",
       "localizations": {
@@ -3888,6 +3957,29 @@
         }
       }
     },
+    "Dateirechte stehen auf „Nur Lesen“. Zum Ändern im Finder die Schreibrechte prüfen und die NUP erneut öffnen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dateirechte stehen auf „Nur Lesen“. Zum Ändern im Finder die Schreibrechte prüfen und die NUP erneut öffnen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File permissions are set to read-only. Check write permissions in Finder and reopen the NUP to edit it."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fișierul are permisiuni doar pentru citire. Verifică drepturile de scriere în Finder și redeschide fișierul NUP pentru a-l edita."
+          }
+        }
+      }
+    },
     "Dateistand konnte nicht gelesen werden.": {
       "extractionState": "manual",
       "localizations": {
@@ -4413,6 +4505,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Diagnostichează sau repară…"
+          }
+        }
+      }
+    },
+    "Die App sortiert die Einträge nach UTF-8 und korrigiert bei Bedarf die UUID. Ein Rücknahmeprotokoll schützt den Vorgang. Metadaten und Spieldaten bleiben unverändert.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die App sortiert die Einträge nach UTF-8 und korrigiert bei Bedarf die UUID. Ein Rücknahmeprotokoll schützt den Vorgang. Metadaten und Spieldaten bleiben unverändert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app sorts entries by UTF-8 and corrects the UUID if needed. An undo journal protects the operation. Metadata and game data remain unchanged."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicația sortează intrările după UTF-8 și corectează UUID-ul dacă este necesar. Un jurnal de recuperare protejează operația. Metadatele și datele jocului rămân neschimbate."
           }
         }
       }
@@ -7085,6 +7200,29 @@
         }
       }
     },
+    "Kein Schreibzugriff auf „%@“. Prüfe im Finder unter „Informationen“ den Schreibschutz und die Zugriffsrechte. Öffne die Datei danach erneut.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Schreibzugriff auf „%@“. Prüfe im Finder unter „Informationen“ den Schreibschutz und die Zugriffsrechte. Öffne die Datei danach erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot write to “%@”. In Finder, use Get Info to check whether the file is locked and review its permissions. Then reopen it."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nu ai acces de scriere la „%@”. În Finder, verifică în fereastra de informații dacă fișierul este blocat și dacă ai drept de scriere. Apoi redeschide-l."
+          }
+        }
+      }
+    },
     "Keine": {
       "extractionState": "manual",
       "localizations": {
@@ -7794,6 +7932,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Afișează ultimul raport de verificare"
+          }
+        }
+      }
+    },
+    "Liste": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Liste"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listă"
           }
         }
       }
@@ -9546,6 +9707,29 @@
         }
       }
     },
+    "Nur Lesen · Automatische Reparatur nicht möglich. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Lesen · Automatische Reparatur nicht möglich. %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only · Automatic repair unavailable. %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doar citire · Repararea automată nu este disponibilă. %@"
+          }
+        }
+      }
+    },
     "Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden.": {
       "extractionState": "manual",
       "localizations": {
@@ -9588,6 +9772,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Doar citire · UUID-ul pachetului diferă. Verificarea și extragerea sunt disponibile."
+          }
+        }
+      }
+    },
+    "Nur Lesen · Ordner stehen vor Dateien. Die Sortierung muss korrigiert werden.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur Lesen · Ordner stehen vor Dateien. Die Sortierung muss korrigiert werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only · Folders precede files. The sort order needs correction."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doar citire · Dosarele apar înaintea fișierelor. Ordinea trebuie corectată."
           }
         }
       }
@@ -11593,6 +11800,121 @@
         }
       }
     },
+    "Sortierung automatisch korrigiert · Bearbeitung möglich.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortierung automatisch korrigiert · Bearbeitung möglich."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort order corrected automatically · Editing enabled."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordine corectată automat · Editarea este disponibilă."
+          }
+        }
+      }
+    },
+    "Sortierung korrigiert und UUID geprüft · Bearbeitung möglich.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortierung korrigiert und UUID geprüft · Bearbeitung möglich."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort order corrected and UUID verified · Editing enabled."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordine corectată și UUID verificat · Editarea este disponibilă."
+          }
+        }
+      }
+    },
+    "Sortierung reparieren": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortierung reparieren"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repair sort order"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repară ordinea"
+          }
+        }
+      }
+    },
+    "Sortierung reparieren …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortierung reparieren …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repair sort order…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repară ordinea…"
+          }
+        }
+      }
+    },
+    "Sortierung und UUID automatisch korrigiert · Bearbeitung möglich.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortierung und UUID automatisch korrigiert · Bearbeitung möglich."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sort order and UUID corrected automatically · Editing enabled."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordinea și UUID-ul au fost corectate automat · Editarea este disponibilă."
+          }
+        }
+      }
+    },
     "Speichern fehlgeschlagen · Entwurf bleibt erhalten.": {
       "extractionState": "manual",
       "localizations": {
@@ -11938,25 +12260,25 @@
         }
       }
     },
-    "Sprachkürzel dürfen nicht leer oder doppelt sein.": {
+    "Bitte für jede neue Sprache einen Titel oder ein Cover angeben.": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sprachkürzel dürfen nicht leer oder doppelt sein."
+            "value": "Bitte für jede neue Sprache einen Titel oder ein Cover angeben."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Language tags must be nonempty and unique."
+            "value": "Enter a title or choose a cover for each new language."
           }
         },
         "ro": {
           "stringUnit": {
             "state": "translated",
-            "value": "Codurile de limbă trebuie să fie completate și unice."
+            "value": "Introdu un titlu sau alege o copertă pentru fiecare limbă nouă."
           }
         }
       }
@@ -12118,6 +12440,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nivelul 3 este un punct de pornire bun. Fișierele care nu pot fi micșorate sunt stocate fără compresie. Conținuturile identice folosesc aceeași zonă de date."
+          }
+        }
+      }
+    },
+    "Suche löschen": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche löschen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear search"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Șterge căutarea"
           }
         }
       }
@@ -12509,6 +12854,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "ID-ul titlului trebuie să conțină exact 16 caractere hexazecimale."
+          }
+        }
+      }
+    },
+    "UUID automatisch korrigiert · Bearbeitung möglich.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID automatisch korrigiert · Bearbeitung möglich."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID corrected automatically · Editing enabled."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UUID corectat automat · Editarea este disponibilă."
           }
         }
       }
@@ -14238,6 +14606,29 @@
         }
       }
     },
+    "Weitere Aktionen": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weitere Aktionen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More actions"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mai multe acțiuni"
+          }
+        }
+      }
+    },
     "Weitere Metadaten": {
       "extractionState": "manual",
       "localizations": {
@@ -15430,6 +15821,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aplică și continuă"
+          }
+        }
+      }
+    },
+    "„%@“ ist am gespeicherten Ort nicht lesbar. Prüfe den Datenträger und die Zugriffsrechte oder öffne die Datei an ihrem neuen Ort.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ ist am gespeicherten Ort nicht lesbar. Prüfe den Datenträger und die Zugriffsrechte oder öffne die Datei an ihrem neuen Ort."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read “%@” at the saved location. Check the drive and permissions or open the file at its new location."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fișierul „%@” nu poate fi citit din locația salvată. Verifică unitatea și permisiunile sau deschide fișierul din noua locație."
+          }
+        }
+      }
+    },
+    "„%@“ existiert bereits. Bitte einen anderen Namen wählen.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ existiert bereits. Bitte einen anderen Namen wählen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” already exists. Please choose another name."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@” există deja. Alege alt nume."
           }
         }
       }

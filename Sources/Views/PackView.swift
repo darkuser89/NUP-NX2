@@ -3,19 +3,19 @@ import SwiftUI
 struct PackView: View {
     @Environment(\.appLanguage) private var language
     @ObservedObject var store: WorkspaceStore
-    @State private var localized: [LocalizedEntry] = []
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(language.text("Container erstellen")).font(.system(size: 27, weight: .semibold))
-                Text(language.text("Basis, Updates und DLC in einer NUP-Datei bündeln.")).foregroundStyle(.secondary)
-            }.padding(24)
+            WorkspaceHeading(title: language.text("Container erstellen"), symbol: "shippingbox.fill",
+                             subtitle: language.text("Basis, Updates und DLC in einer NUP-Datei bündeln."))
+                .padding(.horizontal, 22).padding(.vertical, 16)
+            Divider()
             Form {
                 Section(language.text("Quelle")) {
                     HStack {
                         Image(systemName: "folder.fill").foregroundStyle(.tint).font(.title2)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(store.sourceFolder?.lastPathComponent ?? language.text("Dump-Ordner auswählen")).font(.headline)
+                            Text(store.sourceFolder?.lastPathComponent ?? language.text("Dump-Ordner auswählen"))
+                                .font(.headline).lineLimit(1).truncationMode(.middle)
                             Text(store.sourceFolder?.path ?? language.text("base/ · updates/<Version>/ · dlc/<Titel-ID>/<Index>/"))
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
                         }
@@ -24,6 +24,13 @@ struct PackView: View {
                     }.padding(.vertical, 8)
                     Text(language.text("Dump-Ordner können aus dem Finder direkt ins Fenster gezogen werden. Auch einzelne Inhaltsordner mit exefs/ oder romfs/ werden erkannt. Der Quellordner muss bereits unverschlüsselte Dateien enthalten."))
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                Section(language.text("Kompression und Format")) {
+                    Stepper(language.text("Zstandard-Stufe: \(String(describing: store.options.level))"), value: $store.options.level, in: 1...19)
+                    Text(language.text("Stufe 3 ist ein guter Ausgangspunkt. Dateien, die nicht kleiner werden, werden unkomprimiert gespeichert. Identische Inhalte teilen sich einen Datenbereich."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
+                    Toggle(language.text(".listing-Dateien behalten"), isOn: $store.options.keepListings)
                 }
                 Section(language.text("Metadaten · optional")) {
                     TextField(language.text("Titel"), text: $store.options.name)
@@ -44,26 +51,15 @@ struct PackView: View {
                         }
                     }
                 }
-                Section(language.text("Sprachen · optional")) { LocalizationEditor(entries: $localized) }
-                Section(language.text("Kompression und Format")) {
-                    Stepper(language.text("Zstandard-Stufe: \(String(describing: store.options.level))"), value: $store.options.level, in: 1...19)
-                    Text(language.text("Stufe 3 ist ein guter Ausgangspunkt. Dateien, die nicht kleiner werden, werden unkomprimiert gespeichert. Identische Inhalte teilen sich einen Datenbereich."))
-                        .font(.caption).foregroundStyle(.secondary)
-                    LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
-                    Toggle(language.text(".listing-Dateien behalten"), isOn: $store.options.keepListings)
-                }
+                Section(language.text("Sprachen · optional")) { LocalizationEditor(entries: $store.packLanguages) }
             }.formStyle(.grouped)
+            Divider()
             HStack {
                 Text(language.text("Zieldatei außerhalb des Quellordners speichern.")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(language.text("Container erstellen …")) {
-                    do {
-                        let (titles, icons) = try LocalizationEditor.values(localized)
-                        store.options.localizedTitles = titles; store.options.localizedIcons = icons
-                        store.pack()
-                    } catch { store.error = error.localizedDescription }
-                }.buttonStyle(.borderedProminent).controlSize(.large).disabled(store.sourceFolder == nil)
-            }.padding(24)
+                Button(language.text("Container erstellen …"), action: store.pack)
+                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(store.sourceFolder == nil)
+            }.padding(.horizontal, 22).padding(.vertical, 12)
         }.disabled(store.busy)
     }
 }

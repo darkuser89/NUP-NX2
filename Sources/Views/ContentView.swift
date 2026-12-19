@@ -14,25 +14,38 @@ struct ContentView: View {
                 List(selection: $store.section) {
                     Section(language.text("Arbeitsbereich")) {
                         ForEach(WorkspaceSection.allCases) { section in
-                            Label(section.title(in: language), systemImage: section.symbol).tag(section)
+                            Label(section.title(in: language), systemImage: section.symbol)
+                                .padding(.vertical, 3).tag(section)
                         }
                     }
                     if !store.recent.isEmpty {
                         Section(language.text("Zuletzt geöffnet")) {
                             ForEach(store.recent, id: \.self) { path in
                                 Button { store.open(URL(fileURLWithPath: path)) } label: {
-                                    Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "doc.zipper")
+                                    Label(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, systemImage: "doc.zipper")
+                                        .font(.callout).padding(.vertical, 2)
                                         .lineLimit(1).help(path)
                                 }.buttonStyle(.plain).disabled(store.busy)
                             }
                         }
                     }
                 }.listStyle(.sidebar)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("NUP Studio").font(.headline)
-                    Text(language.text("Native auf Apple Silicon")).font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }.navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
+                Divider().padding(.horizontal, 12)
+                HStack(spacing: 8) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("NUP Studio").font(.callout.weight(.medium))
+                        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                            Text(verbatim: "v" + version).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    SettingsLink {
+                        Label(language.text("NUP Studio-Einstellungen"), systemImage: "gearshape")
+                    }.labelStyle(.iconOnly).buttonStyle(.borderless).help(language.text("NUP Studio-Einstellungen"))
+                }.padding(.horizontal, 15).padding(.vertical, 12)
+            }.navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 280)
         } detail: {
             VStack(spacing: 0) {
                 Group {
@@ -55,20 +68,27 @@ struct ContentView: View {
         .onChange(of: store.pendingNavigation == nil) { _, _ in store.drainPendingOpenIfPossible() }
         .onChange(of: store.showingConversion) { _, _ in store.drainPendingOpenIfPossible() }
         .toolbar {
-            ToolbarItemGroup {
-                Button(action: store.openPanel) { Label(language.text("Öffnen"), systemImage: "folder") }.disabled(store.busy)
-                Button(action: store.chooseLibrary) { Label(language.text("NUP-Ordner"), systemImage: "folder.badge.plus") }.disabled(store.busy)
+            ToolbarItemGroup(placement: .navigation) {
+                Button(action: store.openPanel) { Label(language.text("Öffnen"), systemImage: "folder") }
+                    .disabled(store.busy).help(language.text("NUP öffnen …"))
+                if store.section != .library {
+                    Button(action: store.chooseLibrary) { Label(language.text("NUP-Ordner"), systemImage: "folder.badge.plus") }
+                        .disabled(store.busy).help(language.text("NUP-Ordner auswählen …"))
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     if let archive = store.archive, store.section == .archive { store.inspect(archive.url, deep: false) }
                     else { store.diagnosePanel() }
-                } label: { Label(language.text("Diagnose / Reparatur"), systemImage: "wrench.and.screwdriver") }.disabled(store.busy)
+                } label: { Label(language.text("Diagnose / Reparatur"), systemImage: "wrench.and.screwdriver") }
+                    .disabled(store.busy).help(language.text("Diagnose / Reparatur"))
                 if store.archive != nil && store.section == .archive {
                     Button { store.verify(deep: true) } label: { Label(language.text("Prüfen"), systemImage: "checkmark.shield") }
-                        .disabled(store.busy)
+                        .disabled(store.busy).help(language.text("Vollständig mit SHA-256 prüfen"))
                     Button { store.extract() } label: { Label(language.text("Entpacken"), systemImage: "square.and.arrow.down") }
-                        .disabled(store.busy)
+                        .disabled(store.busy).help(language.text("Paket entpacken …"))
                     Button(action: store.showConversion) { Label(language.text("Konvertieren"), systemImage: "arrow.triangle.2.circlepath") }
-                        .disabled(store.busy)
+                        .disabled(store.busy).help(language.text("Kompression konvertieren …"))
                 }
             }
         }
@@ -120,9 +140,14 @@ private struct StatusBar: View {
     @State private var showActivity = false
     var body: some View {
         HStack(spacing: 12) {
-            if store.busy { ProgressView(value: store.fraction).frame(width: 100) }
+            if store.busy {
+                ProgressView(value: store.fraction).frame(width: 100)
+                Text(store.fraction, format: .percent.precision(.fractionLength(0)))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
             else { Image(systemName: store.fraction == 1 ? "checkmark.circle.fill" : "circle.dotted").foregroundStyle(.secondary) }
-            Text(store.status.text(in: language)).font(.caption).lineLimit(2).textSelection(.enabled)
+            Text(store.status.text(in: language)).font(.caption).lineLimit(2)
+                .textSelection(.enabled).help(store.status.text(in: language))
             Spacer(minLength: 8)
             if store.busy { Button(language.text("Abbrechen"), action: store.cancel).controlSize(.small) }
             else if store.lastOutput != nil { Button(language.text("Im Finder"), action: store.reveal).controlSize(.small) }
@@ -132,8 +157,15 @@ private struct StatusBar: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(language.text("Diese Sitzung")).font(.headline)
                         if store.activity.isEmpty { Text(language.text("Noch keine Vorgänge.")).foregroundStyle(.secondary) }
-                        ForEach(Array(store.activity.enumerated()), id: \.offset) { _, message in
-                            Text(message.text(in: language)).font(.caption).textSelection(.enabled)
+                        else {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ForEach(Array(store.activity.enumerated()), id: \.offset) { index, message in
+                                        if index > 0 { Divider() }
+                                        Text(message.text(in: language)).font(.callout).textSelection(.enabled)
+                                    }
+                                }
+                            }.frame(maxHeight: 320)
                         }
                     }.padding(20).frame(width: 420)
                 }
@@ -145,25 +177,33 @@ private struct WelcomeView: View {
     @Environment(\.appLanguage) private var language
     @ObservedObject var store: WorkspaceStore
     var body: some View {
-        VStack(spacing: 24) {
-            Image(systemName: "shippingbox.fill").font(.system(size: 68, weight: .light)).foregroundStyle(.tint)
-            VStack(spacing: 10) {
-                Text(language.text("Deine Pakete. Ein Ort.")).font(.system(size: 30, weight: .semibold))
-                Text(language.text("NUP-Container öffnen, prüfen und entpacken.\nOder einen neuen Container aus einem Dump-Ordner erstellen."))
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(4)
+        VStack(spacing: 22) {
+            VStack(spacing: 8) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 90, height: 90)
+                    .accessibilityHidden(true)
+                Text("NUP Studio").font(.system(size: 28, weight: .bold))
+                Text(language.text("NUP-Datei oder NUP-Ordner aus dem Finder ins Fenster ziehen"))
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            HStack(spacing: 12) {
-                Button(language.text("NUP öffnen …"), action: store.openPanel).buttonStyle(.borderedProminent)
-                Button(language.text("NUP-Ordner auswählen …"), action: store.chooseLibrary).buttonStyle(.bordered)
-                Button(language.text("Container erstellen")) { store.section = .pack }.buttonStyle(.bordered)
-            }.controlSize(.large).disabled(store.busy)
-            Text(language.text("NUP-Datei oder NUP-Ordner aus dem Finder ins Fenster ziehen"))
-                .font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 28) {
-                Label(language.text("Zstandard"), systemImage: "arrow.down.right.and.arrow.up.left")
-                Label(language.text("SHA-256"), systemImage: "checkmark.shield")
-                Label(language.text("Lokal"), systemImage: "internaldrive")
-            }.font(.caption).foregroundStyle(.secondary).padding(.top, 24)
-        }.padding(40)
+            Button(action: store.openPanel) {
+                Label(language.text("NUP öffnen …"), systemImage: "folder").frame(minWidth: 155)
+            }.buttonStyle(.borderedProminent).controlSize(.large)
+            HStack(spacing: 22) {
+                Button(action: store.chooseLibrary) {
+                    Label(language.text("NUP-Ordner auswählen …"), systemImage: "books.vertical")
+                }
+                Button { store.section = .pack } label: {
+                    Label(language.text("Container erstellen"), systemImage: "plus.square")
+                }
+            }.buttonStyle(.link)
+        }
+        .padding(42)
+        .background(.tint.opacity(0.035), in: RoundedRectangle(cornerRadius: 22))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22)
+                .strokeBorder(Color.accentColor.opacity(0.32), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                .allowsHitTesting(false)
+        }
+        .disabled(store.busy).padding(24)
     }
 }

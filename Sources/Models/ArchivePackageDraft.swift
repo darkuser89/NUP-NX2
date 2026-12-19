@@ -5,6 +5,21 @@ struct LocalizedEntry: Identifiable, Equatable, Sendable {
     var language = ""
     var title = ""
     var icon: Data?
+    var tag: String { language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    static func validationError(in entries: [Self], original: [Self] = []) -> String? {
+        var tags = Set<String>()
+        for entry in entries {
+            let tag = entry.tag
+            guard let bytes = tag.data(using: .ascii), (1...255).contains(bytes.count), tags.insert(tag).inserted else {
+                return L10n.text("Sprachkürzel dürfen nicht leer, doppelt oder ungültig sein.")
+            }
+            if entry.title.isEmpty && entry.icon == nil && !original.contains(where: { $0.id == entry.id }) {
+                return L10n.text("Bitte für jede neue Sprache einen Titel oder ein Cover angeben.")
+            }
+        }
+        return nil
+    }
 }
 
 struct ArchivePackageDraft: Sendable {
@@ -14,6 +29,7 @@ struct ArchivePackageDraft: Sendable {
     var displayVersion: String
     var source: String
     var buildID: String
+    private let originalBuild: String
     var icon: Data?
     var localized: [LocalizedEntry] = []
     private let originalLocalized: [LocalizedEntry]
@@ -23,27 +39,26 @@ struct ArchivePackageDraft: Sendable {
         original = package
         name = package.text(5, profile: .specification); publisher = package.text(6, profile: .specification)
         displayVersion = package.text(4, profile: .specification); source = package.text(8, profile: .specification)
-        buildID = package.metadata[7].flatMap { $0.count == 32 ? $0.hex : nil } ?? ""
+        originalBuild = package.metadata[7].flatMap { $0.count == 32 ? $0.hex : nil } ?? ""
+        buildID = originalBuild
         icon = package.metadata[3]
-        do {
-            let titles = try package.metadata[9].map(MetadataCodec.localized) ?? [:]
-            let icons = try package.metadata[10].map(MetadataCodec.localized) ?? [:]
-            localized = try Set(titles.keys).union(icons.keys).sorted().map { tag in
-                let title: String
-                if let data = titles[tag] {
-                    guard let text = String(data: data, encoding: .utf8) else { throw NUPError(L10n.text("Sprachtitel ist kein UTF-8.")) }
-                    title = text
-                } else { title = "" }
-                return LocalizedEntry(language: tag, title: title, icon: icons[tag])
-            }
-            decodingNotice = nil
-        } catch {
-            decodingNotice = L10n.text("Vorhandene Sprachdaten sind nicht lesbar. Sie bleiben erhalten, solange du die Sprachliste nicht änderst.")
+        // Titles and covers are independent records. One may be unreadable.
+        var unreadable = false
+        func read(_ type: UInt16) -> [String: Data] {
+            guard let data = package.metadata[type] else { return [:] }
+            do { return try MetadataCodec.localized(data) }
+            catch { unreadable = true; return [:] }
         }
+        let titles = read(9), icons = read(10)
+        localized = Set(titles.keys).union(icons.keys).sorted().map { tag in
+            let title = titles[tag].flatMap { String(data: $0, encoding: .utf8) }
+            if titles[tag] != nil && title == nil { unreadable = true }
+            return LocalizedEntry(language: tag, title: title ?? "", icon: icons[tag])
+        }
+        decodingNotice = unreadable
+            ? L10n.text("Vorhandene Sprachdaten sind nicht lesbar. Sie bleiben erhalten, solange du die Sprachliste nicht änderst.") : nil
         originalLocalized = localized
     }
-
-    private var originalBuild: String { original.metadata[7].flatMap { $0.count == 32 ? $0.hex : nil } ?? "" }
 
     mutating func fillMissing(name: String, publisher: String, version: String = "", titles: [String: String] = [:]) -> Bool {
         var changed = false
@@ -53,9 +68,7 @@ struct ArchivePackageDraft: Sendable {
         // An opaque language list must survive importing unrelated text fields.
         if decodingNotice == nil {
             for (tag, title) in titles.sorted(by: { $0.key < $1.key }) {
-                if let index = localized.firstIndex(where: {
-                    $0.language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == tag
-                }) {
+                if let index = localized.firstIndex(where: { $0.tag == tag }) {
                     guard localized[index].title.isEmpty else { continue }
                     localized[index].title = title
                 } else {
@@ -77,13 +90,7 @@ struct ArchivePackageDraft: Sendable {
             (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
         })) { return L10n.text("Build-ID: 64 Hex-Zeichen eingeben oder das Feld leeren.") }
         if localized != originalLocalized {
-            var tags = Set<String>()
-            for entry in localized {
-                let tag = entry.language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                guard let bytes = tag.data(using: .ascii), (1...255).contains(bytes.count), tags.insert(tag).inserted else {
-                    return L10n.text("Sprachkürzel dürfen nicht leer, doppelt oder ungültig sein.")
-                }
-            }
+            return LocalizedEntry.validationError(in: localized, original: originalLocalized)
         }
         return nil
     }
@@ -104,16 +111,19 @@ struct ArchivePackageDraft: Sendable {
             }
         }
         if localized != originalLocalized {
-            var titles: [String: Data] = [:], icons: [String: Data] = [:]
-            for entry in localized {
-                let tag = entry.language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if !entry.title.isEmpty { titles[tag] = Data(entry.title.utf8) }
-                if let image = entry.icon { icons[tag] = image }
-            }
             let oldTitles = try? original.metadata[9].map(MetadataCodec.localized) ?? [:]
             let oldIcons = try? original.metadata[10].map(MetadataCodec.localized) ?? [:]
-            if titles != oldTitles { result[9] = titles.isEmpty ? nil : try MetadataCodec.localizedData(titles) }
-            if icons != oldIcons { result[10] = icons.isEmpty ? nil : try MetadataCodec.localizedData(icons) }
+            let previous = Dictionary(uniqueKeysWithValues: originalLocalized.map { ($0.id, $0) })
+            var titles: [String: Data] = [:], icons: [String: Data] = [:]
+            for entry in localized {
+                let tag = entry.tag
+                if let old = previous[entry.id], old.title == entry.title {
+                    titles[tag] = oldTitles?[old.language]
+                } else if !entry.title.isEmpty { titles[tag] = Data(entry.title.utf8) }
+                if let image = entry.icon { icons[tag] = image }
+            }
+            if titles != (oldTitles ?? [:]) { result[9] = titles.isEmpty ? nil : try MetadataCodec.localizedData(titles) }
+            if icons != (oldIcons ?? [:]) { result[10] = icons.isEmpty ? nil : try MetadataCodec.localizedData(icons) }
         }
         return result
     }

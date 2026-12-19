@@ -15,17 +15,19 @@ enum LibraryMetadataReader {
 
     static func metadata(from packages: [NUPPackage], compression: ArchiveCompressionSummary? = nil) -> LibraryMetadataResult {
         let ordered = packages.filter { $0.kind == 0 } + packages.filter { $0.kind != 0 }
-        var title: String?, cover: Data?
+        var title: String?, thumbnail: Data?
         for package in ordered {
             let profile = MetadataProfile.specification
-            let name = readableText(package.metadata[profile.type(5)]) ?? localizedTitle(package.metadata[profile.type(9)])
-            if title == nil, let name {
-                title = name
+            if title == nil {
+                title = readableText(package.metadata[profile.type(5)]) ??
+                    localizedValue(package.metadata[profile.type(9)], transform: readableText)
             }
-            if cover == nil, let data = package.metadata[profile.type(3)], isImage(data) { cover = data }
-            if cover == nil { cover = localizedValue(package.metadata[profile.type(10)], valid: isImage) }
+            if thumbnail == nil {
+                thumbnail = package.metadata[profile.type(3)].flatMap(makeThumbnail) ??
+                    localizedValue(package.metadata[profile.type(10)], transform: makeThumbnail)
+            }
+            if title != nil && thumbnail != nil { break }
         }
-        let thumbnail = cover.flatMap(makeThumbnail)
         var item = LibraryItemMetadata(title: title, hasCover: thumbnail != nil)
         item.compression = compression
         return LibraryMetadataResult(item: item, thumbnail: thumbnail)
@@ -38,14 +40,11 @@ enum LibraryMetadataReader {
         return trimmed
     }
 
-    private static func localizedTitle(_ data: Data?) -> String? {
-        localizedValue(data, valid: { readableText($0) != nil }).flatMap(readableText)
-    }
-
-    private static func localizedValue(_ data: Data?, valid: (Data) -> Bool) -> Data? {
+    private static func localizedValue<T>(_ data: Data?, transform: (Data) -> T?) -> T? {
         guard let data, let values = try? MetadataCodec.localized(data) else { return nil }
+        var visited = Set<String>()
         for language in ["de", "de-de", "en", "en-us"] + values.keys.sorted() {
-            if let value = values[language], valid(value) { return value }
+            if visited.insert(language).inserted, let value = values[language], let result = transform(value) { return result }
         }
         return nil
     }

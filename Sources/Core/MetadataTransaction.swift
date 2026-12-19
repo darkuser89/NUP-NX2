@@ -24,6 +24,7 @@ struct MetadataTransaction {
     }
 
     init(archive: NUPArchive, package index: Int, metadata: [UInt16: Data], input: FileHandle) throws {
+        try require(archive.packages.indices.contains(index), L10n.text("Paket existiert nicht."))
         let package = archive.packages[index]
         device = UInt64(UInt32(bitPattern: archive.revision.device))
         inode = UInt64(archive.revision.inode)
@@ -158,7 +159,8 @@ struct MetadataTransaction {
     }
 
     /// Checks only the header, TOC and metadata ranges touched by this operation.
-    func restore(url: URL, file: FileHandle) throws {
+    @discardableResult
+    func restore(url: URL, file: FileHandle) throws -> NUPArchive {
         try requireIdentity(file)
         let size = try file.seekToEnd()
         let newSize = writeOffset + UInt64(newBlock.count)
@@ -186,7 +188,7 @@ struct MetadataTransaction {
         try file.seek(toOffset: 0)
         try file.write(contentsOf: oldHeader)
         try file.synchronize()
-        _ = try NUPArchive(url: url, recoverPendingMetadata: false)
+        return try NUPArchive(url: url, recoverPendingMetadata: false)
     }
 
     private func validateRecoveryBounds(toc: Data) throws {
@@ -234,61 +236,73 @@ struct MetadataTransaction {
         let descriptor = Darwin.open(url.path, O_RDONLY | O_DIRECTORY)
         if descriptor >= 0 { _ = fsync(descriptor); Darwin.close(descriptor) }
     }
-    static func lock(_ file: FileHandle) throws {
-        try require(flock(file.fileDescriptor, LOCK_EX | LOCK_NB) == 0,
-                    L10n.text("Diese NUP wird bereits von einem anderen Vorgang bearbeitet."))
+    static func lock(_ file: FileHandle, metadataSave context: JobContext? = nil) throws {
+        // A preceding save may still be releasing its lock on a network share.
+        // Retry only contention, before validating the file or starting a journal.
+        var retries = context == nil ? 0 : 5
+        while flock(file.fileDescriptor, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            guard code == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+            try require(retries > 0, L10n.text("Diese NUP wird bereits von einem anderen Vorgang bearbeitet."))
+            retries -= 1
+            usleep(40_000)
+            try context?.check()
+        }
     }
 
-    static func update(archive: NUPArchive, package index: Int, metadata: [UInt16: Data], context: JobContext, didRollback: ((NUPArchive) -> Void)? = nil) throws {
+    @discardableResult
+    static func update(archive: NUPArchive, package index: Int, metadata: [UInt16: Data], context: JobContext,
+                       didRollback: ((NUPArchive) -> Void)? = nil) throws -> NUPArchive {
         try require(archive.permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nur über die bestätigte Reparatur geschrieben werden."))
+        try require(archive.packages.indices.contains(index), L10n.text("Paket existiert nicht."))
         try context.report(0, .localized("Bereite Metadaten-Aktualisierung vor …"))
         let file = try regularFile(archive.url, writable: true)
         defer { try? file.close() }
-        try lock(file)
-        try ArchiveRepairJournal.requireAbsent(at: archive.url)
-        try ArchiveContentJournal.requireAbsent(at: archive.url)
-        try archive.revision.requireCurrent(at: archive.url)
-        if metadata == archive.packages[index].metadata { return }
+        try lock(file, metadataSave: context)
+        try ArchiveContentJournal.requireNoPendingChanges(at: archive.url)
+        let source = try archive.metadataSaveRevision(file: file, context: context)
+        if metadata == archive.packages[index].metadata { return archive }
         let transaction = try MetadataTransaction(archive: archive, package: index, metadata: metadata, input: file)
         try context.check()
         try transaction.prepare(url: archive.url)
         var mutated = false
-        var committed = false
+        let updated: NUPArchive
         let paths = journals(for: archive.url)
         do {
             try context.check()
-            try archive.revision.requireCurrent(at: archive.url)
+            try source.requireCurrent(at: archive.url)
             mutated = true
             try transaction.writePayload(to: file)
             try context.check()
             try transaction.writeRecord(to: file)
             try transaction.writeHeader(to: file)
             try context.report(0.85, .localized("Prüfe Metadatenänderung …"), force: true)
-            _ = try NUPArchive(url: archive.url, context: context, recoverPendingMetadata: false)
+            updated = try NUPArchive(url: archive.url, context: context, recoverPendingMetadata: false)
+            try require(updated.header == transaction.newHeader && updated.packages[index].metadata == metadata,
+                        L10n.text("Paket-Metadaten stimmen nicht überein."))
             let storedBlock = try readRange(file, offset: transaction.writeOffset, count: transaction.newBlock.count)
             try require(storedBlock == transaction.newBlock, L10n.text("Die gespeicherten Metadaten stimmen nicht mit der Änderung überein."))
-            try FileRevision(handle: file).requireCurrent(at: archive.url)
+            try require(FileRevision(handle: file) == updated.revision, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
+            try updated.revision.requireCurrent(at: archive.url)
             try context.check()
             try transaction.markCommitted(url: archive.url)
-            committed = true
-            try? FileManager.default.removeItem(at: paths.committed)
-            syncDirectory(archive.url.deletingLastPathComponent())
         } catch {
-            if !committed {
-                do {
-                    if mutated {
-                        try transaction.restore(url: archive.url, file: file)
-                        didRollback?(try NUPArchive(url: archive.url, recoverPendingMetadata: false))
-                    }
-                    try FileManager.default.removeItem(at: paths.pending)
-                    syncDirectory(archive.url.deletingLastPathComponent())
-                } catch {
-                    throw NUPError(L10n.text("Metadaten-Aktualisierung unterbrochen. Das Wiederherstellungsprotokoll bleibt neben der NUP erhalten. Bitte die Datei erneut öffnen: \(String(describing: error.localizedDescription))"))
-                }
+            let recovered: NUPArchive?
+            do {
+                recovered = mutated ? try transaction.restore(url: archive.url, file: file) : nil
+                try FileManager.default.removeItem(at: paths.pending)
+                syncDirectory(archive.url.deletingLastPathComponent())
+            } catch {
+                throw NUPError(L10n.text("Metadaten-Aktualisierung unterbrochen. Das Wiederherstellungsprotokoll bleibt neben der NUP erhalten. Bitte die Datei erneut öffnen: \(String(describing: error.localizedDescription))"))
             }
+            if let recovered, let didRollback { didRollback(try recovered.finishingWrite(file)) }
             throw error
         }
+        // After commit, cancellation must not turn a successful edit into a failure.
+        try? FileManager.default.removeItem(at: paths.committed)
+        syncDirectory(archive.url.deletingLastPathComponent())
         try? context.report(1, .localized("Metadaten direkt aktualisiert."))
+        return try updated.finishingWrite(file)
     }
 
     static func recoverIfNeeded(url: URL) throws {

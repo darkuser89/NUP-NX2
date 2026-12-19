@@ -36,6 +36,14 @@ struct NUPDirectory: Sendable {
 }
 
 struct NUPFile: Sendable {
+    /// Keep the digest binary. ExeFS and regular data can require different
+    /// storage codecs even when their logical contents match.
+    struct ContentKey: Hashable {
+        let size: UInt64
+        let digest: Data
+        let target: NUPCompressionCodec
+    }
+
     var name: String
     var size: UInt64 = 0
     var offset: UInt64 = 0

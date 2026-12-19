@@ -1,6 +1,42 @@
 import Foundation
 
 enum ArchiveRepair {
+    /// Only explicit workspace opens may invoke this. Never infer package data,
+    /// relocate payloads or repair a trailing TOC automatically.
+    static func correctOnOpen(_ source: NUPArchive, context: JobContext) throws -> NUPArchive {
+        guard source.hasCanonicalLayout, !source.orderRepairs.isEmpty || !source.hasCanonicalUUID else { return source }
+        do {
+            return try correctOnce(source, context: context)
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            // macOS can update extended attributes while the Open panel hands
+            // off a file. Retry once from a fresh snapshot, never a stale plan.
+            try context.check()
+            let input = try regularFile(source.url)
+            defer { try? input.close() }
+            let revision = try FileRevision(handle: input)
+            guard revision.differsOnlyInChangeTime(from: source.revision) else { throw error }
+            try ArchiveContentJournal.requireNoPendingChanges(at: source.url)
+            let fresh = try NUPArchive(url: source.url, context: context, recoverPendingMetadata: false, validation: .browsing)
+            guard fresh.revision == revision, fresh.header == source.header, fresh.toc == source.toc,
+                  zip(fresh.packages, source.packages).allSatisfy({ $0.metadata == $1.metadata }) else { throw error }
+            try fresh.revision.requireCurrent(at: source.url)
+            return try correctOnce(fresh, context: context)
+        }
+    }
+
+    private static func correctOnce(_ source: NUPArchive, context: JobContext) throws -> NUPArchive {
+        if !source.orderRepairs.isEmpty {
+            let plan = try ArchiveFilePlan.repair(source, context: context)
+            return try source.repairContainerLayout(plan, context: context)
+        }
+        let report = try ArchiveDiagnosis.inspectUUID(source.url, context: context)
+        try require(report.uuidOnly && report.source?.revision == source.revision &&
+                    report.source?.header == source.header && report.source?.toc == source.toc,
+                    L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
+        return try apply(report, selection: [.uuid], context: context)
+    }
+
     static func apply(_ report: ArchiveRepairReport, selection: Set<ArchiveRepairTarget>? = nil,
                       context: JobContext = JobContext()) throws -> NUPArchive {
         try require(report.canRepair, L10n.text("Dieser Befund ist nicht sicher automatisch reparierbar."))
@@ -39,7 +75,7 @@ enum ArchiveRepair {
             committed = true
             try? FileManager.default.removeItem(at: ArchiveRepairJournal.journals(for: report.url).committed)
             MetadataTransaction.syncDirectory(report.url.deletingLastPathComponent())
-            return current
+            return try current.finishingWrite(file)
         } catch {
             if !committed {
                 do {

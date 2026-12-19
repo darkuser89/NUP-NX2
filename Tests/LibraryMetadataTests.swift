@@ -80,6 +80,33 @@ final class LibraryMetadataTests: XCTestCase {
         XCTAssertTrue(result.item.hasCover)
     }
 
+    func testBrokenCoverDoesNotHideValidLocalizedOrUpdateImage() throws {
+        let broken = Data([137,80,78,71,13,10,26,10])
+        var base = package(.specification, title: "Base", icon: broken)
+        base.metadata[10] = try MetadataCodec.localizedData(["de": broken, "en": try image()])
+        XCTAssertNotNil(LibraryMetadataReader.metadata(from: [base]).thumbnail)
+        base.metadata[10] = nil
+        var update = package(.specification, title: "Update", icon: try image())
+        update.kind = 1
+        let result = LibraryMetadataReader.metadata(from: [base, update])
+        XCTAssertEqual(result.item.title, "Base")
+        XCTAssertNotNil(result.thumbnail)
+    }
+
+    @MainActor func testFailedFolderSwitchKeepsCurrentCatalogLoading() async throws {
+        _ = try packed("original.nup", title: "Original")
+        let snapshot = try LibraryScanner.scan(root, context: JobContext())
+        let file = try XCTUnwrap(snapshot.entries.first).url
+        let store = WorkspaceStore(defaults: defaults)
+        store.library = snapshot
+        store.libraryMetadata.load(snapshot)
+        store.scanLibrary(root.appendingPathComponent("missing"))
+        try await waitFor { !store.busy && !store.libraryMetadata.loading }
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(store.libraryMetadata.items[file]?.title, "Original")
+        XCTAssertEqual(store.libraryMetadata.completed, 1)
+    }
+
     func testMissingOrBrokenArtworkKeepsTitleAndSafeFallback() {
         var p = package(.specification, title: "Ohne Cover")
         p.metadata[3] = Data([137,80,78,71,13,10,26,10])

@@ -7,6 +7,7 @@ struct ArchiveView: View {
     @State private var tab = 0
     @State private var search = ""
     @State private var nodes: [BrowserNode] = []
+    @State private var loadedQuery: Query?
     @State private var selection = Set<Int>()
     @State private var confirmRemoval = false
     @State private var pendingRemoval = Set<Int>()
@@ -21,6 +22,11 @@ struct ArchiveView: View {
     }
 
     private var package: NUPPackage { archive.packages[min(store.packageIndex, archive.packages.count - 1)] }
+    private var currentQuery: Query {
+        Query(archive: archive.snapshotID, package: package.id, text: search,
+              files: store.editDraft?.fileRevision, selection: store.fileSelection?.id)
+    }
+    private var resultsReady: Bool { loadedQuery == currentQuery }
     private var icon: Data? {
         if let draft = store.editDraft?.packages[package.id] { return draft.icon }
         return package.metadata[3]
@@ -39,32 +45,39 @@ struct ArchiveView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.padding(24)
+            header
+                .padding(.horizontal, 22).padding(.vertical, 16)
+                .background(LinearGradient(colors: [Color.accentColor.opacity(0.07), .clear],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing))
             Divider()
-            HStack {
+            HStack(spacing: 12) {
                 Picker(language.text("Ansicht"), selection: $tab) {
                     Text(language.text("Inhalte")).tag(0)
                     Text(language.text("Metadaten")).tag(1)
-                }.pickerStyle(.segmented).frame(width: 240)
-                Spacer()
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 212)
+                Spacer(minLength: 0)
                 if tab == 0 {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField(language.text("Dateien suchen"), text: $search).textFieldStyle(.plain)
-                        if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
-                    }.padding(7).background(.quaternary, in: RoundedRectangle(cornerRadius: 7)).frame(width: 220)
+                    fileActions
+                    WorkspaceSearchField(placeholder: language.text("Dateien suchen"), text: $search)
+                        .disabled(store.fileSelection != nil)
+                } else {
+                    Text(archive.permitsEditing
+                         ? language.text("Änderungen werden vorgemerkt und erst mit Übernehmen gespeichert.")
+                         : language.text("Metadaten sind in diesem Nur-Lesen-Modus schreibgeschützt."))
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 }
-            }.padding(.horizontal, 24).padding(.vertical, 14)
+            }.padding(.horizontal, 22).padding(.vertical, 11)
             if tab == 0 { fileBrowser }
             else {
                 MetadataView(store: store, package: package)
                     .id("\(archive.url.path):\(package.id):\(store.profile.rawValue)")
             }
         }
-        .task(id: Query(archive: archive.snapshotID, package: package.id, text: search, files: store.editDraft?.fileRevision, selection: store.fileSelection?.id)) {
-            let index = package.id, query = search, snapshot = archive, draft = store.editDraft
+        .task(id: currentQuery) {
+            let request = currentQuery, snapshot = archive, draft = store.editDraft
+            let index = request.package, query = request.text
             if let focus = store.fileSelection, focus.snapshot == archive.snapshotID, focus.package == index {
-                tab = 0; selection = focus.nodes
+                tab = 0; selection = focus.nodes; loadedQuery = request
                 nodes = focus.nodes.sorted().map { node in
                     let file = snapshot.files[node - snapshot.directories.count]
                     let parent = snapshot.fileLocation(node: node, package: index)!.path
@@ -78,9 +91,10 @@ struct ArchiveView: View {
             let filtered = await Task.detached(priority: .userInitiated) {
                 draft?.nodes(package: index, query: query) ?? BrowserTreeSearch.matching(snapshot.browserNodes(package: index), query: query)
             }.value
-            guard !Task.isCancelled else { return }
-            nodes = filtered
+            guard !Task.isCancelled, request == currentQuery else { return }
+            nodes = filtered; loadedQuery = request
         }
+        .onChange(of: search) { _, _ in selection.removeAll() }
         .onChange(of: store.packageIndex) { _, _ in
             if let focus = store.fileSelection, focus.package == store.packageIndex, focus.snapshot == archive.snapshotID {
                 selection = focus.nodes
@@ -97,13 +111,20 @@ struct ArchiveView: View {
         }
     }
     private var header: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             if !archive.hasCanonicalLayout {
                 HStack(spacing: 12) {
                     Label(language.text("Nur Lesen · Abweichender Containeraufbau. Prüfen und Entpacken sind verfügbar."), systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange)
                     Spacer()
                     Button(language.text("Containeraufbau reparieren …")) { store.diagnose(archive.url) }.disabled(store.busy)
+                }
+            } else if !archive.orderRepairs.isEmpty {
+                HStack(spacing: 12) {
+                    Label(language.text("Nur Lesen · Ordner stehen vor Dateien. Die Sortierung muss korrigiert werden."), systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange)
+                    Spacer()
+                    Button(language.text("Sortierung reparieren …")) { store.diagnose(archive.url) }.disabled(store.busy)
                 }
             } else if !archive.hasCanonicalUUID {
                 HStack(spacing: 12) {
@@ -114,29 +135,46 @@ struct ArchiveView: View {
                         .disabled(store.busy)
                 }
             }
-            if store.library != nil {
-                Button { store.section = .library } label: { Label(language.text("Zur Bibliothek"), systemImage: "folder") }
-                    .buttonStyle(.borderless).font(.caption)
+            if archive.revision.hasNoWriteBits {
+                Label(language.text("Dateirechte stehen auf „Nur Lesen“. Zum Ändern im Finder die Schreibrechte prüfen und die NUP erneut öffnen."), systemImage: "lock")
+                    .font(.callout).foregroundStyle(.orange).textSelection(.enabled)
             }
-            HStack(alignment: .top, spacing: 14) {
+            HStack(spacing: 15) {
                 Group {
                     if let data = icon, let image = NSImage(data: data) {
                         Image(nsImage: image).resizable().scaledToFit()
-                    } else { Image(systemName: "shippingbox.fill").resizable().scaledToFit().padding(12).foregroundStyle(.tint) }
-                }.frame(width: 64, height: 64).background(.quaternary, in: RoundedRectangle(cornerRadius: 13)).clipShape(RoundedRectangle(cornerRadius: 13))
+                    } else {
+                        Image(systemName: "shippingbox.fill").font(.system(size: 32)).foregroundStyle(.tint)
+                    }
+                }
+                .frame(width: 72, height: 72)
+                .background(.tint.opacity(0.09))
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.09)))
+                .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     let name = store.editDraft?.packages[package.id].name ?? package.text(5, profile: store.profile)
-                    Text(name.isEmpty ? archive.url.deletingPathExtension().lastPathComponent : name)
-                        .font(.system(size: 25, weight: .semibold)).lineLimit(1).textSelection(.enabled)
-                    Text(archive.url.lastPathComponent).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
-                    Text(language.text("\(String(describing: archive.packages.count)) Pakete · \(String(describing: archive.files.count)) Dateien · \(String(describing: ByteCountFormatter.string(fromByteCount: Int64(clamping: archive.fileSize), countStyle: .file)))"))
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(language.text("Kompression: \(archive.compression.title(in: language))"))
-                        .font(.caption).textSelection(.enabled)
-                        .help(archive.compression.details + "\n" + language.text("Kompression der gespeicherten Dateien. Leere Dateien werden nicht mitgezählt."))
+                    let title = name.isEmpty ? archive.url.deletingPathExtension().lastPathComponent : name
+                    Text(title).font(.title2.bold()).lineLimit(1).textSelection(.enabled).help(title)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(archive.url.lastPathComponent).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(archive.url.path)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { statistics; CompressionLabel(summary: archive.compression) }
+                        VStack(alignment: .leading, spacing: 5) { statistics; CompressionLabel(summary: archive.compression) }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if store.library != nil {
+                    Button { store.section = .library } label: {
+                        Label(language.text("Zur Bibliothek"), systemImage: "books.vertical")
+                    }.labelStyle(.iconOnly).buttonStyle(.borderless).help(language.text("Zur Bibliothek"))
                 }
-                Spacer()
                 Menu {
+                    if store.editDraft != nil {
+                        Button(language.text("Speichern unter …"), action: store.saveDraftAs)
+                            .disabled(store.editDraft?.validationError != nil)
+                        Divider()
+                    }
                     Button(language.text("Struktur prüfen")) { store.verify(deep: false) }
                     Button(language.text("Vollständig mit SHA-256 prüfen")) { store.verify(deep: true) }
                     if let report = store.lastInspection, report.url == archive.url {
@@ -147,82 +185,126 @@ struct ArchiveView: View {
                     Button(language.text("Paket entpacken …")) { store.extract() }
                     Button(language.text("Nur ExeFS entpacken …")) { store.extract(subtree: "exefs") }.disabled(package.exefs == nil)
                     Button(language.text("Nur RomFS entpacken …")) { store.extract(subtree: "romfs") }.disabled(package.romfs == nil)
-                } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).frame(width: 24).disabled(store.busy)
+                } label: {
+                    Label(language.text("Weitere Aktionen"), systemImage: "ellipsis.circle")
+                }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .frame(width: 24).disabled(store.busy).help(language.text("Weitere Aktionen"))
             }
-            HStack(spacing: 24) {
+            HStack(spacing: 14) {
                 Picker(language.text("Paket"), selection: $store.packageIndex) {
                     ForEach(archive.packages) { package in
                         Text("\(package.id + 1) · \(package.kindName(in: language)) · \(package.versionString)").tag(package.id)
                     }
-                }.frame(maxWidth: 300).disabled(store.busy)
-                LabeledContent(language.text("Titel-ID")) { Text(package.titleIDString).monospaced().textSelection(.enabled) }.font(.caption)
-                if package.flags & 1 != 0 { Text(language.text("Standalone-Update")).font(.caption).foregroundStyle(.secondary) }
-            }
-            if archive.packages.count > 1 {
-                LabeledContent(language.text("Paket-Kompression"), value: archive.compression(package: package.id).title(in: language))
-                    .font(.caption).textSelection(.enabled).help(archive.compression(package: package.id).details)
+                }.frame(minWidth: 175, idealWidth: 215, maxWidth: 270).disabled(store.busy)
+                HStack(spacing: 6) {
+                    Text(language.text("Titel-ID")).font(.caption)
+                    Text(package.titleIDString).font(.callout.monospaced()).textSelection(.enabled)
+                }.foregroundStyle(.secondary).fixedSize()
+                if package.flags & 1 != 0 {
+                    Label(language.text("Standalone-Update"), systemImage: "square.stack.3d.up")
+                        .labelStyle(.iconOnly).foregroundStyle(.secondary).help(language.text("Standalone-Update"))
+                }
+                Spacer(minLength: 0)
+                if archive.packages.count > 1 {
+                    let compression = archive.compression(package: package.id)
+                    let title = compression.title(in: language)
+                    let description = title == archive.compression.title(in: language) && !compression.details.isEmpty
+                        ? compression.details : title
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(language.text("Paket-Kompression")).foregroundStyle(.secondary)
+                            Text(description)
+                        }
+                        Label(description, systemImage: "shippingbox")
+                    }.font(.caption).help(language.text("Paket-Kompression") + "\n" + title + "\n" + compression.details)
+                }
             }
         }
     }
+
+    private var statistics: some View {
+        Text(language.text("\(String(describing: archive.packages.count)) Pakete · \(String(describing: archive.files.count)) Dateien · \(String(describing: ByteCountFormatter.string(fromByteCount: Int64(clamping: archive.fileSize), countStyle: .file)))"))
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+    }
+
+    private var fileActions: some View {
+        HStack(spacing: 6) {
+            Button { store.addFiles(directory: destination.directory) } label: {
+                Label(language.text("Dateien hinzufügen …"), systemImage: "plus")
+            }.disabled(!archive.permitsEditing).help(language.text("Dateien hinzufügen …"))
+            Button {
+                pendingRemoval = selectedFiles.subtracting(store.editDraft?.removals ?? [])
+                pendingNewRemoval = Set(selection.filter { $0 < 0 })
+                confirmRemoval = true
+            } label: {
+                Label(language.text("Dateien entfernen …"), systemImage: "trash")
+            }.disabled(!archive.permitsEditing || (selectedFiles.subtracting(store.editDraft?.removals ?? []).isEmpty && !selection.contains(where: { $0 < 0 })))
+                .help(language.text("Dateien entfernen …"))
+            if !selectedFiles.intersection(store.editDraft?.removals ?? []).isEmpty {
+                Button { store.restoreStagedFiles(selectedFiles) } label: {
+                    Label(language.text("Entfernen zurücknehmen"), systemImage: "arrow.uturn.backward")
+                }.help(language.text("Entfernen zurücknehmen"))
+            }
+        }.labelStyle(.iconOnly).disabled(store.busy || !resultsReady)
+    }
+
     private var fileBrowser: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                if store.fileSelection != nil {
-                    Button(language.text("Alle Dateien zeigen")) { store.fileSelection = nil; selection.removeAll(); search = "" }
-                    Text(language.text("Prüfbefunde ausgewählt")).font(.caption).foregroundStyle(.orange)
+            if store.fileSelection != nil {
+                HStack(spacing: 12) {
+                    Label(language.text("Prüfbefunde ausgewählt"), systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.orange)
+                    Spacer()
                     if let report = store.lastInspection { Button(language.text("Prüfergebnis")) { store.repairReport = report } }
-                }
-                Button { store.addFiles(directory: destination.directory) } label: {
-                    Label(language.text("Dateien hinzufügen …"), systemImage: "plus")
-                }.disabled(!archive.permitsEditing)
-                Button {
-                    pendingRemoval = selectedFiles.subtracting(store.editDraft?.removals ?? [])
-                    pendingNewRemoval = Set(selection.filter { $0 < 0 })
-                    confirmRemoval = true
-                } label: {
-                    Label(language.text("Dateien entfernen …"), systemImage: "trash")
-                }.disabled(!archive.permitsEditing || (selectedFiles.subtracting(store.editDraft?.removals ?? []).isEmpty && !selection.contains(where: { $0 < 0 })))
-                if !selectedFiles.intersection(store.editDraft?.removals ?? []).isEmpty {
-                    Button(language.text("Entfernen zurücknehmen")) { store.restoreStagedFiles(selectedFiles) }
-                }
-                Spacer()
-                Text(language.text("Ziel: \(String(describing: destination.path))")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .help(language.text("Ordner in der Liste auswählen, um das Ziel für neue Dateien festzulegen."))
-            }.padding(.horizontal, 24).padding(.bottom, 12).disabled(store.busy)
-            Table(nodes, children: \.children, selection: $selection) {
+                    Button(language.text("Alle Dateien zeigen")) { store.fileSelection = nil; selection.removeAll(); search = "" }
+                }.padding(.horizontal, 22).padding(.bottom, 10).disabled(store.busy)
+            }
+            Table(loadedQuery?.package == package.id ? nodes : [], children: \.children, selection: $selection) {
                 TableColumn(language.text("Name")) { node in
                     HStack(spacing: 8) {
                         Image(systemName: node.isDirectory ? "folder.fill" : "doc")
                             .foregroundStyle(node.isDirectory ? Color.accentColor : Color.secondary)
                             .frame(width: 18)
-                        Text(node.name).lineLimit(1)
+                        Text(node.name).lineLimit(1).truncationMode(.middle).help(node.name)
                             .strikethrough(node.id >= archive.directories.count && store.editDraft?.removals.contains(node.id - archive.directories.count) == true)
                         if node.id < 0 { Image(systemName: "plus.circle.fill").foregroundStyle(.green).help(language.text("Hinzufügen vorgemerkt")) }
                         else if node.id >= archive.directories.count && store.editDraft?.removals.contains(node.id - archive.directories.count) == true {
                             Image(systemName: "minus.circle.fill").foregroundStyle(.orange).help(language.text("Entfernen vorgemerkt"))
                         }
                     }.padding(.vertical, 3)
-                }.width(min: 180, ideal: 360)
+                }.width(min: 170, ideal: 260)
                 TableColumn(language.text("Größe")) { node in
                     Text(size(node.size)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }.width(90)
                 TableColumn(language.text("Gespeichert")) { node in
                     Text(size(node.storedSize)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
-                }.width(100)
+                }.width(language == .ro ? 128 : 100)
                 TableColumn(language.text("Codec")) { node in
                     Text(node.id < 0 ? language.text("Neu") : (node.codec.flatMap(NUPCompressionCodec.init(rawValue:))?.shortName ?? "—"))
                         .font(.system(size: 10, design: .monospaced))
                         .help(node.codec.flatMap(NUPCompressionCodec.init(rawValue:))?.name(in: language) ?? "")
                 }.width(54)
-            }.padding(.horizontal, 16)
-                .disabled(store.busy)
-            if nodes.isEmpty {
-                Text(search.isEmpty ? language.text("Dieses Paket ist leer.") : language.text("Keine passenden Dateien."))
-                    .foregroundStyle(.secondary).padding()
             }
-            Text(language.text("Dateiänderungen werden vorgemerkt. Erst Übernehmen speichert sie gemeinsam mit den Metadaten; vorhandene Dateien werden nicht neu komprimiert."))
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.vertical, 10)
+            .padding(.horizontal, 14)
+            .disabled(store.busy || !resultsReady)
+            .overlay {
+                if loadedQuery?.package != package.id { ProgressView().controlSize(.small) }
+                else if nodes.isEmpty {
+                    ContentUnavailableView(search.isEmpty ? language.text("Dieses Paket ist leer.") : language.text("Keine passenden Dateien."),
+                                           systemImage: search.isEmpty ? "folder" : "magnifyingglass")
+                        .allowsHitTesting(false)
+                }
+            }
+            if archive.permitsEditing {
+                HStack {
+                    Label(language.text("Ziel: \(String(describing: destination.path))"), systemImage: "folder")
+                        .lineLimit(1).truncationMode(.middle)
+                        .help(destination.path + "\n" + language.text("Ordner in der Liste auswählen, um das Ziel für neue Dateien festzulegen."))
+                    Spacer()
+                    Image(systemName: "info.circle")
+                        .help(language.text("Dateiänderungen werden vorgemerkt. Erst Übernehmen speichert sie gemeinsam mit den Metadaten; vorhandene Dateien werden nicht neu komprimiert."))
+                }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 22).padding(.vertical, 8)
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private func size(_ size: UInt64?) -> String {

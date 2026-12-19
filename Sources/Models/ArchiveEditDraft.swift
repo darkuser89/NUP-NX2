@@ -50,18 +50,29 @@ struct ArchiveEditDraft: Sendable {
             candidate.additions.append(ArchivePendingFile(nodeID: candidate.nextNodeID, package: package, directory: directory, url: url, revision: revision))
             candidate.nextNodeID -= 1
         }
-        // Validate the whole staged file list, including earlier target folders.
-        let request = try candidate.request(includeMetadata: false)
+        try candidate.validateFileTargets()
+        candidate.fileRevision = UUID(); self = candidate
+    }
+
+    private func validateFileTargets() throws {
+        let request = try request(includeMetadata: false)
         try ArchiveFilePlan.validateTargets(archive: archive, groups: request.files.map {
             ArchiveFilePlanGroup(package: $0.package, directory: $0.directory,
                 additions: $0.additions.map { NUPFile(name: $0.lastPathComponent.precomposedStringWithCanonicalMapping) }, removing: $0.removing)
         }, stageSize: 0)
-        candidate.fileRevision = UUID(); self = candidate
     }
     mutating func removePending(nodes: Set<Int>) {
         additions.removeAll { nodes.contains($0.nodeID) }; fileRevision = UUID()
     }
-    mutating func restoreFiles(_ indices: Set<Int>) { removals.subtract(indices); fileRevision = UUID() }
+    mutating func restoreFiles(_ indices: Set<Int>) throws {
+        guard !removals.isDisjoint(with: indices) else { return }
+        var candidate = self
+        candidate.removals.subtract(indices)
+        // A staged replacement can already occupy the restored file's path.
+        if !additions.isEmpty { try candidate.validateFileTargets() }
+        candidate.fileRevision = UUID()
+        self = candidate
+    }
 
     func request(includeMetadata: Bool = true) throws -> ArchiveEditRequest {
         var request = ArchiveEditRequest(), groups: [Int: ArchiveFileMutation] = [:]
@@ -73,9 +84,10 @@ struct ArchiveEditDraft: Sendable {
             groups[file.directory]!.additions.append(file.url); request.sourceRevisions[file.url] = file.revision
         }
         for index in removals {
-            guard archive.files.indices.contains(index), let package = archive.packages.first(where: {
-                archive.owns(node: archive.directories.count + index, package: $0.id)
-            }) else { throw NUPError(L10n.text("Datei gehört nicht zu diesem Archiv.")) }
+            guard archive.files.indices.contains(index),
+                  let owner = archive.packageForNode(archive.directories.count + index)
+            else { throw NUPError(L10n.text("Datei gehört nicht zu diesem Archiv.")) }
+            let package = archive.packages[owner]
             if groups[package.root] == nil { groups[package.root] = ArchiveFileMutation(package: package.id, directory: package.root) }
             groups[package.root]!.removing.insert(index)
         }

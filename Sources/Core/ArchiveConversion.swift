@@ -16,7 +16,7 @@ extension NUPArchive {
         let target = destination.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(destination.lastPathComponent)
         try require(target.standardizedFileURL != url.resolvingSymlinksInPath().standardizedFileURL,
                     L10n.text("Die konvertierte NUP benötigt einen neuen Dateinamen."))
-        try require(!FileManager.default.fileExists(atPath: target.path), L10n.text("Die Zieldatei existiert bereits."))
+        try requireNewDestination(target)
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
         try revision.requireCurrent(at: url)
         let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
@@ -30,7 +30,7 @@ extension NUPArchive {
         defer { try? output.close(); try? FileManager.default.removeItem(at: temporary) }
         let blob = try aligned(128 + UInt64(toc.count))
         try output.write(contentsOf: Data(count: Int(blob)))
-        var newTOC = toc
+        var newTOC = try orderedTOC(context: context)
         let fileStart = 48 + packages.count * 64 + directories.count * 24
         var rawProgramFiles = Set<Int>()
         for package in packages {
@@ -45,7 +45,7 @@ extension NUPArchive {
         }
         let total = max(1, files.reduce(0.0) { $0 + Double($1.size) })
         var completed = 0.0
-        var seen: [String: NUPFile] = [:]
+        var seen: [NUPFile.ContentKey: NUPFile] = [:]
         for (index, file) in files.enumerated() {
             try context.check()
             var processed = 0.0
@@ -53,7 +53,7 @@ extension NUPArchive {
             try context.report(0.85 * completed / total, message)
             let desired = rawProgramFiles.contains(index) ? NUPCompressionCodec.raw : options.codec
             // Keep RAW program extents distinct from compressed data extents.
-            let key = "\(file.size):\(file.hash.hex):\(desired.rawValue)"
+            let key = NUPFile.ContentKey(size: file.size, digest: file.hash, target: desired)
             let encoded: NUPFile
             if let shared = seen[key], file.size > 0 {
                 try StreamCodec.consume(file, input: input, context: context) { data in
@@ -105,8 +105,7 @@ extension NUPArchive {
             }
         }
         try revision.requireCurrent(at: url); try context.check()
-        try require(renamex_np(temporary.path, target.path, UInt32(RENAME_EXCL)) == 0,
-                    L10n.text("Die konvertierte Zieldatei konnte nicht angelegt werden. Vorhandene Dateien werden nicht ersetzt."))
+        try publishFile(temporary, to: target)
         // Publication is the commit point. A late cancellation must not report
         // failure after a complete, verified destination has been published.
         return try NUPArchive(url: target, recoverPendingMetadata: false)

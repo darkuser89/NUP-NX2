@@ -2,6 +2,7 @@ import Foundation
 
 enum NUPWriter {
     static func pack(source: URL, destination: URL, options: PackOptions, context: JobContext) throws {
+        try requireNewDestination(destination)
         let canonicalSource = source.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         let canonicalDestination = destination.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(destination.lastPathComponent).path
         try require(!canonicalDestination.hasPrefix(canonicalSource), L10n.text("Die NUP-Zieldatei muss außerhalb des Quellordners liegen."))
@@ -16,11 +17,10 @@ enum NUPWriter {
             dirs.append(NUPDirectory(name: name, children: []))
             var children: [Int] = []
             var names = Set<String>()
-            let entries = try DumpDiscovery.entries(url).sorted {
-                Array($0.lastPathComponent.precomposedStringWithCanonicalMapping.utf8).lexicographicallyPrecedes(Array($1.lastPathComponent.precomposedStringWithCanonicalMapping.utf8))
-            }
-            for entry in entries {
-                let name = entry.lastPathComponent.precomposedStringWithCanonicalMapping
+            let entries = try DumpDiscovery.entries(url).map {
+                (url: $0, name: $0.lastPathComponent.precomposedStringWithCanonicalMapping)
+            }.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
+            for (entry, name) in entries {
                 if name == ".DS_Store" || (!options.keepListings && name == ".listing") { continue }
                 try safeName(name)
                 try require(names.insert(name).inserted, L10n.text("Dateinamen kollidieren nach Unicode-Normalisierung: \(String(describing: name))"))
@@ -70,7 +70,7 @@ enum NUPWriter {
         defer { try? output.close() }
         try output.write(contentsOf: Data(count: Int(blobOffset)))
         var files: [NUPFile] = []
-        var seen: [String: NUPFile] = [:]
+        var seen: [NUPFile.ContentKey: NUPFile] = [:]
         for (index, path) in paths.enumerated() {
             try context.report(Double(index) / Double(max(1, paths.count)), .localized("Packe \(String(describing: path.lastPathComponent))"))
             let cursor = try output.offset()
@@ -78,7 +78,7 @@ enum NUPWriter {
             try output.write(contentsOf: Data(count: Int(start - cursor)))
             var file = try StreamCodec.encode(path, output: output, level: options.level, context: context)
             file.name = path.lastPathComponent.precomposedStringWithCanonicalMapping
-            let key = "\(file.size):\(file.hash.hex)"
+            let key = NUPFile.ContentKey(size: file.size, digest: file.hash, target: .zstandard)
             if let shared = seen[key], file.size > 0 {
                 try output.truncate(atOffset: cursor); try output.seek(toOffset: cursor)
                 file.offset = shared.offset; file.storedSize = shared.storedSize; file.codec = shared.codec

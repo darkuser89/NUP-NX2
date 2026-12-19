@@ -99,25 +99,35 @@ extension ArchiveFilePlan {
 
 extension NUPArchive {
     func repairContainerLayout(_ expected: ArchiveFilePlan, context: JobContext) throws -> NUPArchive {
-        try require(!hasCanonicalLayout, L10n.text("Der Containeraufbau benötigt keine Reparatur."))
+        try require(!hasCanonicalLayout || !orderRepairs.isEmpty, L10n.text("Der Containeraufbau benötigt keine Reparatur."))
         let output = try regularFile(url, writable: true); defer { try? output.close() }
         try MetadataTransaction.lock(output)
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
         try revision.requireCurrent(at: url)
         let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
-        let plan = try ArchiveFilePlan(archive: current, groups: [], stageSize: 0, normalizeLayout: true)
+        let plan = try ArchiveFilePlan.repair(current, context: context)
         try require(current.header == header && current.toc == toc && plan.header == expected.header && plan.toc == expected.toc,
                     L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
         let input = try regularFile(url); defer { try? input.close() }
+        if !current.orderRepairs.isEmpty {
+            _ = try NUPArchive(url: url, context: context, recoverPendingMetadata: false,
+                               repairLayout: ArchiveRepairLayout(header: plan.header, toc: plan.toc))
+        }
         let journal = ArchiveContentJournal(archive: current, plan: plan)
         try journal.prepare(url: url, file: input, context: context)
         var mutated = false, committed = false
         do {
             try context.check(); try revision.requireCurrent(at: url)
-            mutated = true
-            let copied = try plan.appendPayloads(input: input, output: output, stage: input, context: context)
+            var copied: [ArchiveCopiedExtent] = []
+            if !current.hasCanonicalLayout {
+                mutated = true
+                copied = try plan.appendPayloads(input: input, output: output, stage: input, context: context)
+            }
             try context.report(0.8, .localized("Schreibe reparierten Containeraufbau …"), force: true)
-            try context.check(); try plan.writeTOC(to: output)
+            try context.check()
+            if !mutated { try revision.requireCurrent(at: url) }
+            mutated = true
+            try plan.writeTOC(to: output)
             try context.check(); try plan.writeHeader(to: output)
             try context.report(0.9, .localized("Prüfe reparierten Containeraufbau …"), force: true)
             let updated = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
@@ -128,7 +138,8 @@ extension NUPArchive {
             committed = true
             try? FileManager.default.removeItem(at: ArchiveContentJournal.journals(for: url).committed)
             MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
-            return updated
+            try input.close()
+            return try updated.finishingWrite(output)
         } catch {
             if !committed {
                 do {
@@ -153,55 +164,65 @@ extension NUPArchive {
     func applyEdits(_ request: ArchiveEditRequest, context: JobContext = JobContext()) throws -> NUPArchive {
         try require(permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nicht zur normalen Bearbeitung verwendet werden."))
         try context.report(0, .localized("Bereite Änderungen vor …"))
-        let output = try regularFile(url, writable: true)
-        defer { try? output.close() }
-        try MetadataTransaction.lock(output)
-        try ArchiveContentJournal.requireNoPendingChanges(at: url)
-        try revision.requireCurrent(at: url)
         for (url, revision) in request.sourceRevisions { try revision.requireCurrent(at: url) }
         try request.validateImages(in: self)
         let metadata = request.metadata.filter { packages.indices.contains($0.key) && $0.value != packages[$0.key].metadata }
         try require(request.metadata.keys.allSatisfy { packages.indices.contains($0) }, L10n.text("Metadaten-Paket existiert nicht."))
         try require(request.files.flatMap(\.additions).allSatisfy(\.isFileURL), L10n.text("Nur lokale Dateien können hinzugefügt werden."))
         let mutations = request.files.filter { !$0.additions.isEmpty || !$0.removing.isEmpty }
-        if mutations.isEmpty && metadata.isEmpty { return self }
-        // Keep the existing small bounded metadata transaction for a single package.
+        // The small transaction owns its lock. Do not lock, close and then
+        // attempt to reacquire the same file for a single package.
         if mutations.isEmpty && metadata.count == 1, let entry = metadata.first {
-            try output.close() // the metadata transaction takes its own exclusive lock
             var recovered: NUPArchive?
-            do { try MetadataTransaction.update(archive: self, package: entry.key, metadata: entry.value, context: context, didRollback: { recovered = $0 }) }
+            do { return try MetadataTransaction.update(archive: self, package: entry.key, metadata: entry.value, context: context, didRollback: { recovered = $0 }) }
             catch {
                 if let recovered { throw ArchiveEditFailure(underlying: error, recovered: recovered) }
                 throw error
             }
-            return try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
         }
+        let metadataOnly = mutations.isEmpty && !metadata.isEmpty
+        let output = try regularFile(url, writable: true)
+        defer { try? output.close() }
+        try MetadataTransaction.lock(output, metadataSave: metadataOnly ? context : nil)
+        try ArchiveContentJournal.requireNoPendingChanges(at: url)
+        let source = try metadataOnly ? metadataSaveRevision(file: output, context: context) : revision
+        try source.requireCurrent(at: url)
+        if mutations.isEmpty && metadata.isEmpty { return self }
         let placeholders = mutations.map { mutation in
             ArchiveFilePlanGroup(package: mutation.package, directory: mutation.directory,
                 additions: mutation.additions.map { NUPFile(name: $0.lastPathComponent.precomposedStringWithCanonicalMapping) }, removing: mutation.removing)
         }
-        _ = try ArchiveFilePlan(archive: self, groups: placeholders, stageSize: 0, metadata: metadata)
-        let stage = try ArchiveFileStage(archive: self, urls: mutations.flatMap(\.additions), context: context)
-        for (url, revision) in request.sourceRevisions { try revision.requireCurrent(at: url) }
-        var cursor = 0
-        let groups = mutations.map { mutation -> ArchiveFilePlanGroup in
-            let end = cursor + mutation.additions.count
-            defer { cursor = end }
-            return ArchiveFilePlanGroup(package: mutation.package, directory: mutation.directory,
-                additions: Array(stage.files[cursor..<end]), removing: mutation.removing)
+        let additions = mutations.flatMap(\.additions)
+        let stage: ArchiveFileStage?
+        let groups: [ArchiveFilePlanGroup]
+        if additions.isEmpty {
+            stage = nil
+            groups = placeholders
+        } else {
+            _ = try ArchiveFilePlan(archive: self, groups: placeholders, stageSize: 0, metadata: metadata)
+            let staged = try ArchiveFileStage(archive: self, urls: additions, context: context)
+            stage = staged
+            var cursor = 0
+            groups = mutations.map { mutation in
+                let end = cursor + mutation.additions.count
+                defer { cursor = end }
+                return ArchiveFilePlanGroup(package: mutation.package, directory: mutation.directory,
+                    additions: Array(staged.files[cursor..<end]), removing: mutation.removing)
+            }
         }
-        let plan = try ArchiveFilePlan(archive: self, groups: groups, stageSize: stage.size, metadata: metadata)
+        for (url, revision) in request.sourceRevisions { try revision.requireCurrent(at: url) }
+        let plan = try ArchiveFilePlan(archive: self, groups: groups, stageSize: stage?.size ?? 0, metadata: metadata)
         let journal = ArchiveContentJournal(archive: self, plan: plan)
         let input = try regularFile(url)
         defer { try? input.close() }
-        try revision.requireCurrent(at: url)
+        try source.requireCurrent(at: url)
         try journal.prepare(url: url, file: input, context: context)
         var mutated = false, committed = false
         let paths = ArchiveContentJournal.journals(for: url)
         do {
-            try context.check(); try revision.requireCurrent(at: url)
+            try context.check(); try source.requireCurrent(at: url)
             mutated = true
-            let copied = try plan.appendPayloads(input: input, output: output, stage: stage.handle, context: context)
+            let copied = try plan.appendPayloads(input: input, output: output, stage: stage?.handle ?? input, context: context)
             try context.report(0.8, .localized("Aktualisiere Dateiverzeichnis …"), force: true)
             try context.check(); try plan.writeTOC(to: output)
             try context.check(); try plan.writeHeader(to: output)
@@ -220,13 +241,16 @@ extension NUPArchive {
             try? FileManager.default.removeItem(at: paths.committed)
             MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
             try? context.report(1, .localized("Dateien direkt aktualisiert."))
-            return updated
+            try input.close()
+            return try updated.finishingWrite(output)
         } catch {
             var recovered: NUPArchive?
             if !committed {
                 do {
                     if mutated {
                         try ArchiveContentJournal.rollback(url: url, file: output)
+                        try input.close()
+                        try output.close()
                         recovered = try NUPArchive(url: url, recoverPendingMetadata: false)
                     }
                     else { try FileManager.default.removeItem(at: paths.pending) }

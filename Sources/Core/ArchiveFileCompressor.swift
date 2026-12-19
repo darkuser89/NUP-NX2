@@ -46,7 +46,7 @@ enum ArchiveFileCompressor {
         }
         var stored = try output.offset() - start
         var usedCodec = file.size == 0 ? NUPCompressionCodec.raw : codec
-        if codec != .raw && stored >= file.size {
+        if usedCodec != .raw && stored >= file.size {
             // Re-read only this file for RAW fallback, with the same hash check.
             try output.truncate(atOffset: start); try output.seek(toOffset: start)
             try StreamCodec.consume(file, input: input, context: context) { try output.write(contentsOf: $0) }

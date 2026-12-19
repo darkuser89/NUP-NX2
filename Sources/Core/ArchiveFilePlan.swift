@@ -19,6 +19,26 @@ struct ArchiveFilePlan: Sendable {
     let prefixSize: UInt64
     let metadataWrites: [(offset: UInt64, data: Data)]
 
+    static func repair(_ source: NUPArchive, context: JobContext) throws -> ArchiveFilePlan {
+        if !source.hasCanonicalLayout {
+            return try ArchiveFilePlan(archive: source, groups: [], stageSize: 0, normalizeLayout: true)
+        }
+        return try ArchiveFilePlan(sorting: source, context: context)
+    }
+
+    private init(sorting source: NUPArchive, context: JobContext) throws {
+        try require(!source.orderRepairs.isEmpty && source.romfsRepairs.isEmpty,
+                    L10n.text("Der Containeraufbau benötigt keine Reparatur."))
+        toc = try source.orderedTOC(context: context)
+        var corrected = source.header
+        corrected.put(toc.sha256, at: 24)
+        corrected.put(try ArchiveDiagnosis.uuid(toc: toc), at: 80)
+        header = corrected
+        prefixSize = try header.uint(8, 8) + UInt64(toc.count)
+        moves = []; metadataWrites = []; addedIndices = []
+        stageOffset = source.fileSize; stageSize = 0
+    }
+
     init(archive: NUPArchive, package: Int, directory: Int, additions: [NUPFile], stageSize: UInt64,
          removing: Set<Int>) throws {
         try self.init(archive: archive, groups: [ArchiveFilePlanGroup(package: package, directory: directory,
@@ -32,17 +52,25 @@ struct ArchiveFilePlan: Sendable {
         try require(metadata.keys.allSatisfy { archive.packages.indices.contains($0) }, L10n.text("Metadaten-Paket existiert nicht."))
         try Self.validateTargets(archive: archive, groups: groups, stageSize: stageSize)
         let removing = groups.reduce(into: Set<Int>()) { $0.formUnion($1.removing) }
-        var files: [NUPFile] = [], remap: [Int: Int] = [:]
-        for index in archive.files.indices where !removing.contains(index) {
-            remap[index] = files.count; files.append(archive.files[index])
-        }
-        let retainedCount = files.count, dc = archive.directories.count
+        let dc = archive.directories.count
+        var files = archive.files
         var dirs = archive.directories
-        for id in dirs.indices {
-            dirs[id].children = dirs[id].children.compactMap { child in
-                child < dc ? child : remap[child - dc].map { dc + $0 }
+        // Appending files or editing metadata leaves all existing node IDs intact.
+        if !removing.isEmpty {
+            var remap = [Int?](repeating: nil, count: files.count)
+            files = []
+            files.reserveCapacity(archive.files.count - removing.count)
+            for index in archive.files.indices where !removing.contains(index) {
+                remap[index] = dc + files.count
+                files.append(archive.files[index])
+            }
+            for id in dirs.indices {
+                dirs[id].children = dirs[id].children.compactMap { child in
+                    child < dc ? child : remap[child - dc]
+                }
             }
         }
+        let retainedCount = files.count
         for group in groups {
             let added = Array(files.count..<(files.count + group.additions.count))
             files.append(contentsOf: group.additions)
@@ -126,6 +154,7 @@ struct ArchiveFilePlan: Sendable {
             try require(group.removing.allSatisfy { archive.files.indices.contains($0) &&
                         archive.owns(node: archive.directories.count + $0, package: group.package) },
                         L10n.text("Die ausgewählte Datei gehört nicht zum Paket."))
+            guard !group.additions.isEmpty else { continue }
             var names = Set(archive.directories[group.directory].children.compactMap { child -> String? in
                 if child >= archive.directories.count && removing.contains(child - archive.directories.count) { return nil }
                 return (child < archive.directories.count ? archive.directories[child].name : archive.files[child - archive.directories.count].name)
@@ -146,10 +175,19 @@ struct ArchiveFilePlan: Sendable {
     }
 
     private static func serialize(packages: [NUPPackage], directories: [NUPDirectory], files: [NUPFile]) throws -> Data {
-        var pool = Data(), names: [String: Int] = [:]
-        for name in directories.map(\.name) + files.map(\.name) where names[name] == nil {
-            names[name] = pool.count; pool.append(Data(name.utf8))
+        // String equality folds canonically equivalent spellings, but the TOC
+        // records exact UTF-8 byte lengths. Only share byte-identical names.
+        var pool = Data(), names: [Data: Int] = [:]
+        func intern(_ name: String) -> Int {
+            let bytes = Data(name.utf8)
+            if let offset = names[bytes] { return offset }
+            let offset = pool.count
+            names[bytes] = offset
+            pool.append(bytes)
+            return offset
         }
+        let directoryOffsets = directories.map { intern($0.name) }
+        let fileOffsets = files.map { intern($0.name) }
         let size = 48 + packages.count * 64 + directories.count * 24 + files.count * 80 +
             directories.reduce(0) { $0 + $1.children.count } * 4 + pool.count
         try require(size <= 256 * 1024 * 1024, L10n.text("Inhaltsverzeichnis überschreitet 256 MiB."))
@@ -160,15 +198,15 @@ struct ArchiveFilePlan: Sendable {
         toc.put(UInt64(files.count), at: 16, width: 8)
         var position = 48, slot = 0
         for package in packages { NUPWriter.putPackage(package, into: &toc, at: position); position += 64 }
-        for dir in directories {
-            toc.put(UInt64(names[dir.name]!), at: position, width: 4)
+        for (dir, offset) in zip(directories, directoryOffsets) {
+            toc.put(UInt64(offset), at: position, width: 4)
             toc.put(UInt64(dir.name.utf8.count), at: position + 4, width: 4)
             toc.put(UInt64(slot), at: position + 8, width: 4)
             toc.put(UInt64(dir.children.count), at: position + 12, width: 4)
             slot += dir.children.count; position += 24
         }
-        for file in files {
-            toc.put(UInt64(names[file.name]!), at: position, width: 4)
+        for (file, offset) in zip(files, fileOffsets) {
+            toc.put(UInt64(offset), at: position, width: 4)
             toc.put(UInt64(file.name.utf8.count), at: position + 4, width: 4)
             toc.put(file.size, at: position + 8, width: 8)
             toc.put(file.offset, at: position + 16, width: 8)

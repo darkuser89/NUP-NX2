@@ -1,11 +1,132 @@
 import XCTest
 import AppKit
+import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
 import Darwin
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    @MainActor func testPackLanguagesSurviveNavigationAndRejectEmptyNewRows() throws {
+        let suite = "NUPPackTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.section = .pack
+        let cover = try draftCover()
+        store.packLanguages = [LocalizedEntry(language: " DE ", title: "Titel"), LocalizedEntry(language: "en", icon: cover)]
+        store.section = .library
+        store.section = .pack
+        let archive = try packed(options: store.packSettings())
+        let records = archive.packages[0].metadata
+        XCTAssertEqual(try MetadataCodec.localized(XCTUnwrap(records[9])), ["de": Data("Titel".utf8)])
+        XCTAssertEqual(try MetadataCodec.localized(XCTUnwrap(records[10])), ["en": cover])
+        store.packLanguages.append(LocalizedEntry(language: "fr"))
+        XCTAssertThrowsError(try store.packSettings())
+        var draft = ArchiveEditDraft(archive: archive)
+        draft.packages[0].localized.append(LocalizedEntry(language: "fr"))
+        XCTAssertNotNil(draft.validationError)
+        store.packLanguages.removeAll()
+        XCTAssertTrue(try store.packSettings().localizedTitles.isEmpty)
+        XCTAssertTrue(try store.packSettings().localizedIcons.isEmpty)
+    }
+
+    func testAddingCoverKeepsExistingUnsupportedCoverAndNonUTF8TitleOnDisk() throws {
+        let archive = try packed()
+        var records = archive.packages[0].metadata
+        let titles = try MetadataCodec.localizedData(["de": Data([0xff]), "en": Data("Title".utf8)])
+        let opaque = Data([1, 2, 3])
+        records[9] = titles
+        records[10] = try MetadataCodec.localizedData(["de": opaque])
+        let current = try MetadataTransaction.update(archive: archive, package: 0, metadata: records, context: JobContext())
+        var draft = ArchiveEditDraft(archive: current)
+        let row = try XCTUnwrap(draft.packages[0].localized.firstIndex { $0.language == "en" })
+        draft.packages[0].localized[row].icon = try draftCover()
+        _ = try current.applyEdits(draft.request())
+        let result = try NUPArchive(url: archive.url).packages[0].metadata
+        XCTAssertEqual(result[9], titles)
+        let covers = try MetadataCodec.localized(XCTUnwrap(result[10]))
+        XCTAssertEqual(covers["de"], opaque)
+        XCTAssertEqual(covers["en"], draft.packages[0].localized[row].icon)
+        draft.packages[0].localized[row].icon = Data([42])
+        XCTAssertThrowsError(try draft.request().validateImages(in: current))
+    }
+
+    func testLanguageEditsKeepOtherUnreadableOrEmptyRecords() throws {
+        var package = NUPPackage(id: 0)
+        let validTitles = try MetadataCodec.localizedData(["de": Data("Alt".utf8)])
+        let icons = try MetadataCodec.localizedData(["ja": try draftCover()])
+        let malformed = Data([255, 1])
+        package.metadata = [9: validTitles, 10: malformed]
+        var draft = ArchivePackageDraft(package)
+        XCTAssertNotNil(draft.decodingNotice)
+        XCTAssertEqual(draft.localized.first?.title, "Alt")
+        draft.localized.append(LocalizedEntry(language: "en", title: "New"))
+        let updated = try draft.metadata()
+        XCTAssertEqual(updated[10], malformed)
+        XCTAssertEqual(try MetadataCodec.localized(XCTUnwrap(updated[9]))["de"], Data("Alt".utf8))
+
+        for titles in [malformed, try MetadataCodec.localizedData(["de": Data()])] {
+            package.metadata = [9: titles, 10: icons]
+            var coverDraft = ArchivePackageDraft(package)
+            XCTAssertTrue(coverDraft.localized.contains { $0.language == "ja" && $0.icon != nil })
+            coverDraft.localized.append(LocalizedEntry(language: "en", icon: try draftCover()))
+            let result = try coverDraft.metadata()
+            XCTAssertEqual(result[9], titles)
+            XCTAssertNotNil(try MetadataCodec.localized(XCTUnwrap(result[10]))["ja"])
+        }
+    }
+
+    @MainActor func testRestoreRejectsConflictingReplacementWithoutBreakingDraft() throws {
+        let archive = try packed()
+        let file = try write("incoming/raw.bin", Data("replacement".utf8))
+        let index = try XCTUnwrap(archive.files.firstIndex { $0.name == "raw.bin" })
+        let directory = try XCTUnwrap(archive.packages[0].romfs)
+        let suite = "NUPUndoTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.archive = archive
+        store.editDraft = ArchiveEditDraft(archive: archive)
+        store.editFiles(directory: directory, adding: [file], removing: [index])
+        let revision = store.editDraft?.fileRevision
+        store.restoreStagedFiles([index])
+        XCTAssertNotNil(store.error)
+        XCTAssertEqual(store.editDraft?.fileRevision, revision)
+        XCTAssertEqual(store.editDraft?.removals, [index])
+        let added = try XCTUnwrap(store.editDraft?.additions.first)
+        store.removeStagedFiles([added.nodeID])
+        store.restoreStagedFiles([index])
+        XCTAssertFalse(store.hasPendingEdits)
+        XCTAssertEqual(store.status.text(in: .de), "Keine vorgemerkten Änderungen")
+    }
+
+    @MainActor func testPendingMetadataDoesNotForceOversizedWorkspace() throws {
+        _ = NSApplication.shared
+        let suite = "NUPLayoutTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        let archive = try packed()
+        store.archive = archive
+        store.editDraft = ArchiveEditDraft(archive: archive)
+        store.editDraft?.packages[0].publisher = "Updated publisher"
+        XCTAssertTrue(store.hasPendingEdits)
+        func checkHeight() {
+            for language in [AppLanguage.de, .en, .ro] {
+                // NavigationSplitView probes its detail column at near-zero width.
+                let bar = NSHostingView(rootView: ArchiveEditBar(store: store)
+                    .environment(\.appLanguage, language).frame(width: 1))
+                XCTAssertLessThanOrEqual(bar.intrinsicContentSize.height, 100, "Edit bar in \(language)")
+            }
+        }
+        XCTAssertNil(store.editDraft?.validationError)
+        checkHeight()
+        store.editDraft?.packages[0].buildID = "invalid"
+        XCTAssertNotNil(store.editDraft?.validationError)
+        checkHeight()
+    }
+
     @MainActor func testClosingSettingsDoesNotAskToSaveTheWorkspaceDraft() throws {
         final class TestWindow: NSWindow {
             var closeRequested = false
@@ -197,7 +318,7 @@ extension NUPCoreTests {
         try draft.stageFiles(package: 0, directory: directory, urls: [], removing: [index])
         try draft.stageFiles(package: 0, directory: directory, urls: [file])
         let added = try XCTUnwrap(draft.additions.first)
-        draft.removePending(nodes: [added.nodeID]); draft.restoreFiles([index])
+        draft.removePending(nodes: [added.nodeID]); try draft.restoreFiles([index])
         XCTAssertFalse(draft.hasChanges)
         try draft.stageFiles(package: 0, directory: directory, urls: [file], removing: [index])
         let result = try archive.applyEdits(draft.request())
@@ -283,6 +404,141 @@ extension NUPCoreTests {
         var info = stat(); XCTAssertEqual(fstat(input.fileDescriptor, &info), 0)
         XCTAssertLessThan(info.st_blocks * 512, 2 * 1024 * 1024)
         try updated.verify(deep: true, context: JobContext())
+    }
+
+    @MainActor func testMetadataSaveAfterAttributeChangeAndPackageSwitches() async throws {
+        let archive = try packed()
+        let suite = "NUPDraftAttributes-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        func finish() async throws {
+            let deadline = Date().addingTimeInterval(10)
+            while store.busy {
+                if Date() > deadline { throw NUPError("Save timeout") }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            if let error = store.error { throw NUPError(error) }
+        }
+        store.open(archive.url)
+        try await finish()
+        for round in 1...2 {
+            let before = try XCTUnwrap(store.archive)
+            store.packageIndex = 0
+            store.editDraft?.packages[0].name = "Title \(round)"
+            store.editDraft?.packages[0].publisher = "Publisher \(round)"
+            store.packageIndex = 1
+            if round == 1 { store.editDraft?.packages[1].displayVersion = "1.2.3" }
+            store.section = .library
+            store.section = .archive
+            store.packageIndex = 0
+            store.editDraft?.packages[0].source = "Source \(round)"
+            let attribute = Data("round-\(round)".utf8)
+            XCTAssertEqual(attribute.withUnsafeBytes {
+                setxattr(archive.url.path, "de.local.nupstudio.test", $0.baseAddress, $0.count, 0, 0)
+            }, 0)
+            let revision = try FileRevision(handle: regularFile(archive.url))
+            XCTAssertTrue(revision.differsOnlyInChangeTime(from: before.revision))
+            XCTAssertTrue(store.canApplyEdits)
+            store.applyEdits()
+            try await finish()
+            XCTAssertFalse(store.hasPendingEdits)
+            let current = try NUPArchive(url: archive.url)
+            XCTAssertEqual(current.packages[0].text(5, profile: .specification), "Title \(round)")
+            XCTAssertEqual(current.packages[0].text(6, profile: .specification), "Publisher \(round)")
+            XCTAssertEqual(current.packages[0].text(8, profile: .specification), "Source \(round)")
+            XCTAssertEqual(current.packages[1].text(4, profile: .specification), "1.2.3")
+            XCTAssertEqual(current.packages[2].metadata, archive.packages[2].metadata)
+            XCTAssertEqual(current.files.map(\.offset), archive.files.map(\.offset))
+            XCTAssertEqual(store.archive?.revision, current.revision)
+            try current.verify(deep: true, context: JobContext())
+            noDraftJournals(archive.url)
+        }
+    }
+
+    func testMetadataSaveRejectsExternalRecordChangeEvenWithRestoredModificationDate() throws {
+        var options = PackOptions()
+        options.name = "Original"
+        let url = try packed(options: options).url
+        let attributes: [FileAttributeKey: Any] = [.modificationDate: Date(timeIntervalSince1970: 1234567890)]
+        try fm.setAttributes(attributes, ofItemAtPath: url.path)
+        let archive = try NUPArchive(url: url)
+        var draft = ArchiveEditDraft(archive: archive)
+        draft.packages[0].publisher = "Local"
+        let file = try regularFile(url, writable: true)
+        let package = archive.packages[0]
+        let block = try readRange(file, offset: package.metaOffset, count: package.metaSize)
+        let range = try XCTUnwrap(block.range(of: Data("Original".utf8)))
+        try file.seek(toOffset: package.metaOffset + UInt64(range.lowerBound))
+        try file.write(contentsOf: Data("External".utf8))
+        try file.close()
+        try fm.setAttributes(attributes, ofItemAtPath: url.path)
+        let other = try NUPArchive(url: url)
+        XCTAssertTrue(other.revision.differsOnlyInChangeTime(from: archive.revision))
+        XCTAssertEqual(other.toc, archive.toc)
+        XCTAssertEqual(other.packages[0].text(5, profile: .specification), "External")
+        let external = try Data(contentsOf: url)
+        XCTAssertThrowsError(try archive.applyEdits(draft.request()))
+        draft.packages[1].displayVersion = "1.2.3"
+        XCTAssertThrowsError(try archive.applyEdits(draft.request()))
+        XCTAssertEqual(try Data(contentsOf: url), external)
+        noDraftJournals(url)
+    }
+
+    @MainActor func testMetadataLockKeepsDraftAndAllowsRetryAfterRelease() async throws {
+        let archive = try packed(), original = try Data(contentsOf: archive.url)
+        let suite = "NUPDraftLock-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.archive = archive
+        store.editDraft = ArchiveEditDraft(archive: archive)
+        store.editDraft?.packages[0].name = "Pending title"
+        store.editDraft?.packages[1].publisher = "Pending publisher"
+        let other = try regularFile(archive.url, writable: true)
+        defer { try? other.close() }
+        try MetadataTransaction.lock(other)
+        func apply() async throws {
+            store.applyEdits()
+            let deadline = Date().addingTimeInterval(10)
+            while store.busy {
+                if Date() > deadline { throw NUPError("Lock test timeout") }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        try await apply()
+        XCTAssertNotNil(store.error)
+        XCTAssertTrue(store.canApplyEdits)
+        XCTAssertEqual(try Data(contentsOf: archive.url), original)
+        noDraftJournals(archive.url)
+        store.error = nil
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(30)) {
+            _ = flock(other.fileDescriptor, LOCK_UN)
+        }
+        try await apply()
+        XCTAssertNil(store.error)
+        XCTAssertFalse(store.hasPendingEdits)
+        let current = try NUPArchive(url: archive.url)
+        XCTAssertEqual(current.packages[0].text(5, profile: .specification), "Pending title")
+        XCTAssertEqual(current.packages[1].text(6, profile: .specification), "Pending publisher")
+        noDraftJournals(archive.url)
+    }
+
+    func testMetadataSaveAsAfterAttributeChangeDoesNotTouchOriginal() throws {
+        let archive = try packed()
+        var draft = ArchiveEditDraft(archive: archive)
+        draft.packages[0].name = "Edited copy"
+        draft.packages[1].publisher = "New publisher"
+        let original = try Data(contentsOf: archive.url)
+        XCTAssertEqual(setxattr(archive.url.path, "de.local.nupstudio.test", nil, 0, 0, 0), 0)
+        let target = root.appendingPathComponent("metadata-copy.nup")
+        let copy = try archive.saveEditsAs(draft.request(), destination: target, context: JobContext())
+        XCTAssertEqual(copy.packages[0].text(5, profile: .specification), "Edited copy")
+        XCTAssertEqual(copy.packages[1].text(6, profile: .specification), "New publisher")
+        XCTAssertEqual(try Data(contentsOf: archive.url), original)
+        try copy.verify(deep: true, context: JobContext())
+        noDraftJournals(archive.url)
+        noDraftJournals(target)
     }
 
     @MainActor func testWorkspaceDraftSurvivesPackageAndSectionChangesAndDiscardWritesNothing() async throws {

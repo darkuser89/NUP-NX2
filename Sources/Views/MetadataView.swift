@@ -8,15 +8,9 @@ struct MetadataView: View {
     var body: some View {
         if let draft = store.editDraft?.packages[package.id] ?? store.archive.map({ _ in ArchivePackageDraft(package) }) {
             Form {
-                Section {
-                    LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
-                    Text(store.archive?.permitsEditing == true
-                         ? language.text("Änderungen werden vorgemerkt und erst mit Übernehmen gespeichert.")
-                         : language.text("Metadaten sind in diesem Nur-Lesen-Modus schreibgeschützt."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 Section(language.text("Anwendungsdaten")) {
                     TextField(language.text("Titel"), text: binding(\.name, draft.name))
+                        .font(.body.weight(.medium))
                     TextField(language.text("Publisher"), text: binding(\.publisher, draft.publisher))
                     TextField(language.text("Angezeigte Version"), text: binding(\.displayVersion, draft.displayVersion))
                     HStack {
@@ -47,12 +41,15 @@ struct MetadataView: View {
                     if let notice = draft.decodingNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
                     LocalizationEditor(entries: binding(\.localized, draft.localized))
                 }
-                Section(language.text("Weitere Metadaten")) {
-                    TextField(language.text("Quelle"), text: binding(\.source, draft.source))
-                    TextField(language.text("Build-ID (64 Hex-Zeichen)"), text: binding(\.buildID, draft.buildID))
-                        .font(.body.monospaced())
+                Section {
+                    DisclosureGroup(language.text("Weitere Metadaten")) {
+                        TextField(language.text("Quelle"), text: binding(\.source, draft.source))
+                        TextField(language.text("Build-ID (64 Hex-Zeichen)"), text: binding(\.buildID, draft.buildID))
+                            .font(.body.monospaced())
+                    }
                 }
                 Section(language.text("Paketidentität")) {
+                    LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
                     LabeledContent(language.text("Titel-ID"), value: package.titleIDString)
                     LabeledContent(language.text("Paketart"), value: package.kindName(in: language))
                     LabeledContent(language.text("Interne Version"), value: String(package.version))

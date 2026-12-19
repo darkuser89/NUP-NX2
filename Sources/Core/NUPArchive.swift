@@ -1,11 +1,12 @@
 import Foundation
+import Darwin
 
 struct NUPArchive: Sendable {
     let snapshotID = UUID()
     private let browserCache = BrowserTreeCache()
     let url: URL
     var packages: [NUPPackage]
-    let directories: [NUPDirectory]
+    private(set) var directories: [NUPDirectory]
     let files: [NUPFile]
     let fileSize: UInt64
     let blobOffset: UInt64
@@ -15,7 +16,8 @@ struct NUPArchive: Sendable {
     let revision: FileRevision
     let hasCanonicalUUID: Bool
     let hasCanonicalLayout: Bool
-    let permitsEditing: Bool
+    private(set) var permitsEditing = false
+    private(set) var orderRepairs: [Int] = []
     let romfsRepairs: [ArchiveROMFSRepair]
     private var nodeParents: [Int] = []
     private var nodePackages: [Int] = []
@@ -197,9 +199,10 @@ struct NUPArchive: Sendable {
             identity.append(package.kind)
         }
         hasCanonicalUUID = Data(identity.sha256.prefix(16)) == uuid
-        permitsEditing = validation != .packageDiagnosis && repairLayout == nil && hasCanonicalUUID && hasCanonicalLayout
         try validateGraph(context: context, validation: validation)
         try validateRegions(context: context)
+        permitsEditing = validation != .packageDiagnosis && repairLayout == nil && hasCanonicalUUID &&
+            hasCanonicalLayout && orderRepairs.isEmpty
         if validation == .strict {
             try require(hasCanonicalUUID, L10n.text("Paket-UUID stimmt nicht überein."))
         }
@@ -229,12 +232,21 @@ struct NUPArchive: Sendable {
                 let directory = directories[index]
                 try safeName(directory.name, allowEmpty: index == package.root)
                 var previous: String.UTF8View?
-                for child in directory.children {
+                var firstFile: Int?
+                var foldersFirst = true
+                var needsMerge = false
+                for (slot, child) in directory.children.enumerated() {
+                    if child >= directories.count {
+                        if firstFile == nil { firstFile = slot }
+                    } else if firstFile != nil { foldersFirst = false }
                     let name = child < directories.count ? directories[child].name : files[child - directories.count].name
                     let bytes = name.utf8
                     if let previous, !previous.lexicographicallyPrecedes(bytes) {
                         if previous.elementsEqual(bytes) { throw NUPError(L10n.text("Doppelte Dateinamen im Verzeichnis.")) }
-                        throw NUPError(L10n.text("Kindknoten sind nicht nach UTF-8 sortiert."))
+                        // Only the transition between two ordered runs may be inverted.
+                        try require(validation != .strict && hasCanonicalLayout && firstFile == slot,
+                                    L10n.text("Kindknoten sind nicht nach UTF-8 sortiert."))
+                        needsMerge = true
                     }
                     previous = bytes
                     nodeParents[child] = index
@@ -248,12 +260,50 @@ struct NUPArchive: Sendable {
                         visitedCount += 1
                     }
                 }
+                if needsMerge, let split = firstFile {
+                    try require(foldersFirst, L10n.text("Kindknoten sind nicht nach UTF-8 sortiert."))
+                    directories[index].children = try mergeChildren(directory.children, split: split, context: context)
+                    orderRepairs.append(index)
+                }
             }
             for content in [package.exefs, package.romfs].compactMap({ $0 }) {
                 try require(nodePackages[content] == package.id && content != package.root, L10n.text("Content-Verzeichnis liegt außerhalb des Pakets."))
             }
         }
         try require(visitedCount == nodePackages.count, L10n.text("Nicht erreichbare Knoten im Inhaltsverzeichnis."))
+    }
+
+    /// Merge the directory and file runs without comparing localized or folded names.
+    private func mergeChildren(_ children: [Int], split: Int, context: JobContext) throws -> [Int] {
+        var merged: [Int] = []
+        merged.reserveCapacity(children.count)
+        var left = 0, right = split
+        while left < split && right < children.count {
+            if merged.count % 4096 == 0 { try context.check() }
+            let a = directories[children[left]].name.utf8
+            let b = files[children[right] - directories.count].name.utf8
+            try require(!a.elementsEqual(b), L10n.text("Doppelte Dateinamen im Verzeichnis."))
+            if a.lexicographicallyPrecedes(b) { merged.append(children[left]); left += 1 }
+            else { merged.append(children[right]); right += 1 }
+        }
+        merged.append(contentsOf: children[left..<split])
+        merged.append(contentsOf: children[right...])
+        return merged
+    }
+
+    /// Patch only existing child slots. Preserve padding, pool spellings and all offsets.
+    func orderedTOC(context: JobContext) throws -> Data {
+        var result = toc
+        let directoryStart = 48 + packages.count * 64
+        let childStart = directoryStart + directories.count * 24 + files.count * 80
+        for id in orderRepairs {
+            let first = try integer(toc.uint(directoryStart + id * 24 + 8, 4))
+            for (slot, node) in directories[id].children.enumerated() {
+                if slot % 4096 == 0 { try context.check() }
+                result.put(UInt64(node), at: childStart + (first + slot) * 4, width: 4)
+            }
+        }
+        return result
     }
 
     private func validateRegions(context: JobContext) throws {
@@ -321,9 +371,25 @@ struct NUPArchive: Sendable {
         return directories[packages[index].root].children.map(node)
     }
 
+    /// SMB servers may assign the final modification time only on close.
+    /// Call after commit or completed rollback, never while a journal is pending.
+    func finishingWrite(_ writer: FileHandle) throws -> NUPArchive {
+        var volume = statfs()
+        let local = fstatfs(writer.fileDescriptor, &volume) == 0 && volume.f_flags & UInt32(MNT_LOCAL) != 0
+        try writer.close()
+        if local { return self }
+        let fresh = try NUPArchive(url: url, recoverPendingMetadata: false)
+        try require(fresh.revision.device == revision.device && fresh.revision.inode == revision.inode &&
+                    fresh.header == header && fresh.toc == toc &&
+                    zip(fresh.packages, packages).allSatisfy { $0.metadata == $1.metadata },
+                    L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
+        try fresh.revision.requireCurrent(at: url)
+        return fresh
+    }
+
     func verify(deep: Bool, context: JobContext) throws {
         let current = try NUPArchive(url: url, context: context,
-                                    validation: hasCanonicalUUID && hasCanonicalLayout ? .strict : .browsing)
+                                    validation: hasCanonicalUUID && hasCanonicalLayout && orderRepairs.isEmpty ? .strict : .browsing)
         try require(current.header == header && current.toc == toc, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
         guard deep else { return }
         let input = try regularFile(url)

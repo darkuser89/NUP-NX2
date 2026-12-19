@@ -64,6 +64,7 @@ final class WorkspaceStore: ObservableObject {
     @Published var recent: [String]
     @Published var sourceFolder: URL?
     @Published var options = PackOptions()
+    @Published var packLanguages: [LocalizedEntry] = []
     @Published var activity: [AppMessage] = []
     weak var workspaceWindow: NSWindow?
     var context: JobContext?
@@ -162,19 +163,44 @@ final class WorkspaceStore: ObservableObject {
                 if !archive.hasCanonicalLayout {
                     return JobResult(message: .localized("Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden."), archive: archive)
                 }
-                if !archive.hasCanonicalUUID {
-                    return JobResult(message: .localized("Nur Lesen · Paket-UUID weicht ab. Inhalte können geprüft und entpackt werden."), archive: archive)
+                if !archive.orderRepairs.isEmpty || !archive.hasCanonicalUUID {
+                    do {
+                        let updated = try ArchiveRepair.correctOnOpen(archive, context: context)
+                        let message: AppMessage
+                        if archive.orderRepairs.isEmpty {
+                            message = .localized("UUID automatisch korrigiert · Bearbeitung möglich.")
+                        } else if archive.hasCanonicalUUID {
+                            message = .localized("Sortierung automatisch korrigiert · Bearbeitung möglich.")
+                        } else {
+                            message = .localized("Sortierung und UUID automatisch korrigiert · Bearbeitung möglich.")
+                        }
+                        return JobResult(message: message, archive: updated, repaired: true)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch {
+                        // Keep a readable snapshot only if the failed attempt left
+                        // no pending transaction and the same container is intact.
+                        try ArchiveContentJournal.requireNoPendingChanges(at: url)
+                        let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+                        guard current.header == archive.header, current.toc == archive.toc,
+                              current.revision.inode == archive.revision.inode,
+                              current.revision.device == archive.revision.device else { throw error }
+                        try current.revision.requireCurrent(at: url)
+                        return JobResult(message: .localized("Nur Lesen · Automatische Reparatur nicht möglich. \(error.localizedDescription)"), archive: current)
+                    }
                 }
                 return JobResult(message: .localized("\(String(describing: archive.packages.count)) Pakete · Struktur und TOC-Hash geprüft"), archive: archive)
             } catch is CancellationError { throw CancellationError() }
             catch {
+                guard FileManager.default.isReadableFile(atPath: url.path) else {
+                    throw NUPError(L10n.text("„\(url.lastPathComponent)“ ist am gespeicherten Ort nicht lesbar. Prüfe den Datenträger und die Zugriffsrechte oder öffne die Datei an ihrem neuen Ort."))
+                }
                 let report = try ArchiveDiagnosis.inspect(url, originalError: error.localizedDescription, context: context)
                 return JobResult(message: .localized("Öffnen fehlgeschlagen · Diagnose liegt vor · Datei unverändert."), repairReport: report)
             }
         }
     }
     func diagnosePanel() {
-        guard !busy, let url = FilePanels.archive() else { return }
+        guard !busy, let url = FilePanels.archive(forDiagnosis: true) else { return }
         diagnose(url)
     }
     func diagnose(_ url: URL, uuidOnly: Bool = false) {
@@ -195,6 +221,10 @@ final class WorkspaceStore: ObservableObject {
         repairError = nil
         perform(.localized("NUP direkt reparieren"), reportFailure: { [weak self] in self?.repairError = $0 }) { context in
             let archive = try ArchiveRepair.apply(report, selection: selection, context: context)
+            if report.repairsOrder {
+                return JobResult(message: .localized("Sortierung korrigiert und UUID geprüft · Bearbeitung möglich."),
+                                 archive: archive, reveal: archive.url, repaired: true)
+            }
             if report.layoutPlan != nil {
                 return JobResult(message: .localized("Containeraufbau repariert · Bearbeitung freigeschaltet. Vorhandene Spieldaten erhalten."),
                                  archive: archive, reveal: archive.url, repaired: true)
@@ -220,7 +250,7 @@ final class WorkspaceStore: ObservableObject {
     }
     func scanLibrary(_ url: URL, restoring: Bool = false) {
         guard !busy else { return }
-        libraryMetadata.cancel()
+        // load(_:) cancels the previous catalog only once a new scan succeeds.
         restoringLibrary = restoring
         libraryUnavailableMessage = nil
         section = .library
@@ -241,14 +271,26 @@ final class WorkspaceStore: ObservableObject {
             if let url = await FilePanels.folder(title: L10n.text("Dump-Quellordner auswählen")) { sourceFolder = url }
         }
     }
+    func packSettings() throws -> PackOptions {
+        if let message = LocalizedEntry.validationError(in: packLanguages) { throw NUPError(message) }
+        var settings = options
+        settings.profile = .specification
+        settings.localizedTitles = [:]
+        settings.localizedIcons = [:]
+        for entry in packLanguages {
+            if !entry.title.isEmpty { settings.localizedTitles[entry.tag] = entry.title }
+            if let icon = entry.icon { settings.localizedIcons[entry.tag] = icon }
+        }
+        return settings
+    }
     func pack() {
         guard !busy else { return }
+        let capturedSettings: PackOptions
+        do { capturedSettings = try packSettings() }
+        catch { self.error = error.localizedDescription; return }
         if deferNavigation(.create) { return }
         guard let source = sourceFolder,
               let target = FilePanels.save(name: source.lastPathComponent + ".nup", title: L10n.text("NUP-Container erstellen")) else { return }
-        var settings = options
-        settings.profile = .specification
-        let capturedSettings = settings
         perform(.localized("Container erstellen")) { context in
             try NUPWriter.pack(source: source, destination: target, options: capturedSettings, context: context)
             return JobResult(message: .localized("Container erstellt; Struktur geprüft."), archive: try NUPArchive(url: target), reveal: target)
@@ -430,7 +472,8 @@ final class WorkspaceStore: ObservableObject {
                 afterApply = nil
                 if let reportFailure { reportFailure(error.localizedDescription) }
                 else { self.error = error.localizedDescription }
-                status = .localized("Vorgang fehlgeschlagen")
+                if restoringLibrary, let libraryUnavailableMessage { status = libraryUnavailableMessage }
+                else { status = .localized("Vorgang fehlgeschlagen") }
                 activity.insert(.verbatim(error.localizedDescription), at: 0)
             }
             activity = Array(activity.prefix(20))

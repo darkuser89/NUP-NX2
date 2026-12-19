@@ -2,6 +2,37 @@ import XCTest
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    func testInspectionReusesOnlyVerifiedSharedDataAndReportsEveryDamagedPath() throws {
+        let archive = try packed()
+        let healthy = try XCTUnwrap(ArchiveInspection.inspect(archive.url, deep: true).fileCheck)
+        XCTAssertEqual(healthy.checked, archive.files.count)
+        XCTAssertEqual(healthy.failed, 0)
+        XCTAssertEqual(healthy.reused, 1)
+
+        try corruptInspectionFile(archive, name: "large.bin")
+        let damaged = try XCTUnwrap(ArchiveInspection.inspect(archive.url, deep: true).fileCheck)
+        XCTAssertEqual(damaged.checked, archive.files.count)
+        XCTAssertEqual(damaged.reused, 0)
+        XCTAssertEqual(damaged.failed, 2)
+        XCTAssertEqual(damaged.failures.map(\.path), ["/romfs/duplicate.bin", "/romfs/large.bin"])
+    }
+
+    func testInspectionDoesNotShareEmptyFileChecks() throws {
+        try write("empties/romfs/first", Data())
+        try write("empties/romfs/second", Data())
+        let url = root.appendingPathComponent("empties.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("empties"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        let archive = try NUPArchive(url: url)
+        let damaged = try mutate(archive) { toc in
+            let start = 48 + archive.packages.count * 64 + archive.directories.count * 24
+            toc[start + 80 + 32] ^= 1
+        }
+        let result = try XCTUnwrap(ArchiveInspection.inspect(damaged, deep: true).fileCheck)
+        XCTAssertEqual(result.reused, 0)
+        XCTAssertEqual(result.failures.map(\.path), ["/romfs/second"])
+    }
+
     private func inspectionFixture() throws -> NUPArchive {
         let name = UUID().uuidString
         try write(name + "/dump/romfs/a-raw.txt", Data("raw one".utf8))

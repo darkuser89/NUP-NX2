@@ -5,28 +5,19 @@ struct LibraryGameRow: View {
     let entry: LibraryEntry
     @ObservedObject var metadata: LibraryMetadataStore
     var editCover: () -> Void
-    @State private var cover: NSImage?
-    @State private var generation: UUID?
-    @State private var itemID: UUID?
-
     var body: some View {
         let item = metadata.items[entry.url]
         HStack(spacing: 11) {
             Button(action: editCover) {
-                Group {
-                    if let cover { Image(nsImage: cover).resizable().scaledToFit() }
-                    else { Image(systemName: "photo.badge.plus").font(.title2).foregroundStyle(.tint) }
-                }
-                .frame(width: 48, height: 48)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                LibraryArtwork(entry: entry, metadata: metadata, size: 46)
             }.buttonStyle(.plain)
                 .accessibilityLabel(item?.hasCover == true ? language.text("Cover ändern") : language.text("Cover hinzufügen"))
-                .help(language.text("Cover auswählen und direkt in dieser NUP speichern"))
+                .help(language.text("Cover vormerken"))
             VStack(alignment: .leading, spacing: 3) {
                 Text(item?.title ?? entry.url.deletingPathExtension().lastPathComponent)
-                    .fontWeight(.medium).lineLimit(1)
-                Text(entry.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .fontWeight(.semibold).lineLimit(1)
+                Text(entry.relativePath)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             if let notice = item?.notice {
                 Image(systemName: "info.circle").foregroundStyle(.secondary).help(notice)
@@ -34,6 +25,31 @@ struct LibraryGameRow: View {
         }
         .padding(.vertical, 5)
         .help(item?.title.map { $0 + "\n" + entry.relativePath } ?? entry.relativePath)
+    }
+}
+
+struct LibraryArtwork: View {
+    let entry: LibraryEntry
+    @ObservedObject var metadata: LibraryMetadataStore
+    let size: CGFloat
+    @State private var cover: NSImage?
+    @State private var generation: UUID?
+    @State private var itemID: UUID?
+
+    var body: some View {
+        let item = metadata.items[entry.url]
+        let shape = RoundedRectangle(cornerRadius: size * 0.17)
+        Group {
+            if let cover { Image(nsImage: cover).resizable().scaledToFit() }
+            else {
+                Image(systemName: size > 60 ? "gamecontroller.fill" : "photo.badge.plus")
+                    .font(.system(size: size * 0.38, weight: .medium)).foregroundStyle(.tint)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(.tint.opacity(0.10), in: shape).clipShape(shape)
+        .overlay(shape.strokeBorder(.primary.opacity(0.08)))
+        .accessibilityHidden(true)
         .onAppear(perform: refreshCover)
         .onChange(of: item?.id) { refreshCover() }
     }

@@ -13,8 +13,20 @@ extension WorkspaceStore {
         guard !busy, let archive, archive.permitsEditing else { return }
         editDraft = ArchiveEditDraft(archive: archive); status = .localized("Entwurf verworfen · NUP unverändert.")
     }
-    func restoreStagedFiles(_ indices: Set<Int>) { editDraft?.restoreFiles(indices) }
-    func removeStagedFiles(_ nodes: Set<Int>) { editDraft?.removePending(nodes: nodes) }
+    func restoreStagedFiles(_ indices: Set<Int>) {
+        guard !busy, var draft = editDraft, !draft.removals.isDisjoint(with: indices) else { return }
+        do {
+            try draft.restoreFiles(indices)
+            editDraft = draft
+            status = draft.hasChanges ? draft.summary : .localized("Keine vorgemerkten Änderungen")
+        } catch { self.error = error.localizedDescription }
+    }
+    func removeStagedFiles(_ nodes: Set<Int>) {
+        guard !busy, !nodes.isEmpty, var draft = editDraft else { return }
+        draft.removePending(nodes: nodes)
+        editDraft = draft
+        status = draft.hasChanges ? draft.summary : .localized("Keine vorgemerkten Änderungen")
+    }
 
     func applyEdits(destination: URL? = nil) {
         guard !busy, let draft = editDraft, draft.hasChanges || destination != nil else { return }

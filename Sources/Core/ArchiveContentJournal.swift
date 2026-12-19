@@ -14,6 +14,7 @@ struct ArchiveContentJournal {
     let newHeader: Data
     let newTOC: Data
     let layoutRepair: Bool
+    let orderRepair: Bool
     let oldTOC: Data
 
     init(archive: NUPArchive, plan: ArchiveFilePlan) {
@@ -22,6 +23,7 @@ struct ArchiveContentJournal {
         originalSize = archive.fileSize; prefixSize = plan.prefixSize
         newHeader = plan.header; newTOC = plan.toc
         layoutRepair = !archive.hasCanonicalLayout
+        orderRepair = !archive.orderRepairs.isEmpty
         oldTOC = layoutRepair ? archive.toc : Data()
     }
 
@@ -48,7 +50,7 @@ struct ArchiveContentJournal {
     }
 
     private var manifest: Data {
-        var data = Data((layoutRepair ? "NUPCONT2" : "NUPCONT1").utf8)
+        var data = Data((orderRepair ? "NUPORD01" : (layoutRepair ? "NUPCONT2" : "NUPCONT1")).utf8)
         for value in [device, inode, originalSize, prefixSize, (try? newHeader.uint(64, 8)) ?? 0] {
             data.appendLE(value, width: 8)
         }
@@ -85,13 +87,14 @@ struct ArchiveContentJournal {
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
 
-    private init(input: FileHandle) throws {
+    private init(input: FileHandle, url: URL) throws {
         let size = try input.seekToEnd()
         try require(size >= 336 && size <= UInt64(Self.journalLimit), L10n.text("Ungültige Größe des Datei-Protokolls."))
         let data = try readRange(input, offset: 0, count: 176)
         let magic = try data.bytes(0, 8)
         layoutRepair = magic == Data("NUPCONT2".utf8)
-        try require(layoutRepair || magic == Data("NUPCONT1".utf8), L10n.text("Unbekanntes Datei-Protokoll."))
+        orderRepair = magic == Data("NUPORD01".utf8)
+        try require(orderRepair || layoutRepair || magic == Data("NUPCONT1".utf8), L10n.text("Unbekanntes Datei-Protokoll."))
         device = try data.uint(8, 8); inode = try data.uint(16, 8)
         originalSize = try data.uint(24, 8); prefixSize = try data.uint(32, 8)
         newHeader = try data.bytes(48, 128)
@@ -143,6 +146,18 @@ struct ArchiveContentJournal {
             try require(try Data(oldHash.finalize()) == oldHeader.bytes(24, 32), L10n.text("Original-TOC im Protokoll ist beschädigt."))
         }
         var expected = oldHeader
+        if orderRepair {
+            // Recompute the only permitted permutation from the original prefix
+            // before accepting an interrupted write, including a torn header.
+            try require(tocSize == oldCount, L10n.text("Ungültige Längen im Datei-Protokoll."))
+            let original = try readRange(input, offset: 176 + start, count: integer(oldCount))
+            let source = try NUPArchive(url: url, recoverPendingMetadata: false, validation: .browsing,
+                repairLayout: ArchiveRepairLayout(header: oldHeader, toc: original))
+            let plan = try ArchiveFilePlan.repair(source, context: JobContext())
+            try require(plan.header == newHeader && plan.toc == newTOC,
+                        L10n.text("Datei-Protokoll verändert die Paketidentität."))
+            expected.put(try ArchiveDiagnosis.uuid(toc: newTOC), at: 80)
+        }
         expected.put(tocSize, at: 16, width: 8); expected.put(newTOC.sha256, at: 24)
         expected.put(try newHeader.uint(56, 8), at: 56, width: 8)
         expected.put(try newHeader.uint(64, 8), at: 64, width: 8)
@@ -198,14 +213,14 @@ struct ArchiveContentJournal {
             try file.seek(toOffset: offset); try file.write(contentsOf: data); offset += UInt64(data.count)
         }
         try file.truncate(atOffset: originalSize); try file.synchronize()
-        _ = try NUPArchive(url: url, recoverPendingMetadata: false, validation: layoutRepair ? .browsing : .strict)
+        _ = try NUPArchive(url: url, recoverPendingMetadata: false, validation: (layoutRepair || orderRepair) ? .browsing : .strict)
     }
 
     static func rollback(url: URL, file: FileHandle) throws {
         let paths = journals(for: url)
         let input = try TransactionJournal.open(paths.pending)
         defer { try? input.close() }
-        let journal = try Self(input: input)
+        let journal = try Self(input: input, url: url)
         try journal.restore(url: url, file: file, input: input)
         try input.close()
         try FileManager.default.removeItem(at: paths.pending)
@@ -228,7 +243,7 @@ struct ArchiveContentJournal {
         try MetadataTransaction.lock(file)
         let input = try TransactionJournal.open(pending ? paths.pending : paths.committed)
         defer { try? input.close() }
-        let journal = try Self(input: input)
+        let journal = try Self(input: input, url: url)
         try journal.requireIdentity(file)
         if pending { try journal.restore(url: url, file: file, input: input) }
         else {

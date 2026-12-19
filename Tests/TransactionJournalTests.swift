@@ -3,6 +3,31 @@ import Darwin
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    func testOutputPublicationUsesExclusiveRenameOrSafeFallback() throws {
+        let payload = Data("complete".utf8)
+        for fallback in [false, true] {
+            let source = try write("output-\(fallback).partial", payload)
+            let target = root.appendingPathComponent("output-\(fallback).nup")
+            var attempted = false
+            let rename: TransactionJournal.ExclusiveRename = { from, to in
+                attempted = true
+                if fallback { throw POSIXError(.ENOTSUP) }
+                try TransactionJournal.nativeRename(from, to)
+            }
+            try publishFile(source, to: target, exclusiveRename: rename)
+            XCTAssertTrue(attempted)
+            XCTAssertFalse(fm.fileExists(atPath: source.path))
+            try Data([0]).write(to: source)
+            XCTAssertThrowsError(try publishFile(source, to: target, exclusiveRename: rename))
+            XCTAssertEqual(try Data(contentsOf: target), payload)
+            XCTAssertEqual(try Data(contentsOf: source), Data([0]))
+        }
+        let source = try write("cannot-rename.partial", payload)
+        let target = root.appendingPathComponent("unpublished.nup")
+        XCTAssertThrowsError(try publishFile(source, to: target) { _, _ in throw POSIXError(.EACCES) })
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+    }
+
     private func portableJournal(_ data: Data, at destination: URL) throws {
         let temporary = try write("journal-\(UUID().uuidString)", data)
         defer { try? fm.removeItem(at: temporary) }
@@ -148,8 +173,9 @@ extension NUPCoreTests {
         try Data(contentsOf: local.url).write(to: url)
         let original = try NUPArchive(url: url)
         var metadata = original.packages[0].metadata; metadata[5] = Data("SMB edited title".utf8)
-        try MetadataTransaction.update(archive: original, package: 0, metadata: metadata, context: JobContext())
-        let edited = try NUPArchive(url: url), beforeCancel = try Data(contentsOf: url)
+        let edited = try original.applyEdits(ArchiveEditRequest(metadata: [0: metadata]))
+        let beforeCancel = try Data(contentsOf: url)
+        XCTAssertEqual(edited.revision, try NUPArchive(url: url).revision)
         XCTAssertEqual(edited.packages[0].text(5, profile: .specification), "SMB edited title")
         XCTAssertEqual(edited.files.map(\.hash), original.files.map(\.hash))
         XCTAssertEqual(edited.revision.inode, original.revision.inode)
@@ -181,6 +207,7 @@ extension NUPCoreTests {
         let current = try NUPArchive(url: url)
         var other = current.packages[1].metadata; other[5] = Data("SMB update title".utf8)
         let multi = try current.applyEdits(ArchiveEditRequest(metadata: [0: metadata, 1: other]), context: JobContext())
+        try multi.revision.requireCurrent(at: url)
         XCTAssertEqual(multi.packages[0].text(5, profile: .specification), "Must roll back")
         XCTAssertEqual(multi.packages[1].text(5, profile: .specification), "SMB update title")
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["test.nup"])
@@ -202,8 +229,19 @@ extension NUPCoreTests {
         try damaged.seek(toOffset: 80); try damaged.write(contentsOf: Data([multi.header[80] ^ 1])); try damaged.close()
         let report = try ArchiveDiagnosis.inspectUUID(url)
         let repaired = try ArchiveRepair.apply(report, selection: [.uuid])
+        try repaired.revision.requireCurrent(at: url)
         XCTAssertTrue(repaired.hasCanonicalUUID)
         XCTAssertEqual(try Data(contentsOf: url), beforeContentRecovery)
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["test.nup"])
+
+        let (grouped, expected) = try foldersFirstFixture()
+        let target = folder.appendingPathComponent("order.nup")
+        try Data(contentsOf: grouped).write(to: target)
+        let source = try NUPArchive(url: target, validation: .browsing)
+        let ordered = try ArchiveRepair.correctOnOpen(source, context: JobContext())
+        try ordered.revision.requireCurrent(at: target)
+        XCTAssertTrue(ordered.permitsEditing)
+        XCTAssertEqual(try Data(contentsOf: target), expected)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path).sorted(), ["order.nup", "test.nup"])
     }
 }

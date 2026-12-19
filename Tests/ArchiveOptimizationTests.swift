@@ -2,6 +2,103 @@ import XCTest
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    func testReadOnlyUUIDRepairExplainsWriteAccessAndPreservesOriginal() throws {
+        let archive = try packed()
+        var data = try Data(contentsOf: archive.url)
+        data[80] ^= 1
+        let url = try write("locked.nup", data)
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+        let report = try ArchiveDiagnosis.inspectUUID(url)
+        XCTAssertTrue(report.canRepair)
+        XCTAssertTrue(try XCTUnwrap(report.source).revision.hasNoWriteBits)
+        XCTAssertThrowsError(try ArchiveRepair.apply(report)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Finder"))
+            XCTAssertTrue(error.localizedDescription.contains("locked.nup"))
+        }
+        XCTAssertEqual(try Data(contentsOf: url), data)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        XCTAssertThrowsError(try ArchiveRepair.apply(report))
+        let updated = try ArchiveRepair.apply(ArchiveDiagnosis.inspectUUID(url))
+        XCTAssertTrue(updated.hasCanonicalUUID)
+        XCTAssertFalse(updated.revision.hasNoWriteBits)
+    }
+
+    func testInvalidPackageIsRejectedBeforeMetadataWrite() throws {
+        let archive = try packed()
+        for index in [-1, archive.packages.count, Int.max] {
+            XCTAssertThrowsError(try MetadataTransaction.update(archive: archive, package: index, metadata: [:], context: JobContext()))
+        }
+        try archive.revision.requireCurrent(at: archive.url)
+    }
+
+    func testExtractionRejectsChangedSourceBeforePublishing() throws {
+        let archive = try packed()
+        let destination = root.appendingPathComponent("partial-extraction")
+        let context = JobContext { _, _ in
+            if let file = try? regularFile(archive.url, writable: true) {
+                _ = try? file.seekToEnd()
+                try? file.write(contentsOf: Data([0]))
+                try? file.close()
+            }
+        }
+        XCTAssertThrowsError(try archive.extract(package: 0, subtree: nil, destination: destination, context: context))
+        XCTAssertFalse(fm.fileExists(atPath: destination.path))
+        XCTAssertFalse(try fm.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".nup-extract-") })
+    }
+
+    func testLateCancellationKeepsCommittedMetadataAndReturnsFreshSnapshot() throws {
+        final class Box: @unchecked Sendable { weak var job: JobContext? }
+        let archive = try packed(), box = Box()
+        var records = archive.packages[0].metadata
+        records[5] = Data("Saved".utf8)
+        let context = JobContext { fraction, _ in
+            if fraction == 1 { box.job?.cancel() }
+        }
+        box.job = context
+        let updated = try archive.applyEdits(ArchiveEditRequest(metadata: [0: records]), context: context)
+        XCTAssertThrowsError(try context.check())
+        XCTAssertEqual(updated.packages[0].metadata, records)
+        XCTAssertEqual(updated.revision, try NUPArchive(url: archive.url).revision)
+        XCTAssertEqual(updated.revision.inode, archive.revision.inode)
+    }
+
+    func testExistingTargetsFailBeforePackingCopyingOrExtracting() throws {
+        let archive = try packed()
+        let existing = try write("exists.nup")
+        let link = root.appendingPathComponent("dangling.nup")
+        try fm.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("absent"))
+        for target in [existing, link] {
+            let context = JobContext { _, _ in XCTFail("Processing began for an occupied destination") }
+            XCTAssertThrowsError(try archive.saveEditsAs(ArchiveEditRequest(), destination: target, context: context))
+            XCTAssertThrowsError(try NUPWriter.pack(source: root.appendingPathComponent("dump"), destination: target,
+                                                     options: PackOptions(), context: context))
+            XCTAssertThrowsError(try archive.extract(package: 0, subtree: nil, destination: target, context: context))
+            XCTAssertThrowsError(try archive.converted(to: target, options: ArchiveConversionOptions(), context: context))
+        }
+        XCTAssertEqual(try Data(contentsOf: existing), Data("hello".utf8))
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("absent").path))
+    }
+
+    func testRebuildPreservesDistinctUTF8SpellingsAcrossPackages() throws {
+        let archive = try packed()
+        let names = ["é", "e\u{301}"]
+        let indices = try ["update", "dlc"].map { name in
+            try XCTUnwrap(archive.files.firstIndex { $0.name == name })
+        }
+        let changed = try mutate(archive) { toc in
+            let pool = try integer(toc.uint(24, 8))
+            for (index, name) in zip(indices, names) {
+                let at = 48 + archive.packages.count * 64 + archive.directories.count * 24 + index * 80
+                let offset = try integer(toc.uint(at, 4))
+                toc.put(Data(name.utf8), at: pool + offset)
+                toc.put(UInt64(name.utf8.count), at: at + 4, width: 4)
+            }
+        }
+        let current = try NUPArchive(url: changed)
+        let updated = try current.editFiles(package: 0, directory: current.packages[0].root, adding: [write("added")])
+        XCTAssertEqual(indices.map { Data(updated.files[$0].name.utf8) }, names.map { Data($0.utf8) })
+    }
+
     func testIndexedLocationsMatchEveryPackageAndRejectForeignNodes() throws {
         let source = try fixture()
         try write("dump/base/romfs/日本語/深い/leaf.bin")

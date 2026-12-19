@@ -62,16 +62,4 @@ struct LocalizationEditor: View {
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
         }
     }
-    static func values(_ entries: [LocalizedEntry]) throws -> ([String: String], [String: Data]) {
-        var titles: [String: String] = [:]
-        var icons: [String: Data] = [:]
-        var seen = Set<String>()
-        for entry in entries {
-            let tag = entry.language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            try require(!tag.isEmpty && seen.insert(tag).inserted, L10n.text("Sprachkürzel dürfen nicht leer oder doppelt sein."))
-            if !entry.title.isEmpty { titles[tag] = entry.title }
-            if let data = entry.icon { icons[tag] = data }
-        }
-        return (titles, icons)
-    }
 }

@@ -11,7 +11,7 @@ extension ArchiveRepairReport {
         targets.formUnion(romfs.map { .romfs($0.id) })
         // A UUID update caused by selected package edits is automatic, not an
         // independent switch that could leave inconsistent container metadata.
-        if let source, let expected = try? ArchiveDiagnosis.uuid(toc: source.toc), expected != source.uuid {
+        if let source, !source.hasCanonicalUUID {
             targets.insert(.uuid)
         }
         return targets

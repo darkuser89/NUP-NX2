@@ -8,23 +8,41 @@ struct ArchiveConversionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label(language.text("Kompression konvertieren"), systemImage: "arrow.triangle.2.circlepath").font(.title2.bold())
-            Text(archive.url.lastPathComponent).font(.headline).textSelection(.enabled)
-            LabeledContent(language.text("Aktuelle Kompression"), value: archive.compression.title(in: language))
-            LabeledContent(language.text("Aktuelle Größe"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: archive.fileSize), countStyle: .file))
+            WorkspaceHeading(title: language.text("Kompression konvertieren"), symbol: "arrow.triangle.2.circlepath",
+                             subtitle: archive.url.lastPathComponent)
+            VStack(spacing: 13) {
+                HStack {
+                    Text(language.text("Aktuelle Kompression")).foregroundStyle(.secondary)
+                    Spacer()
+                    CompressionLabel(summary: archive.compression)
+                    Divider().frame(height: 14)
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: archive.fileSize), countStyle: .file))
+                        .monospacedDigit().help(language.text("Aktuelle Größe"))
+                }
+                Divider()
+                HStack {
+                    Text(language.text("Zielkompression")).fontWeight(.medium)
+                    Spacer()
+                    Picker(language.text("Zielkompression"), selection: $options.codec) {
+                        Text("Zstandard").tag(NUPCompressionCodec.zstandard)
+                        Text("LZ4B").tag(NUPCompressionCodec.lz4b)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 230).disabled(store.busy)
+                }
+                if options.codec == .zstandard {
+                    HStack {
+                        Text(language.text("Zstandard-Stufe: \(String(describing: options.level))")).monospacedDigit()
+                        Spacer()
+                        Stepper(language.text("Zstandard-Stufe: \(String(describing: options.level))"), value: $options.level, in: 1...19)
+                            .labelsHidden().disabled(store.busy)
+                    }
+                }
+            }.padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 10) {
+                Label(language.text("Die App speichert eine neue NUP. Die Originaldatei bleibt erhalten. Pakete, Metadaten und Inhalte werden übernommen und per SHA-256 geprüft."), systemImage: "checkmark.shield")
+                Label(language.text("Programmdateien in ExeFS bleiben unkomprimiert. Andere Dateien werden nur komprimiert gespeichert, wenn sie kleiner werden; dadurch können gemischte Inhalte entstehen."), systemImage: "shippingbox")
+                Label(language.text("Für die neue NUP wird zusätzlicher freier Speicherplatz benötigt. Die Platzersparnis hängt von den Inhalten ab. Es wird kein vollständig entpackter Spielordner angelegt."), systemImage: "internaldrive")
+            }.font(.callout).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             Divider()
-            Picker(language.text("Zielkompression"), selection: $options.codec) {
-                Text("Zstandard").tag(NUPCompressionCodec.zstandard)
-                Text("LZ4B").tag(NUPCompressionCodec.lz4b)
-            }.pickerStyle(.segmented).disabled(store.busy)
-            if options.codec == .zstandard {
-                Stepper(language.text("Zstandard-Stufe: \(String(describing: options.level))"), value: $options.level, in: 1...19)
-                    .disabled(store.busy)
-            }
-            Text(language.text("Die App speichert eine neue NUP. Die Originaldatei bleibt erhalten. Pakete, Metadaten und Inhalte werden übernommen und per SHA-256 geprüft."))
-            Text(language.text("Programmdateien in ExeFS bleiben unkomprimiert. Andere Dateien werden nur komprimiert gespeichert, wenn sie kleiner werden; dadurch können gemischte Inhalte entstehen."))
-            Text(language.text("Für die neue NUP wird zusätzlicher freier Speicherplatz benötigt. Die Platzersparnis hängt von den Inhalten ab. Es wird kein vollständig entpackter Spielordner angelegt."))
-                .font(.caption).foregroundStyle(.secondary)
             if store.hasPendingEdits {
                 Text(language.text("Vor der Konvertierung Änderungen übernehmen oder verwerfen.")).foregroundStyle(.orange)
             }

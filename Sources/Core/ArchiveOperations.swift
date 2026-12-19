@@ -3,6 +3,7 @@ import Darwin
 
 extension NUPArchive {
     func extract(package index: Int, subtree: String?, destination: URL, context: JobContext) throws {
+        try requireNewDestination(destination)
         try verify(deep: false, context: context)
         try require(packages.indices.contains(index), L10n.text("Paket existiert nicht."))
         var root = packages[index].root
@@ -35,6 +36,7 @@ extension NUPArchive {
         defer { try? FileManager.default.removeItem(at: temporary) }
         let input = try regularFile(url)
         defer { try? input.close() }
+        try require(FileRevision(handle: input) == revision, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
         for (number, item) in planned.enumerated() {
             let (node, parts) = item
             let target = parts.reduce(temporary) { $0.appendingPathComponent($1) }
@@ -52,6 +54,7 @@ extension NUPArchive {
                 try output.synchronize()
             }
         }
+        try revision.requireCurrent(at: url)
         try context.check()
         try publishDirectory(temporary, to: destination)
         try? context.report(1, .localized("Paket entpackt; alle geschriebenen Dateien per SHA-256 geprüft."))
@@ -60,13 +63,15 @@ extension NUPArchive {
     func saveMetadata(package index: Int, changes: MetadataEdit, profile: MetadataProfile,
                       destination: URL, replacingOriginal: Bool = false, context: JobContext) throws {
         try require(permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nicht zur normalen Metadatenbearbeitung verwendet werden."))
+        if !replacingOriginal { try requireNewDestination(destination) }
         let input = try regularFile(url)
         defer { try? input.close() }
         let sourceRevision = try FileRevision(handle: input)
         if replacingOriginal {
             try require(destination.standardizedFileURL == url.standardizedFileURL,
                         L10n.text("Nur die geöffnete Originaldatei darf mit dieser Aktion ersetzt werden."))
-            try require(sourceRevision == revision,
+            // MetadataTransaction validates attribute-only differences under its lock.
+            try require(sourceRevision == revision || sourceRevision.differsOnlyInChangeTime(from: revision),
                         L10n.text("Die Originaldatei wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
         }
         try verify(deep: false, context: context)

@@ -67,7 +67,11 @@ func bounded(_ offset: UInt64, _ size: UInt64, by limit: UInt64) throws {
 }
 
 func readExactly(_ handle: FileHandle, _ count: Int) throws -> Data {
-    var result = Data()
+    guard count > 0 else { return Data() }
+    // Regular files usually satisfy the entire request in one read.
+    guard var result = try handle.read(upToCount: count), !result.isEmpty else {
+        throw NUPError(L10n.text("Unerwartetes Dateiende; Datei wurde möglicherweise verändert."))
+    }
     while result.count < count {
         let chunk = try handle.read(upToCount: count - result.count) ?? Data()
         try require(!chunk.isEmpty, L10n.text("Unerwartetes Dateiende; Datei wurde möglicherweise verändert."))
@@ -92,7 +96,13 @@ func safeName(_ name: String, allowEmpty: Bool = false) throws {
 
 func regularFile(_ url: URL, writable: Bool = false) throws -> FileHandle {
     let descriptor = Darwin.open(url.path, (writable ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK)
-    guard descriptor >= 0 else { throw NUPError(L10n.text("Datei kann nicht sicher geöffnet werden: \(String(describing: url.lastPathComponent))")) }
+    guard descriptor >= 0 else {
+        let code = errno
+        if writable && (code == EACCES || code == EPERM || code == EROFS) {
+            throw NUPError(L10n.text("Kein Schreibzugriff auf „\(url.lastPathComponent)“. Prüfe im Finder unter „Informationen“ den Schreibschutz und die Zugriffsrechte. Öffne die Datei danach erneut."))
+        }
+        throw NUPError(L10n.text("Datei kann nicht sicher geöffnet werden: \(String(describing: url.lastPathComponent))"))
+    }
     var info = stat()
     guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
         Darwin.close(descriptor)
@@ -110,6 +120,17 @@ struct FileRevision: Equatable, Sendable {
     let changedSeconds: Int
     let changedNanoseconds: Int
     let permissions: mode_t
+
+    // A snapshot hint only. ACLs and network volumes can override mode bits,
+    // so the actual write attempt remains authoritative.
+    var hasNoWriteBits: Bool { permissions & 0o222 == 0 }
+
+    func differsOnlyInChangeTime(from other: Self) -> Bool {
+        device == other.device && inode == other.inode && size == other.size &&
+        permissions == other.permissions && modifiedSeconds == other.modifiedSeconds &&
+        modifiedNanoseconds == other.modifiedNanoseconds &&
+        (changedSeconds != other.changedSeconds || changedNanoseconds != other.changedNanoseconds)
+    }
 
     private init(_ info: stat) {
         device = info.st_dev; inode = info.st_ino; size = info.st_size
@@ -133,12 +154,30 @@ struct FileRevision: Equatable, Sendable {
     }
 }
 
-func publishFile(_ temporary: URL, to destination: URL) throws {
-    // Hard-link publication is atomic and refuses to replace an existing destination.
-    guard Darwin.link(temporary.path, destination.path) == 0 else {
-        throw NUPError(L10n.text("Ziel konnte nicht angelegt werden (existiert es bereits?): \(String(describing: destination.lastPathComponent))"))
+/// Fail early, including for dangling links. Publication still needs an atomic
+/// no-replace operation because the destination can appear while writing.
+func requireNewDestination(_ destination: URL) throws {
+    try require(destination.isFileURL, L10n.text("Nur lokale Dateien werden unterstützt."))
+    var info = stat()
+    if lstat(destination.path, &info) == 0 {
+        throw NUPError(L10n.text("„\(destination.lastPathComponent)“ existiert bereits. Bitte einen anderen Namen wählen."))
     }
-    try? FileManager.default.removeItem(at: temporary)
+    let code = errno
+    guard code == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+}
+
+func publishFile(_ temporary: URL, to destination: URL,
+                 exclusiveRename: TransactionJournal.ExclusiveRename = TransactionJournal.nativeRename) throws {
+    // Both operations refuse to overwrite a target created during the job.
+    // Some volumes support exclusive rename but cannot create hard links.
+    do {
+        try exclusiveRename(temporary, destination)
+    } catch let error as POSIXError where error.code == .ENOTSUP {
+        guard Darwin.link(temporary.path, destination.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try? FileManager.default.removeItem(at: temporary)
+    }
 }
 
 func publishDirectory(_ temporary: URL, to destination: URL) throws {

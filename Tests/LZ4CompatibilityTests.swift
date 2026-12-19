@@ -173,7 +173,7 @@ extension NUPCoreTests {
         XCTAssertTrue(valid.hasCanonicalUUID); XCTAssertTrue(valid.permitsEditing)
     }
 
-    @MainActor func testWorkspaceOpensNoncanonicalUUIDReadOnlyAndEnablesEditingAfterRepair() async throws {
+    @MainActor func testWorkspaceOpensLockedUUIDReadOnlyAndRepairsWhenWritable() async throws {
         let url = try noncanonicalUUIDFixture(), before = try Data(contentsOf: url)
         let suite = "NUPUUIDBrowsing-\(UUID().uuidString)", preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -185,6 +185,7 @@ extension NUPCoreTests {
                 try await Task.sleep(for: .milliseconds(5))
             }
         }
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
         store.open(url); try await finish()
         XCTAssertEqual(store.archive?.url, url); XCTAssertNil(store.error); XCTAssertNil(store.repairReport)
         XCTAssertFalse(try XCTUnwrap(store.archive).permitsEditing)
@@ -193,15 +194,198 @@ extension NUPCoreTests {
         store.editFiles(directory: 0, removing: [0])
         store.save(changes: MetadataEdit(name: "Blocked", publisher: "", displayVersion: "", icon: nil))
         XCTAssertNil(store.editDraft); XCTAssertEqual(try Data(contentsOf: url), before)
-        store.diagnose(url, uuidOnly: true); try await finish()
-        let report = try XCTUnwrap(store.repairReport)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        let report = try ArchiveDiagnosis.inspectUUID(url)
         XCTAssertTrue(report.uuidOnly); XCTAssertEqual(report.repairTargets, [.uuid])
         XCTAssertTrue(report.canRepair); XCTAssertTrue(report.uuidChanged)
-        store.repair(report, selection: [.uuid]); try await finish()
+        store.open(url); try await finish()
         XCTAssertNil(store.error); XCTAssertNil(store.repairReport)
         XCTAssertTrue(try XCTUnwrap(store.archive).permitsEditing)
         XCTAssertNotNil(store.editDraft)
+        var expected = before
+        expected.put(try ArchiveDiagnosis.uuid(toc: XCTUnwrap(store.archive).toc), at: 80)
+        XCTAssertEqual(try Data(contentsOf: url), expected)
         try store.archive?.verify(deep: true, context: JobContext())
+    }
+
+    func foldersFirstFixture(badUUID: Bool = true) throws -> (URL, Data) {
+        let source = try fixture()
+        try write("dump/base/control.nacp")
+        try write("dump/base/icon.dat")
+        try write("dump/base/romfs/zzDir/leaf")
+        try write("dump/base/romfs/zzDir/ZFolder/object")
+        try write("dump/base/romfs/zzDir/A.bin")
+        let packed = root.appendingPathComponent("packed.nup")
+        try NUPWriter.pack(source: source, destination: packed, options: PackOptions(), context: JobContext())
+        let url = root.appendingPathComponent("folders-first.nup")
+        let archive = try NUPArchive(url: packed).converted(to: url, options: .init(codec: .lz4b), context: JobContext())
+        XCTAssertGreaterThan(archive.compression.count(.lz4b), 0)
+        let original = try Data(contentsOf: url)
+        var bytes = original, toc = archive.toc
+        let dirs = archive.directories.count, dirStart = 48 + archive.packages.count * 64
+        let slots = dirStart + dirs * 24 + archive.files.count * 80
+        for (index, directory) in archive.directories.enumerated() {
+            let first = try integer(toc.uint(dirStart + index * 24 + 8, 4))
+            let grouped = directory.children.filter { $0 < dirs } + directory.children.filter { $0 >= dirs }
+            for (slot, node) in grouped.enumerated() { toc.put(UInt64(node), at: slots + (first + slot) * 4, width: 4) }
+        }
+        bytes.put(toc, at: 128); bytes.put(toc.sha256, at: 24)
+        if badUUID { bytes[80] ^= 0xff }
+        try bytes.write(to: url)
+        return (url, original)
+    }
+
+    @MainActor func testFoldersFirstAutomaticRepairOnlyOnExplicitOpen() async throws {
+        let (url, expected) = try foldersFirstFixture()
+        let before = try Data(contentsOf: url)
+        XCTAssertThrowsError(try NUPArchive(url: url))
+        let source = try NUPArchive(url: url, validation: .browsing)
+        XCTAssertEqual(source.orderRepairs.count, 3)
+        XCTAssertFalse(source.permitsEditing)
+        _ = try LibraryMetadataReader.read(url, context: JobContext())
+        let report = try ArchiveInspection.inspect(url, deep: true)
+        XCTAssertTrue(report.repairsOrder && report.uuidChanged && report.canRepair)
+        XCTAssertEqual(report.fileCheck?.failed, 0)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        let suite = "Order-\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: preferences)
+        func open() async throws {
+            store.open(url)
+            let deadline = Date().addingTimeInterval(10)
+            while store.busy {
+                if Date() > deadline { throw NUPError("Open timed out") }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertNil(store.error); XCTAssertNil(store.repairReport)
+        }
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+        try await open()
+        XCTAssertNotNil(store.archive); XCTAssertNil(store.editDraft)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        try await open()
+        let updated = try XCTUnwrap(store.archive)
+        XCTAssertTrue(updated.permitsEditing && updated.hasCanonicalUUID && updated.orderRepairs.isEmpty)
+        XCTAssertNotNil(store.editDraft)
+        XCTAssertEqual(updated.revision.inode, source.revision.inode)
+        XCTAssertEqual(try Data(contentsOf: url), expected)
+        try updated.verify(deep: true, context: JobContext())
+        try await open()
+        XCTAssertEqual(store.archive?.revision, updated.revision)
+    }
+
+    func testAutomaticRepairRetriesAttributeChangeOnly() throws {
+        let (url, expected) = try foldersFirstFixture()
+        let before = try Data(contentsOf: url)
+        let report = try ArchiveDiagnosis.inspect(url)
+        let source = try XCTUnwrap(report.source)
+        let mode = source.revision.permissions
+        try fm.setAttributes([.posixPermissions: NSNumber(value: mode ^ 0o040)], ofItemAtPath: url.path)
+        XCTAssertThrowsError(try ArchiveRepair.correctOnOpen(source, context: JobContext()))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        try fm.setAttributes([.posixPermissions: NSNumber(value: mode)], ofItemAtPath: url.path)
+        let fresh = try NUPArchive(url: url, validation: .browsing)
+        XCTAssertTrue(fresh.revision.differsOnlyInChangeTime(from: source.revision))
+        XCTAssertThrowsError(try ArchiveRepair.apply(report))
+        let repaired = try ArchiveRepair.correctOnOpen(source, context: JobContext())
+        XCTAssertTrue(repaired.permitsEditing)
+        XCTAssertEqual(try Data(contentsOf: url), expected)
+    }
+
+    func testAutomaticRepairRejectsChangedModificationTime() throws {
+        let (url, _) = try foldersFirstFixture()
+        let source = try NUPArchive(url: url, validation: .browsing)
+        let before = try Data(contentsOf: url)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1234567890)], ofItemAtPath: url.path)
+        XCTAssertThrowsError(try ArchiveRepair.correctOnOpen(source, context: JobContext()))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
+    func testFoldersFirstManualRepairAndConversionPreserveValidUUID() throws {
+        let (url, original) = try foldersFirstFixture(badUUID: false)
+        let before = try Data(contentsOf: url)
+        let report = try ArchiveDiagnosis.inspect(url)
+        XCTAssertTrue(report.repairsOrder); XCTAssertFalse(report.uuidChanged)
+        let source = try XCTUnwrap(report.source)
+        let copy = try source.converted(to: root.appendingPathComponent("converted.nup"), options: .init(), context: JobContext())
+        XCTAssertTrue(copy.orderRepairs.isEmpty && copy.permitsEditing)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        let repaired = try ArchiveRepair.apply(report)
+        XCTAssertEqual(source.uuid, repaired.uuid)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        XCTAssertThrowsError(try ArchiveRepair.apply(report))
+    }
+
+    func testFoldersFirstRollbackAndRecovery() throws {
+        final class Box: @unchecked Sendable { weak var job: JobContext? }
+        let (url, original) = try foldersFirstFixture()
+        let before = try Data(contentsOf: url)
+        for step in [0.8, 0.9] {
+            let box = Box()
+            let job = JobContext { progress, _ in if progress == step { box.job?.cancel() } }
+            box.job = job
+            let source = try NUPArchive(url: url, validation: .browsing)
+            XCTAssertThrowsError(try ArchiveRepair.correctOnOpen(source, context: job)) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertEqual(try Data(contentsOf: url), before)
+            try ArchiveContentJournal.requireNoPendingChanges(at: url)
+        }
+        for step in 0...3 {
+            let source = try NUPArchive(url: url, validation: .browsing)
+            let plan = try ArchiveFilePlan.repair(source, context: JobContext())
+            let file = try regularFile(url, writable: true)
+            try ArchiveContentJournal(archive: source, plan: plan).prepare(url: url, file: file)
+            if step >= 1 { try plan.writeTOC(to: file) }
+            if step >= 2 { try plan.writeHeader(to: file) }
+            if step == 3 { try ArchiveContentJournal.markCommitted(url: url) }
+            try file.close()
+            _ = try NUPArchive(url: url, validation: .browsing)
+            XCTAssertEqual(try Data(contentsOf: url), step == 3 ? original : before)
+            try ArchiveContentJournal.requireNoPendingChanges(at: url)
+        }
+    }
+
+    func testFoldersFirstRejectsReversedFilesDuplicateNamesAndBadChecksum() throws {
+        let (url, _) = try foldersFirstFixture()
+        let source = try NUPArchive(url: url, validation: .browsing)
+        let dc = source.directories.count, ds = 48 + source.packages.count * 64
+        let files = ds + dc * 24, slots = files + source.files.count * 80
+        let first = try integer(source.toc.uint(ds + 8, 4))
+        let control = try XCTUnwrap(source.files.firstIndex { $0.name == "control.nacp" })
+        let exefs = try XCTUnwrap(source.packages[0].exefs)
+        for variant in 0...2 {
+            var bytes = try Data(contentsOf: url), toc = source.toc
+            if variant == 0 {
+                let at = slots + (first + 2) * 4
+                let a = try toc.bytes(at, 4)
+                toc.put(try toc.bytes(at + 4, 4), at: at); toc.put(a, at: at + 4)
+            } else if variant == 1 {
+                toc.put(try toc.bytes(ds + exefs * 24, 8), at: files + control * 80)
+            }
+            bytes.put(toc, at: 128); bytes.put(toc.sha256, at: 24)
+            if variant == 2 { bytes[24] ^= 1 }
+            let broken = try write("invalid-\(variant).nup", bytes)
+            XCTAssertThrowsError(try NUPArchive(url: broken, validation: .browsing))
+            XCTAssertFalse(try ArchiveDiagnosis.inspect(broken).canRepair)
+            XCTAssertEqual(try Data(contentsOf: broken), bytes)
+        }
+    }
+
+    func testFoldersFirstRefusesUnrelatedChangesDuringRecovery() throws {
+        let (url, _) = try foldersFirstFixture()
+        let source = try NUPArchive(url: url, validation: .browsing)
+        let plan = try ArchiveFilePlan.repair(source, context: JobContext())
+        let file = try regularFile(url, writable: true)
+        try ArchiveContentJournal(archive: source, plan: plan).prepare(url: url, file: file)
+        try plan.writeTOC(to: file)
+        try file.seek(toOffset: 128 + 48)
+        try file.write(contentsOf: Data([source.toc[48] ^ 1]))
+        try file.close()
+        let changed = try Data(contentsOf: url)
+        XCTAssertThrowsError(try NUPArchive(url: url, validation: .browsing))
+        XCTAssertEqual(try Data(contentsOf: url), changed)
+        XCTAssertTrue(fm.fileExists(atPath: ArchiveContentJournal.journals(for: url).pending.path))
     }
 
     func testFocusedUUIDRepairChangesOnlyUUIDAndDoesNotInterpretPackageEvidence() throws {

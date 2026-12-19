@@ -99,6 +99,7 @@
 		95A56A3CA37A1DA9D44E138D /* NUPArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5CADA007CF7F1F9236DEE1C /* NUPArchive.swift */; };
 		96B3994698E0FF2B3B2AB0BE /* zstd_decompress_block.c in Sources */ = {isa = PBXBuildFile; fileRef = 6CEC1293C4876EDCCCEB1C08 /* zstd_decompress_block.c */; };
 		96E32C24F8D76098D8C9FBFE /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3F2C4BB5D9098C164C0D8E7 /* ContentView.swift */; };
+		031C188D79151EA9AA49DAA6 /* WorkspaceComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AE7E2DCF0ABCAA2FDE14E88 /* WorkspaceComponents.swift */; };
 		9792CAE7422E818B8B9FC185 /* debug.c in Sources */ = {isa = PBXBuildFile; fileRef = 824D65F13688D73B0F3B0B53 /* debug.c */; };
 		9A014AE6CF9B3EA1D8FF892D /* zstd_opt.c in Sources */ = {isa = PBXBuildFile; fileRef = 6BD2000A8C34746C4C434C5D /* zstd_opt.c */; };
 		9D1518DB785EA4B122E5FAF3 /* zstd_deps.h in CopyFiles */ = {isa = PBXBuildFile; fileRef = E3FAC2FBA7449BFEEFDF90D8 /* zstd_deps.h */; };
@@ -338,6 +339,7 @@
 		AB2A296AAF0BA84271BAD23B /* zstd_double_fast.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zstd_double_fast.c; sourceTree = "<group>"; };
 		AD8242BEC243C88AE4A01FC2 /* LibraryCoverService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCoverService.swift; sourceTree = "<group>"; };
 		B3F2C4BB5D9098C164C0D8E7 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		0AE7E2DCF0ABCAA2FDE14E88 /* WorkspaceComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceComponents.swift; sourceTree = "<group>"; };
 		B42E472F7643CA715E40EE07 /* ArchiveInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveInspection.swift; sourceTree = "<group>"; };
 		B4E740E41372961E705F37D4 /* zstd.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zstd.h; sourceTree = "<group>"; };
 		B9BB9F501263C9F58E33E40B /* ArchiveInspectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveInspectionTests.swift; sourceTree = "<group>"; };
@@ -537,6 +539,7 @@
 				193FC9A45C49C980F224D0E0 /* ArchiveRepairView.swift */,
 				CC9A3A0F9CC5E3DC889E68EE /* ArchiveView.swift */,
 				B3F2C4BB5D9098C164C0D8E7 /* ContentView.swift */,
+				0AE7E2DCF0ABCAA2FDE14E88 /* WorkspaceComponents.swift */,
 				7689C0D45E5720491C76DA5C /* LibraryCoverEditor.swift */,
 				74E1CD1244687E66551B67BB /* LibraryGameRow.swift */,
 				E2F829189BCF633DD629664D /* LibraryView.swift */,
@@ -896,6 +899,7 @@
 				65B39327F246D1BE7B6067CA /* Binary.swift in Sources */,
 				B2D4107D9EB9B95BB176AD1D /* BrowserTreeCache.swift in Sources */,
 				96E32C24F8D76098D8C9FBFE /* ContentView.swift in Sources */,
+				031C188D79151EA9AA49DAA6 /* WorkspaceComponents.swift in Sources */,
 				C0A22BC5AC9C54984F46BB28 /* DumpDiscovery.swift in Sources */,
 				82CA3AF03A15764342363DE5 /* FileDropReader.swift in Sources */,
 				ADDD3D4B9957D3764A078E02 /* FilePanels.swift in Sources */,
@@ -949,7 +953,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 36;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
@@ -964,7 +968,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.2;
+				MARKETING_VERSION = 1.5.7;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -1060,7 +1064,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 36;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
@@ -1075,7 +1079,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.5.2;
+				MARKETING_VERSION = 1.5.7;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
