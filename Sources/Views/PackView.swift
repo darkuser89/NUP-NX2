@@ -26,9 +26,15 @@ struct PackView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section(language.text("Kompression und Format")) {
-                    Stepper(language.text("Zstandard-Stufe: \(String(describing: store.options.level))"), value: $store.options.level, in: 1...19)
-                    Text(language.text("Stufe 3 ist ein guter Ausgangspunkt. Dateien, die nicht kleiner werden, werden unkomprimiert gespeichert. Identische Inhalte teilen sich einen Datenbereich."))
-                        .font(.caption).foregroundStyle(.secondary)
+                    Picker(language.text("Kompression"), selection: $store.options.codec) {
+                        Text("RAW").tag(NUPCompressionCodec.raw)
+                        Text("Zstandard").tag(NUPCompressionCodec.zstandard)
+                        Text("LZ4B").tag(NUPCompressionCodec.lz4b)
+                    }.pickerStyle(.segmented)
+                    if store.options.codec == .zstandard {
+                        Stepper(language.text("Zstandard-Stufe: \(String(describing: store.options.level))"), value: $store.options.level, in: 1...19)
+                    }
+                    Text(compressionHint).font(.caption).foregroundStyle(.secondary)
                     LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
                     Toggle(language.text(".listing-Dateien behalten"), isOn: $store.options.keepListings)
                 }
@@ -61,5 +67,16 @@ struct PackView: View {
                     .buttonStyle(.borderedProminent).controlSize(.large).disabled(store.sourceFolder == nil)
             }.padding(.horizontal, 22).padding(.vertical, 12)
         }.disabled(store.busy)
+    }
+
+    private var compressionHint: String {
+        switch store.options.codec {
+        case .raw:
+            language.text("Alle Dateien werden unkomprimiert gespeichert. Identische Inhalte teilen sich einen Datenbereich.")
+        case .zstandard:
+            language.text("Stufe 3 ist ein guter Ausgangspunkt. Dateien, die nicht kleiner werden, werden unkomprimiert gespeichert. Identische Inhalte teilen sich einen Datenbereich.")
+        case .lz4b:
+            language.text("ExeFS bleibt unkomprimiert. Andere Dateien werden mit LZ4B gespeichert, wenn sie dadurch kleiner werden.")
+        }
     }
 }

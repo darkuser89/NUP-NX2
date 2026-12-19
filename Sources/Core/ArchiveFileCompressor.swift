@@ -6,20 +6,34 @@ enum ArchiveFileCompressor {
     static func encode(_ file: NUPFile, input: FileHandle, output: FileHandle,
                        codec: NUPCompressionCodec, level: Int, context: JobContext,
                        progress: (Int) throws -> Void) throws -> NUPFile {
-        let start = try output.offset()
-        func read(_ sink: (Data) throws -> Void) throws {
+        var firstPass = true
+        return try encode(name: file.name, size: file.size, output: output, codec: codec,
+                          level: level, context: context) { sink in
             try StreamCodec.consume(file, input: input, context: context) { data in
-                try sink(data); try progress(data.count)
+                try sink(data)
+                if firstPass { try progress(data.count) }
             }
+            firstPass = false
+            return file.hash
         }
-        if file.size == 0 || codec == .raw {
-            try read { try output.write(contentsOf: $0) }
-        } else if codec == .zstandard {
+    }
+
+    /// The source streams its bytes and returns their digest. Only a RAW fallback needs a second pass.
+    static func encode(name: String, size: UInt64, output: FileHandle, codec: NUPCompressionCodec,
+                       level: Int, context: JobContext, read: ((Data) throws -> Void) throws -> Data) throws -> NUPFile {
+        let start = try output.offset()
+        // Even a single LZ4B block needs 16 header bytes and two 8-byte offsets.
+        var usedCodec: NUPCompressionCodec = size == 0 || (codec == .lz4b && size <= 32) ? .raw : codec
+        let digest: Data
+        switch usedCodec {
+        case .raw:
+            digest = try read { try output.write(contentsOf: $0) }
+        case .zstandard:
             try require((1...19).contains(level), L10n.text("Ungültige Zstandard-Stufe."))
             guard let encoder = ZSTD_createCCtx() else { throw NUPError(L10n.text("Zstandard-Speicher konnte nicht reserviert werden.")) }
             defer { ZSTD_freeCCtx(encoder) }
             _ = try StreamCodec.checked(ZSTD_CCtx_setParameter(encoder, ZSTD_c_compressionLevel, Int32(level)))
-            _ = try StreamCodec.checked(ZSTD_CCtx_setPledgedSrcSize(encoder, file.size))
+            _ = try StreamCodec.checked(ZSTD_CCtx_setPledgedSrcSize(encoder, size))
             var buffer = [UInt8](repeating: 0, count: StreamCodec.chunkSize)
             func encodeChunk(_ data: Data, finish: Bool) throws {
                 try data.withUnsafeBytes { source in
@@ -37,23 +51,22 @@ enum ArchiveFileCompressor {
                     } while inBuffer.pos < inBuffer.size || (finish && remaining != 0)
                 }
             }
-            try read { try encodeChunk($0, finish: false) }
+            digest = try read { try encodeChunk($0, finish: false) }
             try encodeChunk(Data(), finish: true)
-        } else {
-            let encoder = try LZ4BlockEncoder(size: file.size, output: output, context: context)
-            try read { try encoder.append($0) }
+        case .lz4b:
+            let encoder = try LZ4BlockEncoder(size: size, output: output, context: context)
+            digest = try read { try encoder.append($0) }
             try encoder.finish()
         }
         var stored = try output.offset() - start
-        var usedCodec = file.size == 0 ? NUPCompressionCodec.raw : codec
-        if usedCodec != .raw && stored >= file.size {
-            // Re-read only this file for RAW fallback, with the same hash check.
+        if usedCodec != .raw && stored >= size {
             try output.truncate(atOffset: start); try output.seek(toOffset: start)
-            try StreamCodec.consume(file, input: input, context: context) { try output.write(contentsOf: $0) }
-            stored = file.size; usedCodec = .raw
+            let rawDigest = try read { try output.write(contentsOf: $0) }
+            try require(rawDigest == digest, L10n.text("Quelldatei wurde beim Packen verändert."))
+            stored = size; usedCodec = .raw
         }
-        return NUPFile(name: file.name, size: file.size, offset: file.size == 0 ? 0 : start,
-                       storedSize: stored, hash: file.hash, codec: usedCodec.rawValue)
+        return NUPFile(name: name, size: size, offset: size == 0 ? 0 : start,
+                       storedSize: stored, hash: digest, codec: usedCodec.rawValue)
     }
 }
 
@@ -122,7 +135,7 @@ private final class LZ4BlockEncoder {
 
     func finish() throws {
         if !pending.isEmpty { try writeBlock(pending) }
-        try require(writtenBlocks == blocks, L10n.text("Falsche LZ4B-Blockanzahl beim Konvertieren."))
+        try require(writtenBlocks == blocks, L10n.text("Ungültige LZ4B-Blockanzahl."))
         try flushOffsets()
     }
 }

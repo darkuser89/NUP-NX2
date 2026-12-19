@@ -67,6 +67,7 @@ struct PackOptions: Sendable {
     var name = ""
     var publisher = ""
     var displayVersion = ""
+    var codec: NUPCompressionCodec = .zstandard
     var level = 3
     var keepListings = false
     var profile = MetadataProfile.specification

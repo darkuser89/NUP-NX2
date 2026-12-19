@@ -9,8 +9,8 @@ enum NUPWriter {
         let packages = try DumpDiscovery.discover(source, options: options, context: context)
         var records = packages.map(\.record)
         var dirs: [NUPDirectory] = []
-        var paths: [URL] = []
-        func walk(_ url: URL, name: String, depth: Int) throws -> Int {
+        var paths: [(url: URL, codec: NUPCompressionCodec)] = []
+        func walk(_ url: URL, name: String, depth: Int, codec: NUPCompressionCodec) throws -> Int {
             try context.check()
             try require(depth <= 256, L10n.text("Quellordner ist tiefer als 256 Ebenen."))
             let index = dirs.count
@@ -26,17 +26,20 @@ enum NUPWriter {
                 try require(names.insert(name).inserted, L10n.text("Dateinamen kollidieren nach Unicode-Normalisierung: \(String(describing: name))"))
                 let info = try entry.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
                 try require(info.isSymbolicLink != true, L10n.text("Symbolische Links werden nicht gepackt: \(String(describing: entry.path))"))
-                if info.isDirectory == true { children.append(try walk(entry, name: name, depth: depth + 1)) }
-                else {
+                if info.isDirectory == true {
+                    // Match LZ4B conversion for package-level ExeFS, including its subfolders.
+                    let keepRaw = depth == 0 && name == "exefs" && codec == .lz4b
+                    children.append(try walk(entry, name: name, depth: depth + 1, codec: keepRaw ? .raw : codec))
+                } else {
                     try require(info.isRegularFile == true, L10n.text("Spezialdatei wird nicht gepackt: \(String(describing: entry.path))"))
-                    paths.append(entry); children.append(-paths.count)
+                    paths.append((entry, codec)); children.append(-paths.count)
                 }
             }
             dirs[index].children = children
             return index
         }
         for index in packages.indices {
-            records[index].root = try walk(packages[index].url, name: "", depth: 0)
+            records[index].root = try walk(packages[index].url, name: "", depth: 0, codec: options.codec)
         }
         var counts = [Int](repeating: 0, count: dirs.count)
         for index in dirs.indices.reversed() {
@@ -56,7 +59,7 @@ enum NUPWriter {
             if strings[name] == nil { strings[name] = pool.count; pool.append(Data(name.utf8)) }
         }
         dirs.forEach { intern($0.name) }
-        paths.forEach { intern($0.lastPathComponent.precomposedStringWithCanonicalMapping) }
+        paths.forEach { intern($0.url.lastPathComponent.precomposedStringWithCanonicalMapping) }
         let childCount = dirs.reduce(0) { $0 + $1.children.count }
         let tocSize = 48 + records.count * 64 + dirs.count * 24 + paths.count * 80 + childCount * 4 + pool.count
         try require(tocSize <= 256 * 1024 * 1024, L10n.text("Inhaltsverzeichnis ist größer als 256 MB."))
@@ -71,14 +74,15 @@ enum NUPWriter {
         try output.write(contentsOf: Data(count: Int(blobOffset)))
         var files: [NUPFile] = []
         var seen: [NUPFile.ContentKey: NUPFile] = [:]
-        for (index, path) in paths.enumerated() {
+        for (index, source) in paths.enumerated() {
+            let path = source.url
             try context.report(Double(index) / Double(max(1, paths.count)), .localized("Packe \(String(describing: path.lastPathComponent))"))
             let cursor = try output.offset()
             let start = try aligned(cursor)
             try output.write(contentsOf: Data(count: Int(start - cursor)))
-            var file = try StreamCodec.encode(path, output: output, level: options.level, context: context)
+            var file = try StreamCodec.encode(path, output: output, codec: source.codec, level: options.level, context: context)
             file.name = path.lastPathComponent.precomposedStringWithCanonicalMapping
-            let key = NUPFile.ContentKey(size: file.size, digest: file.hash, target: .zstandard)
+            let key = NUPFile.ContentKey(size: file.size, digest: file.hash, target: source.codec)
             if let shared = seen[key], file.size > 0 {
                 try output.truncate(atOffset: cursor); try output.seek(toOffset: cursor)
                 file.offset = shared.offset; file.storedSize = shared.storedSize; file.codec = shared.codec

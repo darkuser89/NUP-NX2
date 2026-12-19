@@ -921,6 +921,29 @@
         }
       }
     },
+    "Alle Dateien werden unkomprimiert gespeichert. Identische Inhalte teilen sich einen Datenbereich.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Dateien werden unkomprimiert gespeichert. Identische Inhalte teilen sich einen Datenbereich."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All files are stored uncompressed. Identical contents share a data region."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toate fișierele sunt stocate necomprimate. Conținutul identic folosește aceeași zonă de date."
+          }
+        }
+      }
+    },
     "Alle Dateien zeigen": {
       "extractionState": "manual",
       "localizations": {
@@ -6460,6 +6483,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dimensiune incorectă pentru un fișier necomprimat."
+          }
+        }
+      }
+    },
+    "ExeFS bleibt unkomprimiert. Andere Dateien werden mit LZ4B gespeichert, wenn sie dadurch kleiner werden.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ExeFS bleibt unkomprimiert. Andere Dateien werden mit LZ4B gespeichert, wenn sie dadurch kleiner werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ExeFS stays uncompressed. Other files use LZ4B if it reduces their size."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ExeFS rămâne necomprimat. Celelalte fișiere folosesc LZ4B dacă astfel ocupă mai puțin spațiu."
           }
         }
       }

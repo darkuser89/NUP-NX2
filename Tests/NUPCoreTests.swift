@@ -89,6 +89,63 @@ final class NUPCoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/empty")), Data())
     }
 
+    @MainActor func testPackFromFolderWithEachSelectedCodec() throws {
+        let suite = "NUPPackCodec-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        XCTAssertEqual(store.options.codec, .zstandard)
+        let source = try fixture()
+        let original = try Data(contentsOf: source.appendingPathComponent("base/romfs/large.bin"))
+        store.options.name = "Pack test"
+        for codec in NUPCompressionCodec.allCases {
+            store.options.codec = codec
+            let url = root.appendingPathComponent("\(codec.shortName).nup")
+            try NUPWriter.pack(source: source, destination: url, options: store.packSettings(), context: JobContext())
+            let archive = try NUPArchive(url: url)
+            XCTAssertEqual(archive.packages.map(\.kind), [0, 1, 2])
+            XCTAssertEqual(archive.packages[0].text(5, profile: .specification), "Pack test")
+            let large = try XCTUnwrap(archive.files.first { $0.name == "large.bin" })
+            XCTAssertEqual(large.codec, codec.rawValue)
+            XCTAssertEqual(large.offset, archive.files.first { $0.name == "duplicate.bin" }?.offset)
+            XCTAssertTrue(archive.files.allSatisfy { $0.codec == 0 || $0.codec == codec.rawValue })
+            XCTAssertEqual(archive.files.first { $0.name == "empty" }?.codec, 0)
+            XCTAssertEqual(archive.files.first { $0.name == "raw.bin" }?.codec, 0)
+            if codec == .raw {
+                XCTAssertTrue(archive.files.allSatisfy { $0.storedSize == $0.size })
+            } else {
+                XCTAssertLessThan(large.storedSize, large.size)
+            }
+            try archive.verify(deep: true, context: JobContext())
+            let target = root.appendingPathComponent("out-\(codec.shortName)")
+            try archive.extract(package: 0, subtree: nil, destination: target, context: JobContext())
+            XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/large.bin")), original)
+            XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/empty")), Data())
+        }
+    }
+
+    func testDirectLZ4PackingKeepsExeFSRawAndSeparatesSharedContent() throws {
+        let bytes = Data(repeating: 0x61, count: 65536 * 2 + 1)
+        try write("single/exefs/sub/program", bytes)
+        try write("single/romfs/exefs/data", bytes)
+        let source = root.appendingPathComponent("single")
+        let url = root.appendingPathComponent("direct.nup")
+        try NUPWriter.pack(source: source, destination: url, options: PackOptions(codec: .lz4b), context: JobContext())
+        let archive = try NUPArchive(url: url)
+        let program = try XCTUnwrap(archive.files.first { $0.name == "program" })
+        let data = try XCTUnwrap(archive.files.first { $0.name == "data" })
+        XCTAssertEqual(program.codec, 0)
+        XCTAssertEqual(data.codec, 2)
+        XCTAssertNotEqual(program.offset, data.offset)
+        XCTAssertEqual(archive.compression.title(in: .de), "Gemischt: RAW + LZ4B")
+        let handle = try regularFile(url)
+        defer { try? handle.close() }
+        let header = try readRange(handle, offset: data.offset, count: 16)
+        XCTAssertEqual(header.prefix(4), Data("LZ4B".utf8))
+        XCTAssertEqual(try header.uint(8, 4), 3)
+        try archive.verify(deep: true, context: JobContext())
+    }
+
     func testCompressionSummaryDoesNotLabelEmptyFilesAsRawCompression() throws {
         try write("empty-only/romfs/empty", Data())
         let url = root.appendingPathComponent("empty-only.nup")
