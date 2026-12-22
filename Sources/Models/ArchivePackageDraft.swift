@@ -23,6 +23,12 @@ struct LocalizedEntry: Identifiable, Equatable, Sendable {
 }
 
 struct ArchivePackageDraft: Sendable {
+    // Metadata slots only. These do not describe languages supported by the game.
+    static let standardLanguageTags = [
+        "en-us", "en-gb", "ja", "fr", "de", "es-419", "es",
+        "it", "nl", "fr-ca", "ru", "ko", "zh-hant", "zh-hans"
+    ]
+
     let original: NUPPackage
     var name: String
     var publisher: String
@@ -77,6 +83,53 @@ struct ArchivePackageDraft: Sendable {
                 changed = true
             }
         }
+        return changed
+    }
+
+    /// Copy only this draft's default title and cover, keeping localized overrides and row IDs.
+    mutating func fillStandardLanguages() throws -> Int {
+        if let decodingNotice { throw NUPError(decodingNotice) }
+        var entries = localized
+        var changed = 0
+        var copiedCover = false
+        for tag in Self.standardLanguageTags {
+            let index = entries.firstIndex { $0.tag == tag } ?? entries.endIndex
+            if index == entries.endIndex { entries.append(LocalizedEntry(language: tag)) }
+            let needsTitle = entries[index].title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let needsCover = entries[index].icon?.isEmpty != false
+            guard needsTitle || needsCover else { continue }
+            if needsTitle {
+                try require(!name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            L10n.text("Gib zuerst unter „Anwendungsdaten“ den Spieltitel ein."))
+                entries[index].title = name
+            }
+            if needsCover {
+                guard let icon, !icon.isEmpty else {
+                    throw NUPError(L10n.text("Wähle zuerst unter „Anwendungsdaten“ ein Cover aus."))
+                }
+                entries[index].icon = icon
+                copiedCover = true
+            }
+            changed += 1
+        }
+        guard changed > 0 else { return 0 }
+        if let error = LocalizedEntry.validationError(in: entries, original: originalLocalized) { throw NUPError(error) }
+        // Data copies share storage until encoding. Bound the expanded records before serialization.
+        var bytes = 0
+        for entry in entries {
+            let header = 5 + entry.tag.utf8.count
+            if !entry.title.isEmpty { bytes += header + entry.title.utf8.count }
+            if let image = entry.icon { bytes += header + image.count }
+        }
+        try require(bytes <= MetadataTransaction.metadataLimit, L10n.text("Metadaten überschreiten das Paketlimit."))
+        if copiedCover, let icon {
+            try require(LibraryMetadataReader.makeThumbnail(icon) != nil, L10n.text("Das neue Cover ist kein unterstütztes PNG-/JPEG-Bild."))
+        }
+        var candidate = self
+        candidate.localized = entries
+        let total = try candidate.metadata().values.reduce(0) { $0 + 8 + $1.count }
+        try require(total <= MetadataTransaction.metadataLimit, L10n.text("Metadaten überschreiten das Paketlimit."))
+        localized = entries
         return changed
     }
 

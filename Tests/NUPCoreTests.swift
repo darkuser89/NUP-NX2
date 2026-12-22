@@ -266,6 +266,86 @@ final class NUPCoreTests: XCTestCase {
                                                       destination: different, replacingOriginal: true, context: JobContext()))
         XCTAssertFalse(fm.fileExists(atPath: different.path))
     }
+    func testExtractAllSeparatesSmallBaseUpdateAndDLC() throws {
+        let payload = Data(repeating: 0x45, count: 65537)
+        try write("game/base/exefs/main", Data([1]))
+        try fm.createDirectory(at: root.appendingPathComponent("game/base/romfs"), withIntermediateDirectories: false)
+        try write("game/updates/524288/exefs/main", Data([2]))
+        try write("game/updates/524288/romfs/data", payload)
+        try write("game/updates/524288/romfs/copy", payload)
+        try write("game/dlc/040000000000B001/0/romfs/file", Data([3]))
+        try write("game/dlc/040000000000B001/1/romfs/file", Data([4]))
+        for codec in NUPCompressionCodec.allCases {
+            let url = root.appendingPathComponent("\(codec.shortName).nup")
+            try NUPWriter.pack(source: root.appendingPathComponent("game"), destination: url,
+                               options: PackOptions(codec: codec), context: JobContext())
+            let archive = try NUPArchive(url: url)
+            XCTAssertEqual(archive.compression(package: 0).unpackedBytes, 1)
+            XCTAssertEqual(archive.compression(package: 1).unpackedBytes, 131075)
+            XCTAssertEqual(archive.compression.unpackedBytes, 131078)
+            let target = root.appendingPathComponent("complete-\(codec.shortName)")
+            try archive.extractAll(destination: target, context: JobContext())
+            XCTAssertTrue(DumpDiscovery.isDirectory(target.appendingPathComponent("base/romfs")))
+            for path in ["base/exefs/main", "updates/524288/exefs/main", "updates/524288/romfs/data",
+                         "updates/524288/romfs/copy", "dlc/040000000000B001/0/romfs/file", "dlc/040000000000B001/1/romfs/file"] {
+                XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent(path)),
+                               try Data(contentsOf: root.appendingPathComponent("game/" + path)))
+            }
+            let discovered = try DumpDiscovery.discover(target, options: PackOptions(), context: JobContext())
+            XCTAssertEqual(discovered.map { $0.record.kind }, [0, 1, 2, 2])
+            XCTAssertThrowsError(try archive.extractAll(destination: target, context: JobContext()))
+            XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("base/exefs/main")), Data([1]))
+        }
+    }
+
+    func testExtractAllPreservesStandaloneUpdateAndRepeatedVersions() throws {
+        try write("only/updates/0007/romfs/data", Data([1]))
+        try write("only/updates/7/romfs/data", Data([2]))
+        let url = root.appendingPathComponent("only.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("only"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        let archive = try NUPArchive(url: url)
+        let target = root.appendingPathComponent("whole")
+        try archive.extractAll(destination: target, context: JobContext())
+        XCTAssertFalse(fm.fileExists(atPath: target.appendingPathComponent("base").path))
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("updates/7/romfs/data")), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("updates/7-2/romfs/data")), Data([2]))
+        let discovered = try DumpDiscovery.discover(target, options: PackOptions(), context: JobContext())
+        XCTAssertEqual(discovered.map { $0.record.version }, [7, 7])
+    }
+
+    func testExtractAllCancellationLeavesNoPartialDump() throws {
+        final class Holder: @unchecked Sendable { weak var job: JobContext? }
+        let holder = Holder()
+        let archive = try packed()
+        let destination = root.appendingPathComponent("cancelled-dump")
+        let context = JobContext { _, _ in holder.job?.cancel() }
+        holder.job = context
+        XCTAssertThrowsError(try archive.extractAll(destination: destination, context: context)) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: destination.path))
+        XCTAssertFalse(try fm.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".nup-extract-") })
+    }
+
+    func testExtractAllDoesNotPublishBaseWhenUpdateFails() throws {
+        try write("game/base/exefs/main", Data([1]))
+        try write("game/updates/524288/romfs/data", Data([2]))
+        let url = root.appendingPathComponent("failed.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("game"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        let file = try XCTUnwrap(NUPArchive(url: url).files.first { $0.name == "data" })
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seek(toOffset: file.offset)
+        try handle.write(contentsOf: Data([3]))
+        try handle.close()
+        let archive = try NUPArchive(url: url)
+        let destination = root.appendingPathComponent("partial")
+        XCTAssertThrowsError(try archive.extractAll(destination: destination, context: JobContext()))
+        XCTAssertFalse(fm.fileExists(atPath: destination.path))
+        XCTAssertFalse(try fm.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".nup-extract-") })
+    }
+
     func testEmptyBaseBecomesStandaloneUpdate() throws {
         try fm.createDirectory(at: root.appendingPathComponent("only/base"), withIntermediateDirectories: true)
         try write("only/updates/65536/romfs/file")
@@ -275,6 +355,9 @@ final class NUPCoreTests: XCTestCase {
         XCTAssertEqual(archive.packages.count, 1)
         XCTAssertEqual(archive.packages[0].kind, 1)
         XCTAssertEqual(archive.packages[0].flags, 1)
+        let target = root.appendingPathComponent("standalone")
+        try archive.extractAll(destination: target, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("updates/65536/romfs/file")), Data("hello".utf8))
     }
     func testTitleIDOverrideAndSubtreeExtraction() throws {
         var options = PackOptions(); options.titleID = "0100123456789000"; options.keepListings = true

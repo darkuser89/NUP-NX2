@@ -57,8 +57,10 @@ struct NUPStudioApp: App {
                 Button(language.text("Vollständig prüfen")) { store.verify(deep: true) }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(store.archive == nil || store.busy)
-                Button(language.text("Paket entpacken …")) { store.extract() }
+                Button(language.text("Gesamte NUP entpacken …"), action: store.extractAll)
                     .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(store.archive == nil || store.busy)
+                Button(language.text("Nur ausgewähltes Paket entpacken …")) { store.extract() }
                     .disabled(store.archive == nil || store.busy)
                 Button(language.text("Kompression konvertieren …"), action: store.showConversion)
                     .disabled(store.archive == nil || store.busy)

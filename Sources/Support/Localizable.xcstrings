@@ -438,6 +438,29 @@
         }
       }
     },
+    "14 Sprachen ergänzen": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "14 Sprachen ergänzen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill 14 languages"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completează 14 limbi"
+          }
+        }
+      }
+    },
     "ACI0-Bereich der NPDM ist ungültig.": {
       "extractionState": "manual",
       "localizations": {
@@ -894,6 +917,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Au fost verificate toate cele %@ fișiere."
+          }
+        }
+      }
+    },
+    "Alle 14 Sprachen haben bereits einen Titel und ein Cover.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle 14 Sprachen haben bereits einen Titel und ein Cover."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All 14 languages already have a title and a cover."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toate cele 14 limbi au deja titlu și copertă."
           }
         }
       }
@@ -4923,6 +4969,29 @@
         }
       }
     },
+    "Die Paketart widerspricht der CNMT.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Paketart widerspricht der CNMT."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The package type conflicts with the CNMT."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tipul pachetului nu corespunde datelor CNMT."
+          }
+        }
+      }
+    },
     "Die Prüfung verändert nichts und liest den gespeicherten Stand. „Auswahl reparieren“ schreibt nur ausgewählte, belegte Korrekturen direkt in dieselbe NUP; kein erneutes Packen. Defekte Dateiinhalte und ihre Hashes werden nicht umgeschrieben. Ein Rücknahmeprotokoll schützt die Reparatur.": {
       "extractionState": "manual",
       "localizations": {
@@ -6184,6 +6253,236 @@
           "stringUnit": {
             "state": "translated",
             "value": "Anulează eliminarea"
+          }
+        }
+      }
+    },
+    "Alle Pakete werden getrennt entpackt. Entpackte Größe: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Pakete werden getrennt entpackt. Entpackte Größe: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All packages will be extracted separately. Unpacked size: %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toate pachetele vor fi extrase separat. Dimensiune după extragere: %@"
+          }
+        }
+      }
+    },
+    "Entpacken abgeschlossen. Alle geschriebenen Dateien wurden per SHA-256 geprüft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entpacken abgeschlossen. Alle geschriebenen Dateien wurden per SHA-256 geprüft."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extraction complete. All extracted files were verified with SHA-256."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extragere finalizată. Toate fișierele extrase au fost verificate cu SHA-256."
+          }
+        }
+      }
+    },
+    "Entpackte Größe: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entpackte Größe: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpacked size: %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dimensiune după extragere: %@"
+          }
+        }
+      }
+    },
+    "Füllt nur leere Felder mit Titel und Cover dieses Pakets. Vorhandene Übersetzungen und Cover bleiben erhalten.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Füllt nur leere Felder mit Titel und Cover dieses Pakets. Vorhandene Übersetzungen und Cover bleiben erhalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fills empty fields with this package’s title and cover. Existing translations and covers are preserved."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completează câmpurile goale cu titlul și coperta acestui pachet. Traducerile și coperțile existente se păstrează."
+          }
+        }
+      }
+    },
+    "Gesamte NUP entpacken": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesamte NUP entpacken"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extract entire NUP"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extrage întregul fișier NUP"
+          }
+        }
+      }
+    },
+    "Gesamte NUP entpacken …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesamte NUP entpacken …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extract entire NUP…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extrage întregul fișier NUP…"
+          }
+        }
+      }
+    },
+    "Gesamte NUP entpackt · %@ Dateien per SHA-256 geprüft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesamte NUP entpackt · %@ Dateien per SHA-256 geprüft."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entire NUP extracted · %@ files verified with SHA-256."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Întregul fișier NUP a fost extras · %@ fișiere verificate cu SHA-256."
+          }
+        }
+      }
+    },
+    "Gib zuerst unter „Anwendungsdaten“ den Spieltitel ein.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib zuerst unter „Anwendungsdaten“ den Spieltitel ein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the game title under Application Data first."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Introdu mai întâi titlul jocului în secțiunea Datele aplicației."
+          }
+        }
+      }
+    },
+    "Nur ausgewähltes Paket entpacken …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur ausgewähltes Paket entpacken …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extract selected package only…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extrage doar pachetul selectat…"
+          }
+        }
+      }
+    },
+    "Nur das ausgewählte Paket wird entpackt: %@ · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur das ausgewählte Paket wird entpackt: %@ · %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the selected package will be extracted: %@ · %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se va extrage doar pachetul selectat: %@ · %@"
           }
         }
       }
@@ -12237,6 +12536,29 @@
         }
       }
     },
+    "Spracheinträge ergänzt: %@ · Mit „Übernehmen“ speichern.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spracheinträge ergänzt: %@ · Mit „Übernehmen“ speichern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language entries filled: %@ · Click Apply to save."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Înregistrări de limbă completate: %@ · Apasă pe Aplică pentru a salva."
+          }
+        }
+      }
+    },
     "Sprachen": {
       "extractionState": "manual",
       "localizations": {
@@ -12881,6 +13203,29 @@
         }
       }
     },
+    "Titel-ID anhand von main.npdm automatisch korrigiert · UUID aktualisiert.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel-ID anhand von main.npdm automatisch korrigiert · UUID aktualisiert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title ID corrected automatically using main.npdm · UUID updated."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID-ul titlului a fost corectat automat folosind main.npdm · UUID actualizat."
+          }
+        }
+      }
+    },
     "Titel-ID muss genau 16 Hex-Zeichen enthalten.": {
       "extractionState": "manual",
       "localizations": {
@@ -12900,6 +13245,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "ID-ul titlului trebuie să conțină exact 16 caractere hexazecimale."
+          }
+        }
+      }
+    },
+    "Titel-ID unverändert · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel-ID unverändert · %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title ID unchanged · %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID-ul titlului a rămas neschimbat · %@"
           }
         }
       }
@@ -14924,6 +15292,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Se anulează…"
+          }
+        }
+      }
+    },
+    "Wähle zuerst unter „Anwendungsdaten“ ein Cover aus.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle zuerst unter „Anwendungsdaten“ ein Cover aus."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a cover under Application Data first."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alege mai întâi o copertă în secțiunea Datele aplicației."
           }
         }
       }

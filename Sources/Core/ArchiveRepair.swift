@@ -1,8 +1,7 @@
 import Foundation
 
 enum ArchiveRepair {
-    /// Only explicit workspace opens may invoke this. Never infer package data,
-    /// relocate payloads or repair a trailing TOC automatically.
+    /// Structural step of an explicit open. Never relocate payloads or repair a trailing TOC automatically.
     static func correctOnOpen(_ source: NUPArchive, context: JobContext) throws -> NUPArchive {
         guard source.hasCanonicalLayout, !source.orderRepairs.isEmpty || !source.hasCanonicalUUID else { return source }
         do {
@@ -37,6 +36,15 @@ enum ArchiveRepair {
         return try apply(report, selection: [.uuid], context: context)
     }
 
+    /// Run only after structural repairs, never for a library scan or a read-only diagnosis.
+    static func correctTitleIDsOnOpen(_ source: NUPArchive, context: JobContext) throws -> NUPArchive {
+        guard source.permitsEditing else { return source }
+        let report = try ArchiveDiagnosis.inspectTitleIDs(source, context: context)
+        if let blocker = report.blockers.first { throw NUPError(blocker) }
+        guard report.canRepair else { return source }
+        return try apply(report, context: context)
+    }
+
     static func apply(_ report: ArchiveRepairReport, selection: Set<ArchiveRepairTarget>? = nil,
                       context: JobContext = JobContext()) throws -> NUPArchive {
         try require(report.canRepair, L10n.text("Dieser Befund ist nicht sicher automatisch reparierbar."))
@@ -51,8 +59,16 @@ enum ArchiveRepair {
         try ArchiveRepairJournal.requireNoPendingChanges(at: report.url)
         try source.revision.requireCurrent(at: report.url)
         // Re-read the same scope under the write lock; never act on a stale preview.
-        let fresh = try report.uuidOnly ? ArchiveDiagnosis.inspectUUID(report.url, context: context)
-                                       : ArchiveDiagnosis.inspect(report.url, context: context)
+        let fresh: ArchiveRepairReport
+        switch report.scope {
+        case .uuid:
+            fresh = try ArchiveDiagnosis.inspectUUID(report.url, context: context)
+        case .titleIDs:
+            let current = try NUPArchive(url: report.url, context: context, recoverPendingMetadata: false)
+            fresh = try ArchiveDiagnosis.inspectTitleIDs(current, context: context)
+        case .full:
+            fresh = try ArchiveDiagnosis.inspect(report.url, context: context)
+        }
         try require(fresh.canRepair && fresh.source?.header == source.header && fresh.source?.toc == source.toc &&
                     fresh.proposed?.header == complete.header && fresh.proposed?.toc == complete.toc,
                     L10n.text("Die Belege haben sich seit der Vorschau geändert. Bitte erneut diagnostizieren."))

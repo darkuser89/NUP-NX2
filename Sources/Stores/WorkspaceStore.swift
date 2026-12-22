@@ -163,32 +163,40 @@ final class WorkspaceStore: ObservableObject {
                 if !archive.hasCanonicalLayout {
                     return JobResult(message: .localized("Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden."), archive: archive)
                 }
-                if !archive.orderRepairs.isEmpty || !archive.hasCanonicalUUID {
-                    do {
-                        let updated = try ArchiveRepair.correctOnOpen(archive, context: context)
-                        let message: AppMessage
-                        if archive.orderRepairs.isEmpty {
-                            message = .localized("UUID automatisch korrigiert · Bearbeitung möglich.")
-                        } else if archive.hasCanonicalUUID {
-                            message = .localized("Sortierung automatisch korrigiert · Bearbeitung möglich.")
-                        } else {
-                            message = .localized("Sortierung und UUID automatisch korrigiert · Bearbeitung möglich.")
-                        }
-                        return JobResult(message: message, archive: updated, repaired: true)
-                    } catch is CancellationError { throw CancellationError() }
-                    catch {
-                        // Keep a readable snapshot only if the failed attempt left
-                        // no pending transaction and the same container is intact.
-                        try ArchiveContentJournal.requireNoPendingChanges(at: url)
-                        let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
-                        guard current.header == archive.header, current.toc == archive.toc,
-                              current.revision.inode == archive.revision.inode,
-                              current.revision.device == archive.revision.device else { throw error }
-                        try current.revision.requireCurrent(at: url)
-                        return JobResult(message: .localized("Nur Lesen · Automatische Reparatur nicht möglich. \(error.localizedDescription)"), archive: current)
+                var current = archive
+                let structuralRepair = !archive.orderRepairs.isEmpty || !archive.hasCanonicalUUID
+                do {
+                    if structuralRepair {
+                        current = try ArchiveRepair.correctOnOpen(archive, context: context)
                     }
+                    let updated = try ArchiveRepair.correctTitleIDsOnOpen(current, context: context)
+                    let message: AppMessage
+                    if updated.toc != current.toc {
+                        message = .localized("Titel-ID anhand von main.npdm automatisch korrigiert · UUID aktualisiert.")
+                    } else if !structuralRepair {
+                        message = .localized("\(String(describing: archive.packages.count)) Pakete · Struktur und TOC-Hash geprüft")
+                    } else if archive.orderRepairs.isEmpty {
+                        message = .localized("UUID automatisch korrigiert · Bearbeitung möglich.")
+                    } else if archive.hasCanonicalUUID {
+                        message = .localized("Sortierung automatisch korrigiert · Bearbeitung möglich.")
+                    } else {
+                        message = .localized("Sortierung und UUID automatisch korrigiert · Bearbeitung möglich.")
+                    }
+                    return JobResult(message: message, archive: updated, repaired: structuralRepair || updated.toc != current.toc)
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    // A structural repair may already have committed before the title check.
+                    try ArchiveContentJournal.requireNoPendingChanges(at: url)
+                    let intact = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+                    guard intact.header == current.header, intact.toc == current.toc,
+                          intact.revision.inode == current.revision.inode,
+                          intact.revision.device == current.revision.device else { throw error }
+                    try intact.revision.requireCurrent(at: url)
+                    let message: AppMessage = intact.permitsEditing
+                        ? .localized("Titel-ID unverändert · \(error.localizedDescription)")
+                        : .localized("Nur Lesen · Automatische Reparatur nicht möglich. \(error.localizedDescription)")
+                    return JobResult(message: message, archive: intact, repaired: current.snapshotID != archive.snapshotID)
                 }
-                return JobResult(message: .localized("\(String(describing: archive.packages.count)) Pakete · Struktur und TOC-Hash geprüft"), archive: archive)
             } catch is CancellationError { throw CancellationError() }
             catch {
                 guard FileManager.default.isReadableFile(atPath: url.path) else {
@@ -343,12 +351,27 @@ final class WorkspaceStore: ObservableObject {
             editDraft = draft; status = draft.summary
         } catch { self.error = error.localizedDescription }
     }
+    func extractAll() {
+        guard !busy, let archive else { return }
+        let name = archive.url.deletingPathExtension().lastPathComponent + "-Dump"
+        let title = L10n.text("Gesamte NUP entpacken") + " · " + archive.compression.unpackedSize
+        guard let target = FilePanels.save(name: name, title: title, folder: true,
+            detail: L10n.text("Alle Pakete werden getrennt entpackt. Entpackte Größe: \(archive.compression.unpackedSize)")) else { return }
+        perform(.localized("Gesamte NUP entpacken")) { context in
+            try archive.extractAll(destination: target, context: context)
+            return JobResult(message: .localized("Gesamte NUP entpackt · \(String(archive.files.count)) Dateien per SHA-256 geprüft."), reveal: target)
+        }
+    }
+
     func extract(subtree: String? = nil) {
         guard !busy, let archive, archive.packages.indices.contains(packageIndex) else { return }
         let index = packageIndex
         let kind = archive.packages[index].kindName(in: L10n.language)
         let name = archive.url.deletingPathExtension().lastPathComponent + "-" + kind + (subtree.map { "-" + $0 } ?? "")
-        guard let target = FilePanels.save(name: name, title: L10n.text("Paket entpacken"), folder: true) else { return }
+        let detail = subtree == nil
+            ? L10n.text("Nur das ausgewählte Paket wird entpackt: \(kind) · \(archive.compression(package: index).unpackedSize)")
+            : nil
+        guard let target = FilePanels.save(name: name, title: L10n.text("Paket entpacken"), folder: true, detail: detail) else { return }
         perform(.localized("Paket entpacken")) { context in
             try archive.extract(package: index, subtree: subtree, destination: target, context: context)
             return JobResult(message: .localized("Paket entpackt und alle geschriebenen Dateien per SHA-256 geprüft."), reveal: target)

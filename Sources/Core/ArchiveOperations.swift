@@ -2,9 +2,31 @@ import Foundation
 import Darwin
 
 extension NUPArchive {
+    /// Keep package namespaces separate, even when base and update contain the same paths.
+    func extractAll(destination: URL, context: JobContext) throws {
+        var occurrences: [String: Int] = [:]
+        let roots = try packages.map { package -> (Int, [String]) in
+            try context.check()
+            let version = String(package.version)
+            var path: [String]
+            switch package.kind {
+            case 0: path = ["base"]
+            case 1: path = ["updates", version]
+            case 2: path = ["dlc", package.titleIDString]
+            case 3: path = ["dlc-updates", package.titleIDString, version]
+            default: path = ["system", package.titleIDString, version]
+            }
+            let key = path.joined(separator: "/")
+            let occurrence = occurrences[key, default: 0]
+            occurrences[key] = occurrence + 1
+            if package.kind == 2 { path.append(String(occurrence)) }
+            else if occurrence > 0 { path[path.count - 1] += "-\(occurrence + 1)" }
+            return (package.root, path)
+        }
+        try extract(roots: roots, destination: destination, context: context)
+    }
+
     func extract(package index: Int, subtree: String?, destination: URL, context: JobContext) throws {
-        try requireNewDestination(destination)
-        try verify(deep: false, context: context)
         try require(packages.indices.contains(index), L10n.text("Paket existiert nicht."))
         var root = packages[index].root
         if let subtree {
@@ -12,8 +34,15 @@ extension NUPArchive {
             guard let selected = content else { throw NUPError(L10n.text("Teilbaum \(String(describing: subtree)) fehlt im ausgewählten Paket.")) }
             root = selected
         }
+        try extract(roots: [(root, [])], destination: destination, context: context)
+    }
+
+    private func extract(roots: [(Int, [String])], destination: URL, context: JobContext) throws {
+        try requireNewDestination(destination)
+        try verify(deep: false, context: context)
         var planned: [(Int, [String])] = []
-        var stack: [(Int, [String])] = [(root, [])]
+        var stack = Array(roots.reversed())
+        var total = 0.0
         var collisionKeys = Set<String>()
         while let (node, path) = stack.popLast() {
             try context.check()
@@ -22,6 +51,7 @@ extension NUPArchive {
                 let key = path.map { $0.precomposedStringWithCanonicalMapping.lowercased() }.joined(separator: "/")
                 try require(collisionKeys.insert(key).inserted, L10n.text("Dateinamen kollidieren auf macOS: \(String(describing: path.joined(separator: "/")))"))
                 planned.append((node, path))
+                total += node < directories.count ? 1 : Double(max(1, files[node - directories.count].size))
             }
             if node < directories.count {
                 for child in directories[node].children.reversed() {
@@ -37,27 +67,34 @@ extension NUPArchive {
         let input = try regularFile(url)
         defer { try? input.close() }
         try require(FileRevision(handle: input) == revision, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
-        for (number, item) in planned.enumerated() {
-            let (node, parts) = item
+        let packageRoots = Set(roots.map { $0.0 })
+        var completed = 0.0
+        for (node, parts) in planned {
             let target = parts.reduce(temporary) { $0.appendingPathComponent($1) }
-            try context.report(Double(number) / Double(max(1, planned.count)), .localized("Entpacke \(String(describing: parts.last ?? ""))"))
+            let message = AppMessage.localized("Entpacke \(String(describing: parts.joined(separator: "/")))")
+            try context.report(completed / total, message)
             if node < directories.count {
-                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: packageRoots.contains(node))
+                completed += 1
             } else {
                 try require(FileManager.default.createFile(atPath: target.path, contents: nil, attributes: [.posixPermissions: 0o600]),
                             L10n.text("Zieldatei kann nicht angelegt werden."))
                 let output = try FileHandle(forWritingTo: target)
                 defer { try? output.close() }
-                try StreamCodec.consume(files[node - directories.count], input: input, context: context) {
+                let file = files[node - directories.count]
+                try StreamCodec.consume(file, input: input, context: context) {
                     try output.write(contentsOf: $0)
+                    completed += Double($0.count)
+                    if completed < total { try context.report(completed / total, message) }
                 }
+                if file.size == 0 { completed += 1 }
                 try output.synchronize()
             }
         }
         try revision.requireCurrent(at: url)
         try context.check()
         try publishDirectory(temporary, to: destination)
-        try? context.report(1, .localized("Paket entpackt; alle geschriebenen Dateien per SHA-256 geprüft."))
+        try? context.report(1, .localized("Entpacken abgeschlossen. Alle geschriebenen Dateien wurden per SHA-256 geprüft."))
     }
 
     func saveMetadata(package index: Int, changes: MetadataEdit, profile: MetadataProfile,

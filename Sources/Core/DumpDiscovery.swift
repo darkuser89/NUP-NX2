@@ -86,12 +86,20 @@ enum DumpDiscovery {
         }
         let baseID = packages.first?.record.titleID ?? override ?? 0
         if isDirectory(updates) {
+            var versionFolders = Set<String>()
             for entry in try entries(updates) {
                 let name = entry.lastPathComponent
-                guard !name.isEmpty && name.utf8.allSatisfy({ (48...57).contains($0) }) && isDirectory(entry) else { continue }
-                try require(UInt32(name) != nil, L10n.text("Update-Version liegt außerhalb des 32-Bit-Bereichs."))
+                // Full extraction disambiguates repeated versions as 7, 7-2, 7-3, …
+                let version = String(name.prefix { $0 != "-" })
+                guard !version.isEmpty && version.utf8.allSatisfy({ (48...57).contains($0) }) && isDirectory(entry) else { continue }
+                if version != name {
+                    guard versionFolders.contains(version), let index = Int(name.dropFirst(version.count + 1)),
+                          index >= 2, name == "\(version)-\(index)" else { continue }
+                }
+                guard let number = UInt32(version) else { throw NUPError(L10n.text("Update-Version liegt außerhalb des 32-Bit-Bereichs.")) }
+                versionFolders.insert(version)
                 if try hasFiles(entry, context: context) {
-                    var package = try resolve(entry, kind: 1, version: UInt32(name)!, titleID: baseID, profile: options.profile)
+                    var package = try resolve(entry, kind: 1, version: number, titleID: baseID, profile: options.profile)
                     if !packages.contains(where: { $0.record.kind == 0 }) { package.record.flags = 1 }
                     packages.append(package)
                 }

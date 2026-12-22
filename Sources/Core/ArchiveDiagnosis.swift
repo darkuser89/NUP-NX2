@@ -12,7 +12,9 @@ struct ArchiveRepairReport: Identifiable, Sendable {
     let id = UUID()
     let url: URL
     let originalError: String?
-    var uuidOnly = false
+    enum Scope: Sendable { case full, uuid, titleIDs }
+    var scope: Scope = .full
+    var uuidOnly: Bool { scope == .uuid }
     var packages: [ArchivePackageFinding] = []
     var romfs: [ArchiveROMFSRepair] = []
     var blockers: [String] = []
@@ -42,7 +44,7 @@ enum ArchiveDiagnosis {
     /// Recompute only the derived UUID from the existing package table. No
     /// package identity or payload hash is inferred or changed in this scope.
     static func inspectUUID(_ url: URL, context: JobContext = JobContext()) throws -> ArchiveRepairReport {
-        var report = ArchiveRepairReport(url: url, originalError: nil, uuidOnly: true)
+        var report = ArchiveRepairReport(url: url, originalError: nil, scope: .uuid)
         do {
             try ArchiveRepairJournal.requireNoPendingChanges(at: url)
             let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
@@ -66,10 +68,24 @@ enum ArchiveDiagnosis {
     }
 
     static func inspect(_ url: URL, originalError: String? = nil, context: JobContext = JobContext()) throws -> ArchiveRepairReport {
-        var report = ArchiveRepairReport(url: url, originalError: originalError)
+        try inspectPackages(ArchiveRepairReport(url: url, originalError: originalError), context: context)
+    }
+
+    static func inspectTitleIDs(_ archive: NUPArchive, context: JobContext) throws -> ArchiveRepairReport {
+        try inspectPackages(ArchiveRepairReport(url: archive.url, originalError: nil, scope: .titleIDs, source: archive),
+                            context: context)
+    }
+
+    private static func inspectPackages(_ request: ArchiveRepairReport, context: JobContext) throws -> ArchiveRepairReport {
+        var report = request
+        let url = report.url
+        let titleIDsOnly = report.scope == .titleIDs
         do {
             try ArchiveRepairJournal.requireNoPendingChanges(at: url)
-            let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .packageDiagnosis)
+            let archive = try report.source ?? NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .packageDiagnosis)
+            if titleIDsOnly {
+                try require(archive.permitsEditing, L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
+            }
             report.source = archive
             report.romfs = archive.romfsRepairs
             if !archive.hasCanonicalLayout || !archive.orderRepairs.isEmpty {
@@ -93,16 +109,24 @@ enum ArchiveDiagnosis {
                 return data
             }
             for package in archive.packages {
-                try context.report(Double(package.id) / Double(archive.packages.count), .localized("Prüfe Paketbelege \(String(describing: package.id + 1)) …"))
+                try context.check()
+                if titleIDsOnly {
+                    // Only the package's own direct exefs/main.npdm can authorize an automatic edit.
+                    guard package.kind == 0 || package.kind == 1, let exefs = package.exefs,
+                          archive.directories[exefs].name == "exefs",
+                          archive.directories[package.root].children.contains(exefs) else { continue }
+                } else {
+                    try context.report(Double(package.id) / Double(archive.packages.count), .localized("Prüfe Paketbelege \(String(describing: package.id + 1)) …"))
+                }
                 let identity = ArchivePackageIdentity(package)
                 var finding = ArchivePackageFinding(id: package.id, before: identity, proposed: identity)
                 do {
                     var program: UInt64?
                     if let exefs = package.exefs {
-                        let npdms = archive.directories[exefs].children.filter {
+                        let node = archive.directories[exefs].children.first {
                             $0 >= archive.directories.count && archive.files[$0 - archive.directories.count].name == "main.npdm"
                         }
-                        if let node = npdms.first {
+                        if let node {
                             let data = try evidence(archive.files[node - archive.directories.count])
                             program = try ArchivePackageEvidence.programID(data)
                             if let metadata = package.metadata[1] {
@@ -111,6 +135,7 @@ enum ArchiveDiagnosis {
                             finding.evidence.append(L10n.text("exefs/main.npdm · SHA-256 geprüft · \(String(describing: String(format: "%016llX", program!)))"))
                         }
                     }
+                    if titleIDsOnly && (program == nil || program == package.titleID) { continue }
                     // Only direct meta/*.cnmt members are interpreted. Filenames
                     // never determine a package kind or an ID.
                     let metaDirs = archive.directories[package.root].children.filter {
@@ -136,7 +161,11 @@ enum ArchiveDiagnosis {
                             try require((program & ~UInt64(0xf)) == cnmt.application!, L10n.text("NPDM und CNMT gehören zu unterschiedlichen Anwendungen."))
                             finding.proposed.titleID = program
                         }
-                        finding.proposed.kind = cnmt.kind; finding.proposed.version = cnmt.version
+                        if titleIDsOnly {
+                            try require(cnmt.kind == package.kind, L10n.text("Die Paketart widerspricht der CNMT."))
+                        } else {
+                            finding.proposed.kind = cnmt.kind; finding.proposed.version = cnmt.version
+                        }
                     } else if let program {
                         try require(package.kind == 0 || package.kind == 1, L10n.text("Ohne CNMT ist die Paketart nicht eindeutig belegbar."))
                         finding.proposed.titleID = program
@@ -148,10 +177,15 @@ enum ArchiveDiagnosis {
                 catch { report.blockers.append(L10n.text("Paket \(String(describing: package.id + 1)): \(String(describing: error.localizedDescription))")) }
                 report.packages.append(finding)
             }
-            let bases = report.packages.filter { $0.proposed.kind == 0 }.count
-            if bases > 1 { report.blockers.append(L10n.text("Auch nach Auswertung der Belege bleiben mehrere Basispakete. Die App rät keine Paketart und entfernt keine Programme.")) }
-            for index in report.packages.indices where report.packages[index].proposed.kind == 1 {
-                report.packages[index].proposed.flags = bases == 0 ? 1 : 0
+            if titleIDsOnly {
+                try archive.revision.requireCurrent(at: url)
+                guard report.blockers.isEmpty && !report.packages.isEmpty else { return report }
+            } else {
+                let bases = report.packages.filter { $0.proposed.kind == 0 }.count
+                if bases > 1 { report.blockers.append(L10n.text("Auch nach Auswertung der Belege bleiben mehrere Basispakete. Die App rät keine Paketart und entfernt keine Programme.")) }
+                for index in report.packages.indices where report.packages[index].proposed.kind == 1 {
+                    report.packages[index].proposed.flags = bases == 0 ? 1 : 0
+                }
             }
             if report.packages.filter(\.changed).count + report.romfs.count > 4096 {
                 report.blockers.append(L10n.text("Mehr als 4096 Paket-/RomFS-Korrekturen überschreiten das Reparaturlimit."))

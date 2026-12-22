@@ -45,12 +45,13 @@ enum FilePanels {
         panel.allowsMultipleSelection = true
         return panel.runModal() == .OK ? panel.urls : []
     }
-    static func save(name: String, title: String, folder: Bool = false) -> URL? {
+    static func save(name: String, title: String, folder: Bool = false, detail: String? = nil) -> URL? {
         let panel = NSSavePanel()
         panel.title = title; panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
         if !folder { panel.allowedContentTypes = [UTType(filenameExtension: "nup") ?? .data] }
-        panel.message = folder ? L10n.text("Ein neuer Unterordner wird erstellt. Vorhandene Ordner werden nicht ersetzt.") : L10n.text("Bitte einen neuen Dateinamen wählen. Vorhandene Dateien werden nicht ersetzt.")
+        let hint = folder ? L10n.text("Ein neuer Unterordner wird erstellt. Vorhandene Ordner werden nicht ersetzt.") : L10n.text("Bitte einen neuen Dateinamen wählen. Vorhandene Dateien werden nicht ersetzt.")
+        panel.message = [detail, hint].compactMap { $0 }.joined(separator: "\n")
         return panel.runModal() == .OK ? panel.url : nil
     }
     static func imageData(_ url: URL) throws -> Data {

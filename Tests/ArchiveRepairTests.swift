@@ -85,6 +85,123 @@ extension NUPCoreTests {
         XCTAssertFalse(fm.fileExists(atPath: p.committed.path), file: file, line: line)
     }
 
+    @MainActor func testExplicitOpenRepairsNPDMTitleIDButLeavesDLCAndPayloadAlone() async throws {
+        try write("dump/base/exefs/main.npdm", repairNPDM(0x0400A00019DE0000))
+        try write("dump/dlc/0100A00019DE1001/0/romfs/Empty.txt", Data())
+        let url = root.appendingPathComponent("Game [0100A00019DE0000].nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("dump"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        let expected = try Data(contentsOf: url)
+        try changeRepairTOC(url) { $0.put(0x0100A00019DE0000, at: 48, width: 8) }
+        let original = try Data(contentsOf: url)
+        let source = try NUPArchive(url: url)
+        XCTAssertTrue(source.hasCanonicalUUID)
+        _ = try LibraryMetadataReader.read(url, context: JobContext())
+        _ = try ArchiveInspection.inspect(url, deep: true)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+
+        let suite = "TitleID-\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: preferences)
+        func open() async throws -> NUPArchive {
+            store.open(url)
+            let deadline = Date().addingTimeInterval(10)
+            while store.busy {
+                if Date() > deadline { throw NUPError("Open timed out") }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertNil(store.error)
+            return try XCTUnwrap(store.archive)
+        }
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
+        let locked = try await open()
+        XCTAssertEqual(locked.packages[0].titleID, 0x0100A00019DE0000)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        let updated = try await open()
+        XCTAssertEqual(updated.packages.map(\.titleID), [0x0400A00019DE0000, 0x0100A00019DE1001])
+        XCTAssertTrue(updated.hasCanonicalUUID && updated.permitsEditing)
+        XCTAssertEqual(updated.revision.inode, source.revision.inode)
+        XCTAssertEqual(try Data(contentsOf: url), expected)
+        try updated.verify(deep: true, context: JobContext())
+        let reopened = try await open()
+        XCTAssertEqual(reopened.revision, updated.revision)
+        noRepairJournal(url)
+    }
+
+    func testAutomaticTitleIDsUseEachProgramAndPreserveUnrelatedFields() throws {
+        let url = try repairFixture(broken: false)
+        try changeRepairTOC(url) {
+            $0.put(99, at: 112 + 20, width: 4) // CNMT suggests another version.
+            $0.put(0x0100FF500E34B002, at: 176, width: 8) // DLC has its own CNMT.
+        }
+        let expected = try Data(contentsOf: url)
+        try changeRepairTOC(url) {
+            $0.put(0x0100FF500E34A000, at: 48, width: 8)
+            $0.put(0x0400FF500E34A001, at: 112, width: 8)
+        }
+        let fixed = try ArchiveRepair.correctTitleIDsOnOpen(NUPArchive(url: url), context: JobContext())
+        XCTAssertEqual(fixed.packages.map(\.titleID), [0x0400FF500E34A001, 0x0100FF500E34A000, 0x0100FF500E34B002])
+        XCTAssertEqual(try Data(contentsOf: url), expected)
+        noRepairJournal(url)
+    }
+
+    func testAutomaticTitleIDsNeverInferAnUpdateIDFromTheBaseOrFilename() throws {
+        try write("dump/base/exefs/main.npdm", repairNPDM(0x0400A00019DE0000))
+        try write("dump/updates/7/romfs/main.npdm", repairNPDM(0x0400A00019DE0001))
+        let url = root.appendingPathComponent("Game [0400A00019DE0000].nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("dump"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        try changeRepairTOC(url) { $0.put(0x0100A00019DE0000, at: 112, width: 8) }
+        let original = try Data(contentsOf: url)
+        let source = try NUPArchive(url: url)
+        let unchanged = try ArchiveRepair.correctTitleIDsOnOpen(source, context: JobContext())
+        XCTAssertEqual(unchanged.revision, source.revision)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        noRepairJournal(url)
+    }
+
+    func testAutomaticTitleIDCancellationRestoresOriginal() throws {
+        final class Box: @unchecked Sendable { weak var job: JobContext? }
+        let url = try repairFixture(broken: false)
+        try changeRepairTOC(url) { $0.put(0x0100FF500E34A000, at: 48, width: 8) }
+        let original = try Data(contentsOf: url)
+        let box = Box()
+        let job = JobContext { _, message in
+            if message.text(in: L10n.language) == L10n.text("Prüfe reparierte NUP …") { box.job?.cancel() }
+        }
+        box.job = job
+        let source = try NUPArchive(url: url)
+        XCTAssertThrowsError(try ArchiveRepair.correctTitleIDsOnOpen(source, context: job)) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        noRepairJournal(url)
+    }
+
+    func testAutomaticTitleIDsRejectConflictsAndCorruptEvidence() throws {
+        let conflict = try repairFixture(broken: false, conflict: true)
+        let corrupt = try repairFixture(broken: false)
+        let file = try XCTUnwrap(NUPArchive(url: corrupt).files.first { $0.name == "main.npdm" })
+        var damaged = try Data(contentsOf: corrupt)
+        damaged[Int(file.offset)] ^= 1
+        try damaged.write(to: corrupt)
+        try write("dump/base/exefs/main.npdm", repairNPDM(0x0400A00019DE0000))
+        try write("dump/base/meta/Base.cnmt", repairCNMT(0x80, id: 0x0100A00019DE0000))
+        let cnmt = root.appendingPathComponent("conflict.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("dump"), destination: cnmt,
+                           options: PackOptions(), context: JobContext())
+        for url in [conflict, corrupt, cnmt] {
+            try changeRepairTOC(url) { $0.put(0x0100A00019DE0000, at: 48, width: 8) }
+            let original = try Data(contentsOf: url)
+            let source = try NUPArchive(url: url)
+            XCTAssertThrowsError(try ArchiveRepair.correctTitleIDsOnOpen(source, context: JobContext()))
+            XCTAssertEqual(try Data(contentsOf: url), original)
+            noRepairJournal(url)
+        }
+    }
+
     func testRepairPreviewIsReadOnlyAndKeepsSwitch2BaseIdentity() throws {
         let url = try repairFixture(), before = try Data(contentsOf: url)
         XCTAssertThrowsError(try NUPArchive(url: url))

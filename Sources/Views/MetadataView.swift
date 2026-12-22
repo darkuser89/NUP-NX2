@@ -38,7 +38,19 @@ struct MetadataView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section(language.text("Sprachen")) {
-                    if let notice = draft.decodingNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
+                    if let notice = draft.decodingNotice {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 16) {
+                            Text(language.text("Füllt nur leere Felder mit Titel und Cover dieses Pakets. Vorhandene Übersetzungen und Cover bleiben erhalten."))
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            Button { store.stageStandardLanguages(package: package.id) } label: {
+                                Label(language.text("14 Sprachen ergänzen"), systemImage: "globe")
+                            }
+                            .help(ArchivePackageDraft.standardLanguageTags.joined(separator: " · "))
+                        }
+                    }
                     LocalizationEditor(entries: binding(\.localized, draft.localized))
                 }
                 Section {

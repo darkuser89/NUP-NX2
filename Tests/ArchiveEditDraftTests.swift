@@ -7,6 +7,93 @@ import Darwin
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    @MainActor func testFillFourteenLanguagesStagesAndSavesCurrentTitleAndCover() async throws {
+        let archive = try packed()
+        let before = try Data(contentsOf: archive.url)
+        let suite = "LanguageFill-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.archive = archive
+        store.editDraft = ArchiveEditDraft(archive: archive)
+        let cover = try draftCover()
+        store.editDraft?.packages[0].name = "Mein Spiel"
+        store.editDraft?.packages[0].icon = cover
+        store.stageStandardLanguages(package: 0)
+        let deadline = Date().addingTimeInterval(10)
+        while store.busy {
+            if Date() > deadline { throw NUPError("Language fill timed out") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertNil(store.error)
+        XCTAssertTrue(store.canApplyEdits)
+        let draft = try XCTUnwrap(store.editDraft)
+        XCTAssertEqual(draft.packages[0].localized.count, 14)
+        XCTAssertTrue(draft.packages.dropFirst().allSatisfy { !$0.hasChanges })
+        XCTAssertEqual(try Data(contentsOf: archive.url), before)
+        _ = try archive.applyEdits(draft.request())
+        let saved = try NUPArchive(url: archive.url)
+        let records = saved.packages[0].metadata
+        let tags = ["en-us", "en-gb", "ja", "fr", "de", "es-419", "es", "it", "nl", "fr-ca", "ru", "ko", "zh-hant", "zh-hans"]
+        XCTAssertEqual(try MetadataCodec.localized(XCTUnwrap(records[9])),
+                       Dictionary(uniqueKeysWithValues: tags.map { ($0, Data("Mein Spiel".utf8)) }))
+        XCTAssertEqual(try MetadataCodec.localized(XCTUnwrap(records[10])),
+                       Dictionary(uniqueKeysWithValues: tags.map { ($0, cover) }))
+        XCTAssertEqual(saved.uuid, archive.uuid)
+        XCTAssertEqual(saved.revision.inode, archive.revision.inode)
+        try saved.verify(deep: true, context: JobContext())
+        var reopened = ArchivePackageDraft(saved.packages[0])
+        XCTAssertEqual(try reopened.fillStandardLanguages(), 0)
+        XCTAssertFalse(reopened.hasChanges)
+    }
+
+    func testFillLanguagesPreservesLocalizedOverridesAndOtherTags() throws {
+        let cover = try draftCover()
+        let other = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQCmr4DwADogH8SmkI7gAAAABJRU5ErkJggg=="))
+        var package = NUPPackage(id: 0)
+        package.metadata = [3: cover, 5: Data("Game".utf8), 42: Data([1, 2]),
+                            9: try MetadataCodec.localizedData(["ja": Data("ゲーム".utf8), "pl": Data("Gra".utf8)]),
+                            10: try MetadataCodec.localizedData(["ko": other])]
+        var draft = ArchivePackageDraft(package)
+        let custom = LocalizedEntry(language: " DE ", title: "Spiel", icon: other)
+        draft.localized.append(custom)
+        XCTAssertEqual(try draft.fillStandardLanguages(), 13)
+        XCTAssertEqual(draft.localized.count, 15)
+        XCTAssertEqual(draft.localized.first { $0.tag == "de" }, custom)
+        let records = try draft.metadata()
+        let titles = try MetadataCodec.localized(XCTUnwrap(records[9]))
+        let icons = try MetadataCodec.localized(XCTUnwrap(records[10]))
+        XCTAssertEqual(titles["ja"], Data("ゲーム".utf8))
+        XCTAssertEqual(icons["ja"], cover)
+        XCTAssertEqual(titles["ko"], Data("Game".utf8))
+        XCTAssertEqual(icons["ko"], other)
+        XCTAssertEqual(titles["pl"], Data("Gra".utf8))
+        XCTAssertNil(icons["pl"])
+        XCTAssertEqual(records[42], package.metadata[42])
+    }
+
+    func testFillLanguagesRefusesMissingInvalidOrOversizedDataWithoutPartialChanges() throws {
+        let cover = try draftCover()
+        var draft = ArchivePackageDraft(NUPPackage(id: 0))
+        draft.icon = cover
+        XCTAssertThrowsError(try draft.fillStandardLanguages())
+        draft.name = "Game"
+        for image: Data? in [nil, Data([0]), Data(count: 5 * 1024 * 1024)] {
+            draft.icon = image
+            XCTAssertThrowsError(try draft.fillStandardLanguages())
+            XCTAssertTrue(draft.localized.isEmpty)
+        }
+        draft.icon = cover
+        draft.localized = [LocalizedEntry(language: "de", title: "A"), LocalizedEntry(language: "DE", title: "B")]
+        XCTAssertThrowsError(try draft.fillStandardLanguages())
+        XCTAssertEqual(draft.localized.count, 2)
+        var package = NUPPackage(id: 0)
+        package.metadata = [3: cover, 5: Data("Game".utf8), 10: Data([255])]
+        var opaque = ArchivePackageDraft(package)
+        XCTAssertThrowsError(try opaque.fillStandardLanguages())
+        XCTAssertEqual(try opaque.metadata(), package.metadata)
+    }
+
     @MainActor func testPackLanguagesSurviveNavigationAndRejectEmptyNewRows() throws {
         let suite = "NUPPackTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

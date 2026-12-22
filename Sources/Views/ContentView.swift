@@ -85,8 +85,8 @@ struct ContentView: View {
                 if store.archive != nil && store.section == .archive {
                     Button { store.verify(deep: true) } label: { Label(language.text("Prüfen"), systemImage: "checkmark.shield") }
                         .disabled(store.busy).help(language.text("Vollständig mit SHA-256 prüfen"))
-                    Button { store.extract() } label: { Label(language.text("Entpacken"), systemImage: "square.and.arrow.down") }
-                        .disabled(store.busy).help(language.text("Paket entpacken …"))
+                    Button(action: store.extractAll) { Label(language.text("Gesamte NUP entpacken …"), systemImage: "square.and.arrow.down") }
+                        .disabled(store.busy).help(language.text("Gesamte NUP entpacken …"))
                     Button(action: store.showConversion) { Label(language.text("Konvertieren"), systemImage: "arrow.triangle.2.circlepath") }
                         .disabled(store.busy).help(language.text("Kompression konvertieren …"))
                 }

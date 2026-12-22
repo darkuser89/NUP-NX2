@@ -22,9 +22,16 @@ enum NUPCompressionCodec: UInt8, CaseIterable, Sendable {
 
 struct ArchiveCompressionSummary: Equatable, Sendable {
     private var counts = [Int](repeating: 0, count: NUPCompressionCodec.allCases.count)
+    private(set) var unpackedBytes: Int64 = 0
+
+    var unpackedSize: String {
+        ByteCountFormatter.string(fromByteCount: unpackedBytes, countStyle: .file)
+    }
 
     mutating func include(_ file: NUPFile) {
         guard file.size > 0, let codec = NUPCompressionCodec(rawValue: file.codec) else { return }
+        // Shared extents are written once per path when extracting.
+        unpackedBytes += min(Int64.max - unpackedBytes, Int64(clamping: file.size))
         counts[Int(codec.rawValue)] += 1
     }
 

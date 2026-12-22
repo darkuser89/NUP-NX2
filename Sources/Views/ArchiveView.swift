@@ -182,7 +182,11 @@ struct ArchiveView: View {
                     }
                     Divider()
                     Button(language.text("Kompression konvertieren …"), action: store.showConversion)
-                    Button(language.text("Paket entpacken …")) { store.extract() }
+                    Button(language.text("Gesamte NUP entpacken …") + " · " + archive.compression.unpackedSize,
+                           action: store.extractAll)
+                    Button(language.text("Nur ausgewähltes Paket entpacken …") + " · " + archive.compression(package: package.id).unpackedSize) {
+                        store.extract()
+                    }
                     Button(language.text("Nur ExeFS entpacken …")) { store.extract(subtree: "exefs") }.disabled(package.exefs == nil)
                     Button(language.text("Nur RomFS entpacken …")) { store.extract(subtree: "romfs") }.disabled(package.romfs == nil)
                 } label: {
@@ -193,9 +197,10 @@ struct ArchiveView: View {
             HStack(spacing: 14) {
                 Picker(language.text("Paket"), selection: $store.packageIndex) {
                     ForEach(archive.packages) { package in
-                        Text("\(package.id + 1) · \(package.kindName(in: language)) · \(package.versionString)").tag(package.id)
+                        Text("\(package.id + 1) · \(package.kindName(in: language)) · \(package.versionString) · \(archive.compression(package: package.id).unpackedSize)").tag(package.id)
                     }
-                }.frame(minWidth: 175, idealWidth: 215, maxWidth: 270).disabled(store.busy)
+                }.frame(minWidth: 220, idealWidth: 270, maxWidth: 325).disabled(store.busy)
+                    .help(language.text("Entpackte Größe: \(archive.compression(package: package.id).unpackedSize)"))
                 HStack(spacing: 6) {
                     Text(language.text("Titel-ID")).font(.caption)
                     Text(package.titleIDString).font(.callout.monospaced()).textSelection(.enabled)

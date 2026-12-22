@@ -1,6 +1,21 @@
 import Foundation
 
 extension WorkspaceStore {
+    func stageStandardLanguages(package: Int) {
+        guard !busy, let draft = editDraft, draft.archive.permitsEditing,
+              draft.packages.indices.contains(package) else { return }
+        perform(.localized("14 Sprachen ergänzen")) { context in
+            var updated = draft
+            let count = try updated.packages[package].fillStandardLanguages()
+            try context.check()
+            guard count > 0 else {
+                return JobResult(message: .localized("Alle 14 Sprachen haben bereits einen Titel und ein Cover."))
+            }
+            return JobResult(message: .localized("Spracheinträge ergänzt: \(String(count)) · Mit „Übernehmen“ speichern."),
+                             editDraft: updated)
+        }
+    }
+
     func stageCover(from source: Int, to targets: [Int], onlyMissing: Bool = false) {
         guard !busy, var draft = editDraft, draft.packages.indices.contains(source),
               let icon = draft.packages[source].icon, !icon.isEmpty else { return }
