@@ -6441,6 +6441,75 @@
         }
       }
     },
+    "Keine Zstandard-Datei bis 4 MiB für den Vergleich gefunden.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Zstandard-Datei bis 4 MiB für den Vergleich gefunden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Zstandard file up to 4 MiB was available for comparison."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nu există fișiere Zstandard de până la 4 MiB pentru comparație."
+          }
+        }
+      }
+    },
+    "Keine gemeinsame Stufe von 1 bis 19 passt zu den Stichproben.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine gemeinsame Stufe von 1 bis 19 passt zu den Stichproben."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No single level from 1 to 19 matches the samples."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niciun nivel de la 1 la 19 nu corespunde tuturor eșantioanelor."
+          }
+        }
+      }
+    },
+    "Keine passende Stichprobe": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine passende Stichprobe"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No suitable sample"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niciun eșantion adecvat"
+          }
+        }
+      }
+    },
     "Nur ausgewähltes Paket entpacken …": {
       "extractionState": "manual",
       "localizations": {
@@ -12812,6 +12881,98 @@
         }
       }
     },
+    "Stufe ermitteln": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stufe ermitteln"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimate level"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimează nivelul"
+          }
+        }
+      }
+    },
+    "Stufe mehrdeutig": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stufe mehrdeutig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multiple possible levels"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mai multe niveluri posibile"
+          }
+        }
+      }
+    },
+    "Stufe unbekannt": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stufe unbekannt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown level"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nivel necunoscut"
+          }
+        }
+      }
+    },
+    "Stufe ≈ %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stufe ≈ %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Level ≈ %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nivel ≈ %@"
+          }
+        }
+      }
+    },
     "Suche löschen": {
       "extractionState": "manual",
       "localizations": {
@@ -14790,6 +14951,52 @@
         }
       }
     },
+    "Vergleiche Zstandard-Stufe %@ …": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergleiche Zstandard-Stufe %@ …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparing Zstandard level %@…"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se compară nivelul Zstandard %@…"
+          }
+        }
+      }
+    },
+    "Vergleicht Zstandard-Stufen 1 bis 19 anhand kleiner Stichproben. Die NUP bleibt unverändert.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergleicht Zstandard-Stufen 1 bis 19 anhand kleiner Stichproben. Die NUP bleibt unverändert."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compares Zstandard levels 1 to 19 using small samples. The NUP stays unchanged."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compară nivelurile Zstandard de la 1 la 19 folosind eșantioane mici. Fișierul NUP rămâne neschimbat."
+          }
+        }
+      }
+    },
     "Verwerfen": {
       "extractionState": "manual",
       "localizations": {
@@ -15595,6 +15802,29 @@
         }
       }
     },
+    "Zstandard · Stichproben: %@ · Passende Stufen: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zstandard · Stichproben: %@ · Passende Stufen: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zstandard · Samples: %@ · Matching levels: %@"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zstandard · Eșantioane: %@ · Niveluri corespunzătoare: %@"
+          }
+        }
+      }
+    },
     "Zstandard-Decoder macht keinen Fortschritt.": {
       "extractionState": "manual",
       "localizations": {
@@ -15637,6 +15867,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Memoria pentru Zstandard nu a putut fi alocată."
+          }
+        }
+      }
+    },
+    "Zstandard-Stufe ermitteln": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zstandard-Stufe ermitteln"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimate Zstandard level"
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimează nivelul Zstandard"
           }
         }
       }

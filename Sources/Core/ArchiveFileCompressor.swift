@@ -29,30 +29,9 @@ enum ArchiveFileCompressor {
         case .raw:
             digest = try read { try output.write(contentsOf: $0) }
         case .zstandard:
-            try require((1...19).contains(level), L10n.text("Ungültige Zstandard-Stufe."))
-            guard let encoder = ZSTD_createCCtx() else { throw NUPError(L10n.text("Zstandard-Speicher konnte nicht reserviert werden.")) }
-            defer { ZSTD_freeCCtx(encoder) }
-            _ = try StreamCodec.checked(ZSTD_CCtx_setParameter(encoder, ZSTD_c_compressionLevel, Int32(level)))
-            _ = try StreamCodec.checked(ZSTD_CCtx_setPledgedSrcSize(encoder, size))
-            var buffer = [UInt8](repeating: 0, count: StreamCodec.chunkSize)
-            func encodeChunk(_ data: Data, finish: Bool) throws {
-                try data.withUnsafeBytes { source in
-                    var inBuffer = ZSTD_inBuffer(src: source.baseAddress, size: source.count, pos: 0)
-                    var remaining = 1
-                    repeat {
-                        try context.check()
-                        var count = 0
-                        try buffer.withUnsafeMutableBytes { target in
-                            var outBuffer = ZSTD_outBuffer(dst: target.baseAddress, size: target.count, pos: 0)
-                            remaining = try StreamCodec.checked(ZSTD_compressStream2(encoder, &outBuffer, &inBuffer, finish ? ZSTD_e_end : ZSTD_e_continue))
-                            count = outBuffer.pos
-                        }
-                        if count > 0 { try output.write(contentsOf: Data(buffer.prefix(count))) }
-                    } while inBuffer.pos < inBuffer.size || (finish && remaining != 0)
-                }
+            digest = try encodeZstandard(size: size, level: level, context: context, read: read) {
+                try output.write(contentsOf: $0)
             }
-            digest = try read { try encodeChunk($0, finish: false) }
-            try encodeChunk(Data(), finish: true)
         case .lz4b:
             let encoder = try LZ4BlockEncoder(size: size, output: output, context: context)
             digest = try read { try encoder.append($0) }
@@ -67,6 +46,102 @@ enum ArchiveFileCompressor {
         }
         return NUPFile(name: name, size: size, offset: size == 0 ? 0 : start,
                        storedSize: stored, hash: digest, codec: usedCodec.rawValue)
+    }
+
+    // The estimator must reproduce the writer's framing, chunking and final flush exactly.
+    static func encodeZstandard(size: UInt64, level: Int, context: JobContext,
+                                read: ((Data) throws -> Void) throws -> Data,
+                                write: @escaping (Data) throws -> Void) throws -> Data {
+        try require((1...19).contains(level), L10n.text("Ungültige Zstandard-Stufe."))
+        guard let encoder = ZSTD_createCCtx() else { throw NUPError(L10n.text("Zstandard-Speicher konnte nicht reserviert werden.")) }
+        defer { ZSTD_freeCCtx(encoder) }
+        _ = try StreamCodec.checked(ZSTD_CCtx_setParameter(encoder, ZSTD_c_compressionLevel, Int32(level)))
+        _ = try StreamCodec.checked(ZSTD_CCtx_setPledgedSrcSize(encoder, size))
+        var buffer = [UInt8](repeating: 0, count: StreamCodec.chunkSize)
+        func encodeChunk(_ data: Data, finish: Bool) throws {
+            try data.withUnsafeBytes { source in
+                var inBuffer = ZSTD_inBuffer(src: source.baseAddress, size: source.count, pos: 0)
+                var remaining = 1
+                repeat {
+                    try context.check()
+                    var count = 0
+                    try buffer.withUnsafeMutableBytes { target in
+                        var outBuffer = ZSTD_outBuffer(dst: target.baseAddress, size: target.count, pos: 0)
+                        remaining = try StreamCodec.checked(ZSTD_compressStream2(encoder, &outBuffer, &inBuffer, finish ? ZSTD_e_end : ZSTD_e_continue))
+                        count = outBuffer.pos
+                    }
+                    if count > 0 { try write(Data(buffer.prefix(count))) }
+                } while inBuffer.pos < inBuffer.size || (finish && remaining != 0)
+            }
+        }
+        let digest = try read { try encodeChunk($0, finish: false) }
+        try encodeChunk(Data(), finish: true)
+        return digest
+    }
+}
+
+extension NUPArchive {
+    /// Explicit, read-only analysis. Prefer moderately sized, non-trivial frames from different packages.
+    private func levelSamples(context: JobContext) throws -> [NUPFile] {
+        typealias Sample = (file: NUPFile, score: Int)
+        var best: [Sample] = []
+        var perPackage: [Int: Sample] = [:]
+        for (index, file) in files.enumerated() {
+            if index % 256 == 0 { try context.check() }
+            guard file.codec == NUPCompressionCodec.zstandard.rawValue,
+                  file.size > 0, file.size <= 4 * 1024 * 1024, file.storedSize <= 5 * 1024 * 1024,
+                  let package = packageForNode(directories.count + index) else { continue }
+            let score = abs(Int(file.size) - 96 * 1024) + (file.storedSize < 512 ? 256 * 1024 : 0)
+            if score < (perPackage[package]?.score ?? Int.max) { perPackage[package] = (file, score) }
+            if best.count == 4 && score >= best[3].score { continue }
+            guard !best.contains(where: { $0.file.offset == file.offset }) else { continue }
+            best.insert((file, score), at: best.firstIndex { score < $0.score } ?? best.endIndex)
+            if best.count > 4 { best.removeLast() }
+        }
+        // Shared data extents count once, even when referenced by multiple packages.
+        let preferred = perPackage.values.sorted { ($0.score, $0.file.offset) < ($1.score, $1.file.offset) }
+        var selected: [NUPFile] = []
+        for sample in preferred + best where !selected.contains(where: { $0.offset == sample.file.offset }) {
+            selected.append(sample.file)
+            if selected.count == 4 { break }
+        }
+        return selected
+    }
+
+    func estimateZstandardLevel(context: JobContext) throws -> ZstandardLevelEstimate {
+        try context.check()
+        let samples = try levelSamples(context: context)
+        guard !samples.isEmpty else { return ZstandardLevelEstimate(candidates: [], samples: 0) }
+        let input = try regularFile(url)
+        defer { try? input.close() }
+        try require(FileRevision(handle: input) == revision, L10n.text("Die NUP wurde verändert. Bitte erneut öffnen."))
+        var levels = Array(1...19)
+        var checked = 0
+        for file in samples {
+            try context.check()
+            var plain = Data()
+            try StreamCodec.consume(file, input: input, context: context) { plain.append($0) }
+            let stored = try readRange(input, offset: file.offset, count: Int(file.storedSize))
+            var matches: [Int] = []
+            for (index, level) in levels.enumerated() {
+                let progress = (Double(checked) + Double(index) / Double(levels.count)) / Double(samples.count)
+                try context.report(progress, .localized("Vergleiche Zstandard-Stufe \(String(level)) …"))
+                var encoded = Data()
+                _ = try ArchiveFileCompressor.encodeZstandard(size: file.size, level: level, context: context) { sink in
+                    for start in stride(from: 0, to: plain.count, by: StreamCodec.chunkSize) {
+                        try sink(plain[start..<min(start + StreamCodec.chunkSize, plain.count)])
+                    }
+                    return file.hash
+                } write: { encoded.append($0) }
+                if encoded == stored { matches.append(level) }
+            }
+            checked += 1
+            levels = matches
+            if levels.isEmpty { break }
+        }
+        try context.check()
+        try revision.requireCurrent(at: url)
+        return ZstandardLevelEstimate(candidates: levels, samples: checked)
     }
 }
 

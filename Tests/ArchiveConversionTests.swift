@@ -2,6 +2,110 @@ import XCTest
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    private func levelFixture(_ level: Int, codec: NUPCompressionCodec = .zstandard) throws -> NUPArchive {
+        let folder = UUID().uuidString
+        var bytes = Data()
+        for i in 0..<2400 {
+            bytes.append(Data("file \(i % 115) · \(i * 331 % 875) · \(i % 11) / sample data \(i / 19)\n".utf8))
+        }
+        try write(folder + "/base/romfs/a", bytes)
+        try write(folder + "/base/romfs/b", bytes)
+        try write(folder + "/base/romfs/c", Data(bytes.reversed()))
+        try write(folder + "/base/romfs/raw", Data([1, 2, 3]))
+        var options = PackOptions()
+        options.level = level
+        options.codec = codec
+        let destination = root.appendingPathComponent(folder + ".nup")
+        try NUPWriter.pack(source: root.appendingPathComponent(folder), destination: destination,
+                           options: options, context: JobContext())
+        return try NUPArchive(url: destination)
+    }
+
+    func testLevelEstimateMatchesWriterWithoutOriginalOrDuplicateSamples() throws {
+        for level in [1, 3, 10, 19] {
+            let archive = try levelFixture(level)
+            try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: archive.url.path)
+            let source = try NUPArchive(url: archive.url)
+            let before = try Data(contentsOf: source.url)
+            let result = try source.estimateZstandardLevel(context: JobContext())
+            XCTAssertEqual(result.samples, 2)
+            XCTAssertTrue(result.candidates.contains(level))
+            if level == 10 { XCTAssertEqual(result.candidates, [10]) }
+            XCTAssertEqual(before, try Data(contentsOf: source.url))
+            try source.revision.requireCurrent(at: source.url)
+        }
+    }
+
+    func testLevelEstimateKeepsAmbiguityAndSkipsNonZstandard() throws {
+        try write("small/base/romfs/tiny", Data(repeating: 65, count: 256))
+        let url = root.appendingPathComponent("small.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("small"), destination: url,
+                           options: PackOptions(), context: JobContext())
+        let result = try NUPArchive(url: url).estimateZstandardLevel(context: JobContext())
+        XCTAssertTrue(result.candidates.contains(3))
+        XCTAssertGreaterThan(result.candidates.count, 1)
+        for codec in [NUPCompressionCodec.raw, .lz4b] {
+            let archive = try levelFixture(10, codec: codec)
+            XCTAssertEqual(try archive.estimateZstandardLevel(context: JobContext()).samples, 0)
+        }
+    }
+
+    func testLevelEstimateDoesNotClaimOneLevelForMixedSamples() throws {
+        let source = try levelFixture(10)
+        var extra = Data()
+        for i in 0..<2100 {
+            extra.append(Data("Additional data \(i * 7 % 99) / \(i / 17) / \(i % 12)\n".utf8))
+        }
+        // Files added through the editor use level 3.
+        var draft = ArchiveEditDraft(archive: source)
+        try draft.stageFiles(package: 0, directory: XCTUnwrap(source.packages[0].romfs),
+                             urls: [write("added.bin", extra)])
+        let mixed = try source.applyEdits(draft.request())
+        let result = try mixed.estimateZstandardLevel(context: JobContext())
+        XCTAssertGreaterThan(result.samples, 1)
+        XCTAssertTrue(result.candidates.isEmpty)
+    }
+
+    func testLevelEstimateRejectsStaleOrDamagedSamplesAndCancels() throws {
+        let source = try levelFixture(10)
+        let job = JobContext()
+        job.cancel()
+        XCTAssertThrowsError(try source.estimateZstandardLevel(context: job)) { XCTAssertTrue($0 is CancellationError) }
+        var damaged = try Data(contentsOf: source.url)
+        let sample = try XCTUnwrap(source.files.first { $0.codec == 1 })
+        damaged[Int(sample.offset)] ^= 1
+        try damaged.write(to: source.url, options: .atomic)
+        XCTAssertThrowsError(try source.estimateZstandardLevel(context: JobContext()))
+        let changed = try NUPArchive(url: source.url)
+        XCTAssertThrowsError(try changed.estimateZstandardLevel(context: JobContext()))
+        XCTAssertEqual(try Data(contentsOf: source.url), damaged)
+    }
+
+    @MainActor func testLevelEstimateRunsOnlyOnDemandAndKeepsDraft() async throws {
+        let source = try levelFixture(10)
+        let suite = "Level-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.archive = source
+        store.editDraft = ArchiveEditDraft(archive: source)
+        store.editDraft?.packages[0].name = "Entwurf"
+        XCTAssertNil(store.levelEstimate)
+        store.estimateZstandardLevel()
+        let deadline = Date().addingTimeInterval(15)
+        while store.busy {
+            if Date() > deadline { throw NUPError("Estimate timed out") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.levelEstimate?.candidates, [10])
+        XCTAssertEqual(store.editDraft?.packages[0].name, "Entwurf")
+        store.archive = try levelFixture(3, codec: .raw)
+        XCTAssertNil(store.levelEstimate)
+        store.estimateZstandardLevel()
+        XCTAssertFalse(store.busy)
+    }
+
     /// Independent RAW source builder: retain the original graph and logical
     /// hashes while writing decoded payloads and verbatim metadata records.
     private func rawConversionFixture() throws -> NUPArchive {

@@ -160,8 +160,8 @@ struct ArchiveView: View {
                     Text(archive.url.lastPathComponent).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(archive.url.path)
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { statistics; CompressionLabel(summary: archive.compression) }
-                        VStack(alignment: .leading, spacing: 5) { statistics; CompressionLabel(summary: archive.compression) }
+                        HStack(spacing: 12) { statistics; compressionInfo }
+                        VStack(alignment: .leading, spacing: 5) { statistics; compressionInfo }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if store.library != nil {
@@ -177,6 +177,9 @@ struct ArchiveView: View {
                     }
                     Button(language.text("Struktur prüfen")) { store.verify(deep: false) }
                     Button(language.text("Vollständig mit SHA-256 prüfen")) { store.verify(deep: true) }
+                    if archive.compression.count(.zstandard) > 0 {
+                        Button(language.text("Zstandard-Stufe ermitteln"), action: store.estimateZstandardLevel)
+                    }
                     if let report = store.lastInspection, report.url == archive.url {
                         Button(language.text("Letztes Prüfergebnis anzeigen")) { store.repairReport = report }
                     }
@@ -223,6 +226,21 @@ struct ArchiveView: View {
                         Label(description, systemImage: "shippingbox")
                     }.font(.caption).help(language.text("Paket-Kompression") + "\n" + title + "\n" + compression.details)
                 }
+            }
+        }
+    }
+
+    private var compressionInfo: some View {
+        HStack(spacing: 8) {
+            CompressionLabel(summary: archive.compression)
+            if archive.compression.count(.zstandard) > 0 {
+                let estimate = store.levelEstimate
+                Button(action: store.estimateZstandardLevel) {
+                    Label(estimate?.label.text(in: language) ?? language.text("Stufe ermitteln"),
+                          systemImage: "magnifyingglass")
+                }
+                .controlSize(.small).disabled(store.busy)
+                .help(estimate?.details.text(in: language) ?? language.text("Vergleicht Zstandard-Stufen 1 bis 19 anhand kleiner Stichproben. Die NUP bleibt unverändert."))
             }
         }
     }

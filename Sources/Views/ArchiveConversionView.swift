@@ -15,6 +15,10 @@ struct ArchiveConversionView: View {
                     Text(language.text("Aktuelle Kompression")).foregroundStyle(.secondary)
                     Spacer()
                     CompressionLabel(summary: archive.compression)
+                    if let estimate = store.levelEstimate {
+                        Text(estimate.label.text(in: language)).font(.caption)
+                            .help(estimate.details.text(in: language))
+                    }
                     Divider().frame(height: 14)
                     Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: archive.fileSize), countStyle: .file))
                         .monospacedDigit().help(language.text("Aktuelle Größe"))

@@ -33,12 +33,18 @@ struct JobResult: Sendable {
     var converted = false
     var editDraft: ArchiveEditDraft? = nil
     var preferLibrary = false
+    var levelEstimate: (snapshot: UUID, result: ZstandardLevelEstimate)?
 }
 
 @MainActor
 final class WorkspaceStore: ObservableObject {
     @Published var section: WorkspaceSection? = .archive
-    @Published var archive: NUPArchive?
+    @Published var archive: NUPArchive? {
+        didSet {
+            if archive?.snapshotID != oldValue?.snapshotID { levelEstimate = nil }
+        }
+    }
+    @Published private(set) var levelEstimate: ZstandardLevelEstimate?
     @Published var editDraft: ArchiveEditDraft?
     @Published var pendingNavigation: EditorNavigation?
     var afterApply: EditorNavigation?
@@ -304,6 +310,15 @@ final class WorkspaceStore: ObservableObject {
             return JobResult(message: .localized("Container erstellt; Struktur geprüft."), archive: try NUPArchive(url: target), reveal: target)
         }
     }
+    func estimateZstandardLevel() {
+        guard !busy, let archive, archive.compression.count(.zstandard) > 0 else { return }
+        levelEstimate = nil
+        perform(.localized("Zstandard-Stufe ermitteln")) { context in
+            let result = try archive.estimateZstandardLevel(context: context)
+            return JobResult(message: result.details, levelEstimate: (archive.snapshotID, result))
+        }
+    }
+
     func verify(deep: Bool) {
         guard !busy, let archive else { return }
         inspect(archive.url, deep: deep)
@@ -453,6 +468,9 @@ final class WorkspaceStore: ObservableObject {
                 if let report = result.repairReport { self.error = nil; repairError = nil; repairReport = report; lastInspection = report }
                 if result.repaired { repairReport = nil; repairError = nil }
                 if result.converted { showingConversion = false; conversionError = nil }
+                if let estimate = result.levelEstimate, estimate.snapshot == archive?.snapshotID {
+                    levelEstimate = estimate.result
+                }
                 if let opened = result.archive {
                     fileSelection = nil
                     lastInspection = nil

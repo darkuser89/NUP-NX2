@@ -1,5 +1,25 @@
 import Foundation
 
+/// Matching encoder output is evidence for a level, not an on-disk setting.
+struct ZstandardLevelEstimate: Equatable, Sendable {
+    let candidates: [Int]
+    let samples: Int
+
+    var label: AppMessage {
+        if samples == 0 { return .localized("Keine passende Stichprobe") }
+        if candidates.isEmpty { return .localized("Stufe unbekannt") }
+        if candidates.count == 1 { return .localized("Stufe ≈ \(String(candidates[0]))") }
+        return .localized("Stufe mehrdeutig")
+    }
+
+    var details: AppMessage {
+        if samples == 0 { return .localized("Keine Zstandard-Datei bis 4 MiB für den Vergleich gefunden.") }
+        if candidates.isEmpty { return .localized("Keine gemeinsame Stufe von 1 bis 19 passt zu den Stichproben.") }
+        let levels = candidates.map(String.init).joined(separator: ", ")
+        return .localized("Zstandard · Stichproben: \(String(samples)) · Passende Stufen: \(levels)")
+    }
+}
+
 enum NUPCompressionCodec: UInt8, CaseIterable, Sendable {
     case raw = 0, zstandard = 1, lz4b = 2
 
