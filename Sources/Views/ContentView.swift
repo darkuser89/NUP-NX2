@@ -11,25 +11,54 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
-                List(selection: $store.section) {
+                List {
                     Section(language.text("Arbeitsbereich")) {
                         ForEach(WorkspaceSection.allCases) { section in
-                            Label(section.title(in: language), systemImage: section.symbol)
-                                .padding(.vertical, 3).tag(section)
+                            let selected = store.section == section
+                            Button { store.section = section } label: {
+                                Label {
+                                    Text(section.title(in: language))
+                                        .fontWeight(selected ? .semibold : .regular)
+                                        .foregroundStyle(selected ? Color.white : .primary)
+                                } icon: {
+                                    Image(systemName: section.symbol)
+                                        .foregroundStyle(selected ? Color.white : .studioAccent)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                                .padding(.horizontal, 6)
+                                .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(Rectangle())
+                                .padding(.horizontal, -6)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .listRowInsets(EdgeInsets())
                         }
                     }
                     if !store.recent.isEmpty {
                         Section(language.text("Zuletzt geöffnet")) {
                             ForEach(store.recent, id: \.self) { path in
                                 Button { store.open(URL(fileURLWithPath: path)) } label: {
-                                    Label(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, systemImage: "doc.zipper")
-                                        .font(.callout).padding(.vertical, 2)
-                                        .lineLimit(1).help(path)
+                                    Label {
+                                        Text(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
+                                    } icon: {
+                                        Image(systemName: "doc.zipper").foregroundStyle(Color.studioAccent)
+                                    }
+                                    .font(.callout).padding(.vertical, 2)
+                                    .lineLimit(1).help(path)
                                 }.buttonStyle(.plain).disabled(store.busy)
                             }
                         }
                     }
                 }.listStyle(.sidebar)
+                .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+                    let sections = WorkspaceSection.allCases
+                    guard let current = store.section, let index = sections.firstIndex(of: current) else { return .ignored }
+                    let next = index + (key.key == .upArrow ? -1 : 1)
+                    guard sections.indices.contains(next) else { return .ignored }
+                    store.section = sections[next]
+                    return .handled
+                }
                 Divider().padding(.horizontal, 12)
                 HStack(spacing: 8) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
@@ -96,9 +125,9 @@ struct ContentView: View {
             if targeted && store.canReceiveFiles && store.libraryCoverDraft == nil {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12)
-                        .fill(Color.accentColor.opacity(0.1))
+                        .fill(Color.studioAccent.opacity(0.1))
                     RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                        .strokeBorder(Color.studioAccent, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
                     VStack(spacing: 12) {
                         Image(systemName: "arrow.down.doc.fill").font(.system(size: 40))
                         Text(language.text("NUP-Datei hier öffnen")).font(.title2.weight(.semibold))
@@ -201,7 +230,7 @@ private struct WelcomeView: View {
         .background(.tint.opacity(0.035), in: RoundedRectangle(cornerRadius: 22))
         .overlay {
             RoundedRectangle(cornerRadius: 22)
-                .strokeBorder(Color.accentColor.opacity(0.32), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                .strokeBorder(Color.studioAccent.opacity(0.32), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                 .allowsHitTesting(false)
         }
         .disabled(store.busy).padding(24)

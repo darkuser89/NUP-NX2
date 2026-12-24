@@ -47,7 +47,7 @@ struct ArchiveView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 22).padding(.vertical, 16)
-                .background(LinearGradient(colors: [Color.accentColor.opacity(0.07), .clear],
+                .background(LinearGradient(colors: [Color.studioAccent.opacity(0.07), .clear],
                                            startPoint: .topLeading, endPoint: .bottomTrailing))
             Divider()
             HStack(spacing: 12) {
@@ -286,7 +286,7 @@ struct ArchiveView: View {
                 TableColumn(language.text("Name")) { node in
                     HStack(spacing: 8) {
                         Image(systemName: node.isDirectory ? "folder.fill" : "doc")
-                            .foregroundStyle(node.isDirectory ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(node.isDirectory ? Color.studioAccent : Color.secondary)
                             .frame(width: 18)
                         Text(node.name).lineLimit(1).truncationMode(.middle).help(node.name)
                             .strikethrough(node.id >= archive.directories.count && store.editDraft?.removals.contains(node.id - archive.directories.count) == true)

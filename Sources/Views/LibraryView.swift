@@ -27,10 +27,13 @@ struct LibraryView: View {
                 header(library)
                 Divider()
                 HStack(spacing: 12) {
-                    Picker(language.text("Ansicht"), selection: $showsCovers) {
-                        Label(language.text("Liste"), systemImage: "list.bullet").tag(false)
-                        Label(language.text("Coveransicht"), systemImage: "square.grid.2x2").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().labelStyle(.iconOnly).frame(width: 78)
+                    HStack(spacing: 0) {
+                        viewButton(language.text("Liste"), symbol: "list.bullet", covers: false)
+                        viewButton(language.text("Coveransicht"), symbol: "square.grid.2x2", covers: true)
+                    }
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(language.text("Ansicht"))
                     Text(language.text("\(String(describing: visible.count)) von \(String(describing: library.entries.count)) NUP-Dateien"))
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                     if metadata.loading {
@@ -99,6 +102,20 @@ struct LibraryView: View {
         }
     }
 
+    private func viewButton(_ title: String, symbol: String, covers: Bool) -> some View {
+        let selected = showsCovers == covers
+        return Button { showsCovers = covers } label: {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly)
+                .foregroundStyle(selected ? Color.white : .primary)
+                .frame(width: 39, height: 24)
+                .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(title)
+    }
+
     private func header(_ library: LibrarySnapshot) -> some View {
         HStack(spacing: 12) {
             WorkspaceHeading(title: language.text("NUP-Bibliothek"), symbol: "books.vertical.fill", subtitle: library.folder.path)
@@ -149,8 +166,8 @@ struct LibraryView: View {
                             LibraryCompressionCell(url: entry.url, metadata: metadata, compact: true).frame(height: 28)
                         }
                         .padding(9).frame(maxWidth: .infinity)
-                        .background(Color.accentColor.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+                        .background(Color.studioAccent.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Color.studioAccent : .clear, lineWidth: 2))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

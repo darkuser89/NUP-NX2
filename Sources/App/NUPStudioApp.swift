@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension Color {
+    static let studioAccent = Color("AccentColor")
+}
+
 private struct AppLanguageKey: EnvironmentKey {
     static let defaultValue = AppLanguage.en
 }
@@ -22,6 +26,7 @@ struct NUPStudioApp: App {
         Window("NUP Studio", id: "main") {
             ContentView(store: store, applicationDelegate: appDelegate)
                 .frame(minWidth: 980, minHeight: 680)
+                .tint(.studioAccent)
                 .environment(\.appLanguage, language)
                 .environment(\.locale, language.locale)
                 .task { store.restoreLibraryIfNeeded() }
@@ -70,6 +75,7 @@ struct NUPStudioApp: App {
         }
         Settings {
             AppSettingsView(choice: $languageChoice)
+                .tint(.studioAccent)
                 .environment(\.appLanguage, language)
                 .environment(\.locale, language.locale)
         }

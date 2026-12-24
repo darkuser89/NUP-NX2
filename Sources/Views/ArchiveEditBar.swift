@@ -10,7 +10,7 @@ struct ArchiveEditBar: View {
             let message = error ?? draft.summary.text(in: language)
             HStack(spacing: 12) {
                 Image(systemName: error == nil ? "pencil.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.title3).foregroundStyle(error == nil ? Color.accentColor : Color.orange)
+                    .font(.title3).foregroundStyle(error == nil ? Color.studioAccent : Color.orange)
                 VStack(alignment: .leading, spacing: 3) {
                     if store.section != .archive {
                         Text(draft.archive.url.lastPathComponent).font(.caption.bold()).lineLimit(1).truncationMode(.middle)

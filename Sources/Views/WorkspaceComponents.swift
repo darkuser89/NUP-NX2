@@ -24,7 +24,7 @@ struct WorkspaceSearchField: View {
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
         .overlay {
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(focused ? Color.accentColor : Color.primary.opacity(0.09), lineWidth: focused ? 2 : 1)
+                .strokeBorder(focused ? Color.studioAccent : Color.primary.opacity(0.09), lineWidth: focused ? 2 : 1)
                 .allowsHitTesting(false)
         }
         .frame(minWidth: 165, idealWidth: 245, maxWidth: 290)
