@@ -293,9 +293,7 @@ struct LibraryView: View {
         .contentShape(Rectangle())
     }
 
-    private func coverButton(_ entry: LibraryEntry) -> some View {
-        let selected = selection.contains(entry.url)
-        let item = metadata.items[entry.url]
+    private func coverControl(_ entry: LibraryEntry, item: LibraryItemMetadata?, selected: Bool) -> some View {
         let values: [String?] = [size(entry), item?.compression?.title(in: language), item?.notice, entry.relativePath]
         let details = values.compactMap { $0 }.joined(separator: ", ")
         return Button { selectCover(entry.url, modifiers: NSEvent.modifierFlags) } label: {
@@ -303,21 +301,28 @@ struct LibraryView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(item?.title ?? entry.name)
-        .accessibilityValue(details)
-        .accessibilityAction(named: Text(language.text("Cover …"))) { editCover([entry.url]) }
-        .accessibilityAction(named: Text(language.text("Metadaten prüfen"))) { checkMetadata(selected ? selection : [entry.url]) }
-        .accessibilityAction(named: Text(language.text("Umbenennen …"))) {
-            store.prepareNames(selectedEntries(selected ? selection : [entry.url]))
-        }
-        .accessibilityAction(named: Text(language.text("Konvertieren …"))) { convert(selected ? selection : [entry.url]) }
-        .accessibilityAction(named: Text(language.text("Öffnen"))) { open([entry.url]) }
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
+        .accessibilityLabel(Text(verbatim: item?.title ?? entry.name))
+        .accessibilityValue(Text(verbatim: details))
+    }
+
+    private func coverButton(_ entry: LibraryEntry) -> some View {
+        let selected = selection.contains(entry.url)
+        let item = metadata.items[entry.url]
+        let targets: Set<URL> = selected ? selection : [entry.url]
+        let button = coverControl(entry, item: item, selected: selected)
+            .accessibilityAction(named: Text(language.text("Cover …"))) { editCover([entry.url]) }
+            .accessibilityAction(named: Text(language.text("Metadaten prüfen"))) { checkMetadata(targets) }
+            .accessibilityAction(named: Text(language.text("Umbenennen …"))) { store.prepareNames(selectedEntries(targets)) }
+            .accessibilityAction(named: Text(language.text("Konvertieren …"))) { convert(targets) }
+            .accessibilityAction(named: Text(language.text("Öffnen"))) { open([entry.url]) }
+        let doubleClick = TapGesture(count: 2).onEnded {
             guard NSEvent.modifierFlags.intersection([.command, .shift, .control]).isEmpty else { return }
             open([entry.url])
-        })
-        .contextMenu { actions(selected ? selection : [entry.url]) }
-        .help(item?.notice.map { entry.relativePath + "\n" + $0 } ?? entry.relativePath)
+        }
+        let hint = item?.notice.map { entry.relativePath + "\n" + $0 } ?? entry.relativePath
+        return button.simultaneousGesture(doubleClick)
+            .contextMenu { actions(targets) }
+            .help(hint)
     }
 
     private var coverGrid: some View {
