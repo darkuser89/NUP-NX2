@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var selection = Set<URL>()
     @State private var anchor: URL?
     @State private var visible: [LibraryEntry] = []
+    @State private var viewport = LibraryViewport()
 
     private struct Query: Equatable {
         var snapshot: UUID?
@@ -130,6 +131,8 @@ struct LibraryView: View {
             }
         }
         .disabled(store.busy)
+        // Capture before AppKit can adjust the hidden table or lazy grid.
+        .onReceive(store.$section) { viewport.showLibrary($0 == .library) }
         .onChange(of: showsCovers) { anchor = nil }
         // Only typing restarts the delay. Continuous metadata updates must
         // not postpone the search until the entire library finishes loading.
@@ -250,6 +253,7 @@ struct LibraryView: View {
                     .foregroundStyle(selected ? Color.white : .primary)
                     .tint(selected ? Color.white : .studioAccent)
                     .background(WorkspaceRowHighlight(selected: selected))
+                    .background(LibraryScrollProbe(viewport: viewport))
             }.width(min: 210, ideal: 320)
             TableColumn(language.text("Kompression")) { entry in
                 LibraryCompressionCell(url: entry.url, metadata: metadata)
@@ -327,11 +331,12 @@ struct LibraryView: View {
 
     private var coverGrid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 152, maximum: 210), spacing: 12)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 152, maximum: 210), spacing: 12)], spacing: 0) {
                 ForEach(visible) { entry in
-                    coverButton(entry)
+                    coverButton(entry).padding(.bottom, 14)
                 }
-            }.padding(.horizontal, 16).padding(.bottom, 16)
+            }.padding(.horizontal, 16).padding(.bottom, 2)
+                .background(LibraryScrollProbe(viewport: viewport))
         }.onCommand(#selector(NSResponder.selectAll(_:))) {
             selection = Set(visible.map(\.url))
         }.onKeyPress(.return) {
@@ -390,6 +395,57 @@ struct LibraryView: View {
 
     private func editCover(_ selected: Set<URL>) {
         if selected.count == 1, let url = selected.first { store.requestLibraryCover(url) }
+    }
+}
+
+// The scroll view survives navigation, but macOS can shift its clip origin
+// during a metadata refresh. Restore only the same view on the next layout.
+@MainActor
+private final class LibraryViewport {
+    weak var scroll: NSScrollView?
+    private weak var savedScroll: NSScrollView?
+    private var origin: NSPoint?
+    private var visible = false
+
+    func showLibrary(_ showing: Bool) {
+        guard visible != showing else { return }
+        visible = showing
+        if !showing {
+            savedScroll = scroll
+            origin = scroll?.contentView.bounds.origin
+            return
+        }
+        guard let origin, let savedScroll, savedScroll === scroll else { return }
+        self.origin = nil
+        DispatchQueue.main.async { [weak self, weak savedScroll] in
+            guard let self, self.visible, let savedScroll, self.scroll === savedScroll else { return }
+            savedScroll.window?.contentView?.layoutSubtreeIfNeeded()
+            let clip = savedScroll.contentView
+            var bounds = clip.bounds
+            guard bounds.origin != origin else { return }
+            bounds.origin = origin
+            clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+            savedScroll.reflectScrolledClipView(clip)
+        }
+    }
+}
+
+private struct LibraryScrollProbe: NSViewRepresentable {
+    let viewport: LibraryViewport
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {
+        view.viewport = viewport
+        if let scroll = view.enclosingScrollView { viewport.scroll = scroll }
+    }
+
+    final class Probe: NSView {
+        weak var viewport: LibraryViewport?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let scroll = enclosingScrollView, window != nil { viewport?.scroll = scroll }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

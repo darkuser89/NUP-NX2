@@ -154,12 +154,16 @@ extension NUPCoreTests {
             try await finishLibraryJob(store)
             XCTAssertEqual(store.section, .archive)
             host.layoutSubtreeIfNeeded()
+            // Reproduce a relayout that moves the hidden clip by one grid gap
+            // even on macOS releases where the native offset normally survives.
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: offset - 14))
+            scroll.reflectScrolledClipView(scroll.contentView)
             store.section = .library
             try await Task.sleep(for: .milliseconds(100))
             host.layoutSubtreeIfNeeded()
             let restored = try XCTUnwrap(scrollView(in: host))
             XCTAssertTrue(scroll === restored)
-            XCTAssertEqual(restored.contentView.bounds.minY, offset, accuracy: 2)
+            XCTAssertEqual(restored.contentView.bounds.minY, offset, accuracy: 2, "covers = \(covers)")
             if let table { XCTAssertEqual(table.selectedRow, 42) }
         }
     }
