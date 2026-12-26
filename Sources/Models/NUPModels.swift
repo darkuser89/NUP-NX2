@@ -74,6 +74,8 @@ struct PackOptions: Sendable {
     var icon: Data? = nil
     var localizedTitles: [String: String] = [:]
     var localizedIcons: [String: Data] = [:]
+    // A reviewed form is authoritative, including fields the user cleared.
+    var reviewedSources: [URL: FileRevision]?
 }
 
 struct MetadataEdit: Sendable {

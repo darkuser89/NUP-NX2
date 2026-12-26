@@ -16,6 +16,9 @@ struct NUPArchive: Sendable {
     let revision: FileRevision
     let hasCanonicalUUID: Bool
     let hasCanonicalLayout: Bool
+    // Unlike legacy streaming containers, appended package tables retain
+    // the original, aligned start of the payload area.
+    var hasAppendedPackageTOC: Bool { !hasCanonicalLayout && blobOffset < fileSize }
     private(set) var permitsEditing = false
     private(set) var orderRepairs: [Int] = []
     let romfsRepairs: [ArchiveROMFSRepair]
@@ -58,20 +61,27 @@ struct NUPArchive: Sendable {
         // Some streaming LZ4B producers append the TOC, leave blob_offset at
         // EOF and retain the original uncompressed container size. Accept only
         // this bounded layout for reading; never use it for normal editing.
-        let trailingTOC = validation != .strict && repairLayout == nil && headerSize == 128 &&
-            tocOffset > headerSize && tocOffset % 16 == 0 && tocOffset + tocSize == fileSize &&
-            blobOffset == fileSize && declaredSize >= fileSize
+        let atEnd = validation != .strict && repairLayout == nil && headerSize == 128 &&
+            tocOffset > headerSize && tocOffset % 16 == 0 && tocOffset + tocSize == fileSize
+        let appended = atEnd && declaredSize == fileSize && blobOffset < tocOffset &&
+            blobOffset >= 128 + 112 && blobOffset % 16 == 0 && tocSize >= 112
+        let trailingTOC = appended || (atEnd && blobOffset == fileSize && declaredSize >= fileSize)
         hasCanonicalLayout = !trailingTOC
         try require(declaredSize == fileSize || trailingTOC, L10n.text("Containergröße stimmt nicht mit der Datei überein."))
         try require(tocOffset == headerSize || trailingTOC, L10n.text("Ungültiger TOC-Offset."))
         try require(trailingTOC || (blobOffset % 16 == 0 && blobOffset >= tocOffset + tocSize && blobOffset <= fileSize),
                     L10n.text("Ungültiger Blob-Bereich."))
         let dataLimit = trailingTOC ? tocOffset : fileSize
+        let fileStart = trailingTOC && !appended ? headerSize : blobOffset
+        let metadataStart = trailingTOC ? fileStart : tocOffset + tocSize
         try context.check()
         toc = try repairLayout?.toc ?? readRange(input, offset: tocOffset, count: integer(tocSize))
         try require(UInt64(toc.count) == tocSize, L10n.text("TOC-Größe stimmt nicht überein."))
         try require(try toc.sha256 == header.bytes(24, 32), L10n.text("TOC-SHA-256 stimmt nicht überein."))
         try require(try toc.bytes(0, 4) == Data([84, 79, 67, 1]), L10n.text("Ungültiges Inhaltsverzeichnis."))
+        if appended {
+            try Self.validatePreviousTOC(readRange(input, offset: 128, count: 112), blob: blobOffset, active: toc)
+        }
         let packageCount = try integer(toc.uint(4, 4))
         try require(try packageCount >= 1 && UInt64(packageCount) == header.uint(72, 4), L10n.text("Ungültige Paketanzahl."))
         let dirCount = try integer(toc.uint(8, 8))
@@ -88,7 +98,7 @@ struct NUPArchive: Sendable {
                     (poolOffset - nodesEnd) % 4 == 0, L10n.text("Ungültiger Stringpool oder Kindknotenbereich."))
         try require(try toc.uint(40, 8) == 0, L10n.text("Reserviertes TOC-Feld ist nicht null."))
         let pool = try toc.bytes(poolOffset, poolSize)
-        let table = toc
+        let table = try appended ? Self.normalizedDLCFields(toc) : toc
         func name(at position: Int) throws -> String {
             let offset = try integer(table.uint(position, 4))
             let length = try integer(table.uint(position + 4, 4))
@@ -131,7 +141,7 @@ struct NUPArchive: Sendable {
             if package.metaSize > 0 {
                 // SPEC §3.1/§5 gives metadata an absolute offset, independently
                 // of the file-extents blob. It may occupy the post-TOC gap.
-                try require(package.metaOffset >= (trailingTOC ? headerSize : tocOffset + tocSize), L10n.text("Metadaten überlappen den Header oder die TOC."))
+                try require(package.metaOffset >= metadataStart, L10n.text("Metadaten überlappen den Header oder die TOC."))
                 try bounded(package.metaOffset, UInt64(package.metaSize), by: dataLimit)
                 package.metadata = try MetadataCodec.parse(readRange(input, offset: package.metaOffset, count: package.metaSize))
             } else {
@@ -156,7 +166,7 @@ struct NUPArchive: Sendable {
                 usedSlots[slot] = true
             }
             usedSlotCount += count
-            try require(try toc.uint(position + 16, 8) == 0, L10n.text("Reserviertes Verzeichnisfeld ist nicht null."))
+            try require(try table.uint(position + 16, 8) == 0, L10n.text("Reserviertes Verzeichnisfeld ist nicht null."))
             parsedDirectories.append(NUPDirectory(name: try name(at: position), children: Array(children[first..<(first + count)])))
             position += 24
         }
@@ -180,7 +190,7 @@ struct NUPArchive: Sendable {
             if file.size == 0 {
                 try require(file.offset == 0 && file.storedSize == 0 && file.codec == 0, L10n.text("Ungültige leere Datei."))
             } else {
-                try require(file.offset >= (trailingTOC ? headerSize : blobOffset) && file.offset % 16 == 0 && file.storedSize > 0,
+                try require(file.offset >= fileStart && file.offset % 16 == 0 && file.storedSize > 0,
                             L10n.text("Ungültiger Dateibereich."))
                 try bounded(file.offset, file.storedSize, by: dataLimit)
             }
@@ -206,6 +216,57 @@ struct NUPArchive: Sendable {
         if validation == .strict {
             try require(hasCanonicalUUID, L10n.text("Paket-UUID stimmt nicht überein."))
         }
+    }
+
+    /// A second TOC is only accepted when the old table accounts for exactly
+    /// the space before the payloads and belongs to the same base game.
+    /// Only the header-selected, hash-checked table supplies offsets and names.
+    static func validatePreviousTOC(_ front: Data, blob: UInt64, active: Data) throws {
+        try require(front.count == 112 && active.count >= 112, L10n.text("Ungültiger TOC-Offset."))
+        let packages = try front.uint(4, 4), dirs = try front.uint(8, 8), files = try front.uint(16, 8)
+        let pool = try front.uint(24, 8), length = try front.uint(32, 8)
+        let limit = UInt64(active.count)
+        try require(try front.bytes(0, 4) == Data([84, 79, 67, 1]) && front.isZero(40, 8) &&
+                    packages > 0 && packages < active.uint(4, 4) && packages <= limit / 64 &&
+                    dirs >= packages && dirs <= limit / 24 && files <= limit / 80 &&
+                    pool <= limit && length <= limit - pool && aligned(128 + pool + length) == blob &&
+                    front.uint(48, 8) == active.uint(48, 8) && front[72] == 0 && active[72] == 0,
+                    L10n.text("Ungültiger TOC-Offset."))
+        let nodes = 48 + packages * 64 + dirs * 24 + files * 80
+        try require(pool >= nodes && (pool - nodes) / 4 == dirs + files - packages && (pool - nodes) % 4 == 0,
+                    L10n.text("Ungültiger Kindknotenbereich."))
+    }
+
+    /// Some appended DLC tables store parent IDs in the reserved slot of
+    /// an empty root/romfs pair. Cross-check both directions before clearing.
+    /// The journal calls this on untrusted bytes as well as the normal reader.
+    static func normalizedDLCFields(_ data: Data) throws -> Data {
+        let pc = try integer(data.uint(4, 4)), dc = try integer(data.uint(8, 8)), fc = try integer(data.uint(16, 8))
+        let pool = try integer(data.uint(24, 8)), size = try integer(data.uint(32, 8))
+        try require(pc > 1 && pc <= data.count / 64 && dc <= data.count / 24 && fc <= data.count / 80 &&
+                    pool <= data.count && size <= data.count - pool, L10n.text("Knotenanzahl außerhalb des Inhaltsverzeichnisses."))
+        let dirs = 48 + pc * 64, children = dirs + dc * 24 + fc * 80
+        try require(children <= pool, L10n.text("Ungültiger Kindknotenbereich."))
+        var result = data
+        for index in 1..<pc {
+            let at = 48 + index * 64
+            guard data[at + 24] == 2 else { continue }
+            let root = try integer(data.uint(at + 8, 4)), rom = try integer(data.uint(at + 16, 4))
+            guard root < dc, rom < dc else { continue }
+            let r = dirs + 24 * root, child = dirs + 24 * rom
+            let parent = try data.uint(r + 16, 8), back = try data.uint(child + 16, 8)
+            if parent == 0 && back == 0 { continue }
+            let slot = try integer(data.uint(r + 8, 4)), name = try integer(data.uint(child, 4))
+            try require(try parent == UInt64(UInt32.max) && back == UInt64(root) && root != rom &&
+                        data.uint(at + 12, 4) == UInt32.max && data.uint(r + 4, 4) == 0 &&
+                        data.uint(r + 12, 4) == 1 && slot < (pool - children) / 4 &&
+                        data.uint(children + 4 * slot, 4) == UInt64(rom) && data.uint(child + 12, 4) == 0 &&
+                        data.uint(child + 4, 4) == 5 && name + 5 <= size && data.bytes(pool + name, 5) == Data("romfs".utf8),
+                        L10n.text("Reserviertes Verzeichnisfeld ist nicht null."))
+            result.put(0, at: r + 16, width: 8)
+            result.put(0, at: child + 16, width: 8)
+        }
+        return result
     }
 
     private mutating func validateGraph(context: JobContext, validation: ArchiveValidation) throws {
@@ -293,7 +354,7 @@ struct NUPArchive: Sendable {
 
     /// Patch only existing child slots. Preserve padding, pool spellings and all offsets.
     func orderedTOC(context: JobContext) throws -> Data {
-        var result = toc
+        var result = try hasAppendedPackageTOC ? Self.normalizedDLCFields(toc) : toc
         let directoryStart = 48 + packages.count * 64
         let childStart = directoryStart + directories.count * 24 + files.count * 80
         for id in orderRepairs {

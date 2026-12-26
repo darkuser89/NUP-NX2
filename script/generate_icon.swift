@@ -177,7 +177,92 @@ private func drawIcon(pixels: Int) {
     NSGraphicsContext.restoreGraphicsState()
 }
 
-private func render(pixels: Int) -> Data {
+// A separate document icon. At Finder list sizes keep only the silhouette,
+// contrasting label and a compact mark instead of shrinking the fine print.
+private func drawCartridge(pixels: Int) {
+    let tiny = pixels <= 32
+    let shell = rounded(183, 41, 658, 948, 86)
+    shadow(shell, color(0x150006, 0.42), drop: 13, blur: 18)
+    shade(shell, [0xff7e7c, 0xe11a22, 0xb5000c, 0x820006], angle: -75)
+    shade(rounded(188, 50, 648, 934, 81), [0xff454a, 0xf0232d, 0xdf0918, 0xc60b18], angle: -73)
+    outline(rounded(191, 54, 642, 926, 79), color(0xffffff, 0.24), 2)
+    if !tiny {
+        shade(rounded(410, 879, 204, 67, 10), [0x92000a, 0xcc000c])
+        outline(rounded(410, 879, 204, 67, 10), color(0x720006, 0.48), 2)
+    }
+    let frame = rounded(222, 147, 580, 777, 33)
+    shade(frame, [0xac0008, 0x8c0004, 0xff6266])
+    let label = rounded(229, 155, 566, 761, 26)
+    NSGraphicsContext.saveGraphicsState()
+    label.addClip()
+    shade(label, [0xff1122, 0xe60013, 0xc6000a], angle: -67)
+    let paper = rounded(226, 247, 572, 477, 0)
+    shade(paper, [0xf5f6f8, 0xffffff, 0xe8eaef], angle: -66)
+    if !tiny {
+        NSGraphicsContext.saveGraphicsState()
+        paper.addClip()
+        for x in stride(from: -220, to: 830, by: 24) {
+            let stroke = Path()
+            stroke.move(to: Point(x: x, y: 240))
+            stroke.line(to: Point(x: x + 500, y: 740))
+            outline(stroke, color(0x8893a5, 0.085), 6)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+    // Split controller emblem with the generation numeral.
+    let emblem = rounded(378, 754, 126, 128, 40)
+    NSGraphicsContext.saveGraphicsState()
+    rounded(375, 750, 59, 140, 0).addClip()
+    outline(rounded(385, 761, 112, 114, 33), .white, 14)
+    NSGraphicsContext.restoreGraphicsState()
+    NSColor.white.setFill()
+    rounded(423, 754, 12, 128, 0).fill()
+    circle(406, 843, 11).fill()
+    NSGraphicsContext.saveGraphicsState()
+    rounded(448, 750, 60, 140, 0).addClip()
+    emblem.fill()
+    color(0xe60013).setFill()
+    circle(476, 796, 13).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    func text(_ value: String, y: CGFloat, size: CGFloat, ink: NSColor) {
+        let font = NSFont.systemFont(ofSize: size, weight: .black)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        let width = (value as NSString).size(withAttributes: attributes).width
+        (value as NSString).draw(at: Point(x: 512 - width / 2 + (value == "2" ? 77 : 0),
+                                         y: y - font.capHeight / 2 + font.descender), withAttributes: attributes)
+    }
+    text("2", y: 818, size: 178, ink: .white)
+    if pixels <= 16 {
+        let context = NSGraphicsContext.current!.cgContext
+        context.saveGState()
+        context.translateBy(x: 512, y: 490)
+        context.scaleBy(x: 1.68, y: 1.68)
+        context.translateBy(x: -512, y: -512)
+        context.setBlendMode(.difference)
+        mark(pixels: 16, in: context)
+        context.restoreGState()
+    } else {
+        text("NUP", y: 485, size: 222, ink: color(0x14171f))
+    }
+    shade(rounded(226, 148, 572, 100, 0), [0x1f2028, 0x090a0f])
+    if pixels >= 64 {
+        for i in 0..<37 {
+            color(0xc4c6ce, i % 3 == 0 ? 0.95 : 0.76).setFill()
+            rounded(266 + CGFloat(i) * 13.5, 184, [4, 8, 3, 6, 7][i % 5], 36, 1).fill()
+        }
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    outline(label, color(0x220007, 0.27), 3)
+    let arrow = Path()
+    arrow.move(to: Point(x: 450, y: 121))
+    arrow.line(to: Point(x: 574, y: 121))
+    arrow.line(to: Point(x: 512, y: 73))
+    arrow.close()
+    shade(arrow, [0x98050c, 0xbe0610])
+    outline(arrow, color(0xff7272, 0.48), 2)
+}
+
+private func render(pixels: Int, document: Bool = false) -> Data {
     // Supersample the smallest assets and keep the output in sRGB.
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
     func canvas(_ side: Int) -> CGContext {
@@ -187,7 +272,7 @@ private func render(pixels: Int) -> Data {
     let context = canvas(1024)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-    drawIcon(pixels: pixels)
+    if document { drawCartridge(pixels: pixels) } else { drawIcon(pixels: pixels) }
     NSGraphicsContext.restoreGraphicsState()
     let result = canvas(pixels)
     result.interpolationQuality = .high
@@ -196,15 +281,33 @@ private func render(pixels: Int) -> Data {
 }
 
 let project = URL(fileURLWithPath: CommandLine.arguments[1])
-let directory = project.appendingPathComponent("Assets.xcassets/AppIcon.appiconset")
-try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-var entries: [[String: String]] = []
-for points in [16, 32, 128, 256, 512] {
-    for scale in [1, 2] {
-        let name = "icon-\(points)-\(scale)x.png"
-        try render(pixels: points * scale).write(to: directory.appendingPathComponent(name), options: .atomic)
-        entries.append(["idiom": "mac", "size": "\(points)x\(points)", "scale": "\(scale)x", "filename": name])
+if CommandLine.arguments.contains("--document") {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".iconset")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for points in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let name = "icon_\(points)x\(points)" + (scale == 2 ? "@2x" : "") + ".png"
+            try render(pixels: points * scale, document: true).write(to: folder.appendingPathComponent(name))
+        }
     }
+    let iconutil = Process()
+    iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+    iconutil.arguments = ["-c", "icns", folder.path, "-o", project.appendingPathComponent("Sources/Support/NUPDocument.icns").path]
+    try iconutil.run()
+    iconutil.waitUntilExit()
+    if iconutil.terminationStatus != 0 { throw CocoaError(.fileWriteUnknown) }
+} else {
+    let directory = project.appendingPathComponent("Assets.xcassets/AppIcon.appiconset")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var entries: [[String: String]] = []
+    for points in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let name = "icon-\(points)-\(scale)x.png"
+            try render(pixels: points * scale).write(to: directory.appendingPathComponent(name), options: .atomic)
+            entries.append(["idiom": "mac", "size": "\(points)x\(points)", "scale": "\(scale)x", "filename": name])
+        }
+    }
+    let json: [String: Any] = ["images": entries, "info": ["author": "xcode", "version": 1]]
+    try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("Contents.json"))
 }
-let json: [String: Any] = ["images": entries, "info": ["author": "xcode", "version": 1]]
-try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("Contents.json"))

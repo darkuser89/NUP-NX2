@@ -4,7 +4,8 @@ import Darwin
 
 struct NUPError: LocalizedError, Sendable {
     let message: String
-    init(_ message: String) { self.message = message }
+    let systemCode: Int32?
+    init(_ message: String, systemCode: Int32? = nil) { self.message = message; self.systemCode = systemCode }
     var errorDescription: String? { message }
 }
 
@@ -101,17 +102,22 @@ func regularFile(_ url: URL, writable: Bool = false) throws -> FileHandle {
         if writable && (code == EACCES || code == EPERM || code == EROFS) {
             throw NUPError(L10n.text("Kein Schreibzugriff auf „\(url.lastPathComponent)“. Prüfe im Finder unter „Informationen“ den Schreibschutz und die Zugriffsrechte. Öffne die Datei danach erneut."))
         }
-        throw NUPError(L10n.text("Datei kann nicht sicher geöffnet werden: \(String(describing: url.lastPathComponent))"))
+        throw NUPError(L10n.text("Datei kann nicht sicher geöffnet werden: \(String(describing: url.lastPathComponent))"), systemCode: code)
     }
     var info = stat()
-    guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+    guard fstat(descriptor, &info) == 0 else {
+        let code = errno
+        Darwin.close(descriptor)
+        throw NUPError(L10n.text("Dateistand konnte nicht gelesen werden."), systemCode: code)
+    }
+    guard (info.st_mode & S_IFMT) == S_IFREG else {
         Darwin.close(descriptor)
         throw NUPError(L10n.text("Nur reguläre Dateien werden unterstützt: \(String(describing: url.lastPathComponent))"))
     }
     return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
 }
 
-struct FileRevision: Equatable, Sendable {
+struct FileRevision: Equatable, Sendable, Codable {
     let device: dev_t
     let inode: ino_t
     let size: off_t
@@ -142,28 +148,42 @@ struct FileRevision: Equatable, Sendable {
     }
     init(handle: FileHandle) throws {
         var info = stat()
-        try require(fstat(handle.fileDescriptor, &info) == 0, L10n.text("Dateistand konnte nicht gelesen werden."))
+        guard fstat(handle.fileDescriptor, &info) == 0 else {
+            let code = errno
+            throw NUPError(L10n.text("Dateistand konnte nicht gelesen werden."), systemCode: code)
+        }
+        self.init(info)
+    }
+    init(at url: URL) throws {
+        var info = stat()
+        let available = url.isFileURL && lstat(url.path, &info) == 0
+        guard available, (info.st_mode & S_IFMT) == S_IFREG else {
+            let code = available || !url.isFileURL ? nil : errno
+            throw NUPError(L10n.text("Die Originaldatei ist nicht mehr verfügbar oder wurde ersetzt. Bitte erneut öffnen."), systemCode: code)
+        }
         self.init(info)
     }
     func requireCurrent(at url: URL) throws {
-        var info = stat()
-        try require(lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG,
-                    L10n.text("Die Originaldatei ist nicht mehr verfügbar oder wurde ersetzt. Bitte erneut öffnen."))
-        try require(FileRevision(info) == self,
+        try require(try FileRevision(at: url) == self,
                     L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst."))
     }
 }
 
 /// Fail early, including for dangling links. Publication still needs an atomic
 /// no-replace operation because the destination can appear while writing.
-func requireNewDestination(_ destination: URL) throws {
+func destinationExists(_ destination: URL) throws -> Bool {
     try require(destination.isFileURL, L10n.text("Nur lokale Dateien werden unterstützt."))
     var info = stat()
-    if lstat(destination.path, &info) == 0 {
-        throw NUPError(L10n.text("„\(destination.lastPathComponent)“ existiert bereits. Bitte einen anderen Namen wählen."))
-    }
+    if lstat(destination.path, &info) == 0 { return true }
     let code = errno
     guard code == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+    return false
+}
+
+func requireNewDestination(_ destination: URL) throws {
+    if try destinationExists(destination) {
+        throw NUPError(L10n.text("„\(destination.lastPathComponent)“ existiert bereits. Bitte einen anderen Namen wählen."))
+    }
 }
 
 func publishFile(_ temporary: URL, to destination: URL,
@@ -187,17 +207,65 @@ func publishDirectory(_ temporary: URL, to destination: URL) throws {
 }
 
 final class JobContext: @unchecked Sendable {
-    private let lock = NSLock()
+    let workers: ZstandardWorkers
+    let meter: TransferMeter?
+    let followingBytes: Double?
+    let requiresReadback: Bool
+    let followingReadbackBytes: Double
+    let capacity: OutputSpace.Capacity
+    private let lock = NSCondition()
+    private var paused = false
     private var cancelled = false
+    private let parent: JobContext?
     private var lastUpdate = Date.distantPast
     private let callback: @Sendable (Double, AppMessage) -> Void
 
-    init(progress: @escaping @Sendable (Double, AppMessage) -> Void = { _, _ in }) { callback = progress }
-    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    init(parent: JobContext? = nil, followingBytes: Double? = nil,
+         requiresReadback: Bool = false, followingReadbackBytes: Double = 0,
+         workers: ZstandardWorkers? = nil, meter: TransferMeter? = nil,
+         capacity: OutputSpace.Capacity = OutputSpace.available,
+         progress: @escaping @Sendable (Double, AppMessage) -> Void = { _, _ in }) {
+        self.parent = parent
+        self.followingBytes = followingBytes
+        self.requiresReadback = requiresReadback
+        self.followingReadbackBytes = followingReadbackBytes
+        self.workers = parent?.workers ?? workers ?? ZstandardWorkers()
+        self.meter = parent?.meter ?? meter
+        self.capacity = parent?.capacity ?? capacity
+        callback = progress
+    }
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.broadcast()
+        lock.unlock()
+    }
+
+    func setPaused(_ value: Bool) {
+        lock.lock()
+        paused = value
+        meter?.setPaused(value)
+        if !value { lock.broadcast() }
+        lock.unlock()
+    }
+
     func check() throws {
-        lock.lock(); let value = cancelled; lock.unlock()
+        try parent?.check()
+        lock.lock()
+        while paused && !cancelled { lock.wait() }
+        let value = cancelled
+        lock.unlock()
         if value { throw CancellationError() }
     }
+    func waitForRetry(_ delay: TimeInterval) throws {
+        if let parent { return try parent.waitForRetry(delay) }
+        let deadline = Date(timeIntervalSinceNow: delay)
+        lock.lock()
+        while !cancelled && deadline.timeIntervalSinceNow > 0 { _ = lock.wait(until: deadline) }
+        lock.unlock()
+        try check()
+    }
+
     func report(_ fraction: Double, _ message: @autoclosure () -> AppMessage, force: Bool = false) throws {
         try check()
         lock.lock()

@@ -22,6 +22,10 @@ enum WorkspaceSection: String, CaseIterable, Identifiable {
     }
 }
 
+enum JobOutcome: Sendable {
+    case idle, success, warning, failed, cancelled
+}
+
 struct JobResult: Sendable {
     var message: AppMessage
     var archive: NUPArchive? = nil
@@ -31,9 +35,36 @@ struct JobResult: Sendable {
     var repairReport: ArchiveRepairReport? = nil
     var repaired = false
     var converted = false
+    var conversionReport: ConversionReport?
+    var namingPlan: LibraryNaming.Plan?
+    var namingReport: LibraryNaming.Report?
+    var metadataResult: LibraryMetadataBatch.Result?
     var editDraft: ArchiveEditDraft? = nil
     var preferLibrary = false
     var levelEstimate: (snapshot: UUID, result: ZstandardLevelEstimate)?
+
+    var outcome: JobOutcome {
+        if let report = namingReport {
+            if report.cancelled { return .cancelled }
+            if report.changes.count < report.rows.count { return report.changes.isEmpty ? .failed : .warning }
+        }
+        if let batch = metadataResult?.batch {
+            if batch.cancelled { return .cancelled }
+            if batch.items.allSatisfy({ $0.state == .failed }) { return .failed }
+            if batch.issues > 0 || batch.readyCount > 0 { return .warning }
+        }
+        if let report = conversionReport {
+            if report.cancelled { return .cancelled }
+            if report.errorCount > 0 {
+                return report.items.contains { $0.output != nil } ? .warning : .failed
+            }
+        }
+        if let report = repairReport {
+            if report.originalError != nil || !report.blockers.isEmpty || (report.fileCheck?.failed ?? 0) > 0 { return .failed }
+            if report.canRepair || !report.warnings.isEmpty { return .warning }
+        }
+        return .success
+    }
 }
 
 @MainActor
@@ -52,9 +83,21 @@ final class WorkspaceStore: ObservableObject {
     let libraryMetadata: LibraryMetadataStore
     @Published var libraryCoverDraft: LibraryCoverDraft?
     @Published var libraryCoverError: String?
+    @Published var namingPlan: LibraryNaming.Plan?
+    @Published var namingReport: LibraryNaming.Report?
+    @Published var metadataBatch: LibraryMetadataBatch?
     @Published var repairReport: ArchiveRepairReport?
     @Published var repairError: String?
-    @Published var showingConversion = false
+    @Published var showingConversion = false {
+        didSet {
+            if !showingConversion { batchEntries = []; batchReport = nil; resumedBatch = nil }
+        }
+    }
+    let batchJournal: BatchJournal
+    @Published var pendingBatch: SavedBatch?
+    var resumedBatch: SavedBatch?
+    @Published var batchEntries: [LibraryEntry] = []
+    @Published private(set) var batchReport: ConversionReport?
     @Published var conversionError: String?
     @Published var fileSelection: ArchiveFileSelection?
     @Published var lastInspection: ArchiveRepairReport?
@@ -63,14 +106,21 @@ final class WorkspaceStore: ObservableObject {
     @Published var packageIndex = 0
     let profile = MetadataProfile.specification
     @Published var busy = false
+    @Published private(set) var paused = false
     @Published var fraction = 0.0
-    @Published var status: AppMessage = .localized("Bereit")
+    @Published private(set) var outcome: JobOutcome = .idle
+    @Published var status: AppMessage = .localized("Bereit") {
+        didSet { if !busy { outcome = .idle } }
+    }
     @Published var error: String?
     @Published var lastOutput: URL?
     @Published var recent: [String]
     @Published var sourceFolder: URL?
     @Published var options = PackOptions()
     @Published var packLanguages: [LocalizedEntry] = []
+    @Published private(set) var readingDumpMetadata = false
+    @Published private(set) var dumpMetadataNotice: AppMessage?
+    private var dumpRead: JobContext?
     @Published var activity: [AppMessage] = []
     weak var workspaceWindow: NSWindow?
     var context: JobContext?
@@ -80,12 +130,30 @@ final class WorkspaceStore: ObservableObject {
     private var restoringLibrary = false
     private var pendingOpenURL: URL?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, batchJournal: BatchJournal = .shared) {
+        self.batchJournal = batchJournal
+        pendingBatch = batchJournal.load()
         self.defaults = defaults
         libraryMetadata = LibraryMetadataStore(defaults: defaults)
         recent = defaults.stringArray(forKey: "recentNUPFiles") ?? []
         if let path = defaults.string(forKey: "libraryFolderPath"), path.hasPrefix("/"), !path.contains("\0") {
             rememberedLibraryFolder = URL(fileURLWithPath: path, isDirectory: true)
+        }
+    }
+
+    func recoverIncompleteOutputs(using recovery: OutputRecovery = .shared) async {
+        let removed = await Task.detached(priority: .utility) { recovery.recover() }.value
+        guard !removed.isEmpty else { return }
+        let message = AppMessage.localized("Unvollständige Ausgaben entfernt: \(String(removed.count))")
+        activity = Array(([message] + activity).prefix(20))
+        if !busy { status = message }
+        // A share can reconnect after the library has already been displayed.
+        if let library {
+            let paths = Set(removed.map(\.path))
+            let remaining = library.entries.filter { !paths.contains($0.url.path) }
+            if remaining.count != library.entries.count {
+                self.library = LibrarySnapshot(folder: library.folder, entries: remaining, warnings: library.warnings)
+            }
         }
     }
 
@@ -101,7 +169,7 @@ final class WorkspaceStore: ObservableObject {
         open(url)
     }
 
-    var canReceiveFiles: Bool { pendingNavigation == nil && repairReport == nil && !showingConversion && (!busy || restoringLibrary) }
+    var canReceiveFiles: Bool { pendingNavigation == nil && repairReport == nil && metadataBatch == nil && namingPlan == nil && !showingConversion && (!busy || restoringLibrary) }
 
     @discardableResult
     func receiveFileURLs(_ urls: [URL]) -> Bool {
@@ -109,8 +177,7 @@ final class WorkspaceStore: ObservableObject {
         do {
             let url = try FileDropReader.validate(urls)
             if !busy && section == .pack && DumpDiscovery.isDirectory(url) {
-                sourceFolder = url
-                status = .localized("Dump-Quellordner ausgewählt: \(String(describing: url.lastPathComponent))")
+                selectDump(url)
             } else {
                 open(url)
             }
@@ -127,14 +194,14 @@ final class WorkspaceStore: ObservableObject {
     func receiveExternalFileURLs(_ urls: [URL]) -> Bool {
         do {
             let url = try FileDropReader.validate(urls)
-            if libraryCoverDraft != nil || repairReport != nil || pendingNavigation != nil || showingConversion {
+            if libraryCoverDraft != nil || repairReport != nil || metadataBatch != nil || namingPlan != nil || pendingNavigation != nil || showingConversion {
                 pendingOpenURL = url
             } else { open(url) }
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
     func drainPendingOpenIfPossible() {
-        guard !busy, libraryCoverDraft == nil, repairReport == nil, pendingNavigation == nil, !showingConversion,
+        guard !busy, libraryCoverDraft == nil, repairReport == nil, metadataBatch == nil, namingPlan == nil, pendingNavigation == nil, !showingConversion,
               let url = pendingOpenURL else { return }
         pendingOpenURL = nil
         open(url)
@@ -155,7 +222,7 @@ final class WorkspaceStore: ObservableObject {
 
     func open(_ url: URL) {
         // An explicit Finder open takes precedence over the automatic startup scan.
-        if busy {
+        if busy || metadataBatch != nil || namingPlan != nil {
             pendingOpenURL = url
             if restoringLibrary { context?.cancel() }
             return
@@ -166,19 +233,25 @@ final class WorkspaceStore: ObservableObject {
         perform(.localized("Container öffnen")) { context in
             do {
                 let archive = try NUPArchive(url: url, context: context, validation: .browsing)
-                if !archive.hasCanonicalLayout {
+                if !archive.hasCanonicalLayout && !archive.hasAppendedPackageTOC {
                     return JobResult(message: .localized("Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden."), archive: archive)
                 }
                 var current = archive
-                let structuralRepair = !archive.orderRepairs.isEmpty || !archive.hasCanonicalUUID
+                let structuralRepair = archive.hasAppendedPackageTOC || !archive.orderRepairs.isEmpty || !archive.hasCanonicalUUID
                 do {
                     if structuralRepair {
                         current = try ArchiveRepair.correctOnOpen(archive, context: context)
                     }
                     let updated = try ArchiveRepair.correctTitleIDsOnOpen(current, context: context)
+                    if let report = try ArchiveDiagnosis.metadataOnOpen(updated, context: context) {
+                        return JobResult(message: .localized("Metadaten geprüft · Vorschau verfügbar."),
+                                         archive: updated, repairReport: report)
+                    }
                     let message: AppMessage
                     if updated.toc != current.toc {
                         message = .localized("Titel-ID anhand von main.npdm automatisch korrigiert · UUID aktualisiert.")
+                    } else if archive.hasAppendedPackageTOC {
+                        message = .localized("Containeraufbau repariert · Bearbeitung freigeschaltet. Vorhandene Spieldaten erhalten.")
                     } else if !structuralRepair {
                         message = .localized("\(String(describing: archive.packages.count)) Pakete · Struktur und TOC-Hash geprüft")
                     } else if archive.orderRepairs.isEmpty {
@@ -218,7 +291,7 @@ final class WorkspaceStore: ObservableObject {
         diagnose(url)
     }
     func diagnose(_ url: URL, uuidOnly: Bool = false) {
-        guard !busy else { return }
+        guard !busy, metadataBatch == nil, namingPlan == nil else { return }
         if deferNavigation(uuidOnly ? .diagnoseUUID(url) : .diagnose(url)) { return }
         repairError = nil
         perform(.localized("NUP diagnostizieren")) { context in
@@ -235,6 +308,10 @@ final class WorkspaceStore: ObservableObject {
         repairError = nil
         perform(.localized("NUP direkt reparieren"), reportFailure: { [weak self] in self?.repairError = $0 }) { context in
             let archive = try ArchiveRepair.apply(report, selection: selection, context: context)
+            if !report.metadataRepairs.isEmpty {
+                return JobResult(message: .localized("Metadaten repariert und geprüft · Spieldaten unverändert."),
+                                 archive: archive, repaired: true)
+            }
             if report.repairsOrder {
                 return JobResult(message: .localized("Sortierung korrigiert und UUID geprüft · Bearbeitung möglich."),
                                  archive: archive, reveal: archive.url, repaired: true)
@@ -263,7 +340,7 @@ final class WorkspaceStore: ObservableObject {
         scanLibrary(folder)
     }
     func scanLibrary(_ url: URL, restoring: Bool = false) {
-        guard !busy else { return }
+        guard !busy, metadataBatch == nil, namingPlan == nil else { return }
         // load(_:) cancels the previous catalog only once a new scan succeeds.
         restoringLibrary = restoring
         libraryUnavailableMessage = nil
@@ -282,9 +359,98 @@ final class WorkspaceStore: ObservableObject {
     }
     func chooseSource() {
         Task {
-            if let url = await FilePanels.folder(title: L10n.text("Dump-Quellordner auswählen")) { sourceFolder = url }
+            if let url = await FilePanels.folder(title: L10n.text("Dump-Quellordner auswählen")) { selectDump(url) }
         }
     }
+
+    func prepareNames(_ entries: [LibraryEntry]) {
+        guard !busy, !entries.isEmpty, let library, namingPlan == nil, metadataBatch == nil,
+              !showingConversion, pendingNavigation == nil, libraryCoverDraft == nil, repairReport == nil else { return }
+        let protected = Set((pendingBatch?.items.flatMap { [$0.source, $0.destination] } ?? []) +
+                            [archive?.url].compactMap { $0 })
+        namingReport = nil
+        perform(.localized("Dateinamen vorbereiten")) { context in
+            let plan = try LibraryNaming.prepare(entries, catalog: library, protected: protected, context: context)
+            return JobResult(message: .localized("Vorschau der Dateinamen"), namingPlan: plan)
+        }
+    }
+
+    func applyNames(template: String, excluding: Set<URL>) {
+        guard !busy, let namingPlan, namingReport == nil else { return }
+        let rows = namingPlan.rows(template: template).filter { $0.destination != nil && !excluding.contains($0.id) }
+        guard !rows.isEmpty else { return }
+        defaults.set(template, forKey: LibraryNaming.templateKey)
+        perform(.localized("Umbenennen …")) { context in
+            let report = LibraryNaming.apply(rows, context: context)
+            let message: AppMessage = report.cancelled ? .localized("Umbenennen abgebrochen")
+                : .localized("Dateien umbenannt: \(String(report.changes.count)) von \(String(rows.count))")
+            return JobResult(message: message, namingReport: report)
+        }
+    }
+
+    private var dumpTitleID = ""
+    private var dumpDLCs = 0
+
+    func selectDump(_ url: URL) {
+        guard !busy else { return }
+        dumpRead?.cancel()
+        if sourceFolder != nil {
+            // Compression preferences belong to the user. Game-specific
+            // metadata and title-ID overrides belong to the selected dump.
+            options = PackOptions(codec: options.codec, level: options.level, keepListings: options.keepListings)
+            packLanguages = []
+        }
+        dumpTitleID = ""
+        dumpDLCs = 0
+        sourceFolder = url
+        status = .localized("Dump-Quellordner ausgewählt: \(String(describing: url.lastPathComponent))")
+        dumpMetadataNotice = nil
+        readingDumpMetadata = true
+        let context = JobContext()
+        dumpRead = context
+        let settings = PackOptions(keepListings: options.keepListings)
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try DumpDiscovery.discover(url, options: settings, context: context) }
+            }.value
+            guard let self, self.dumpRead === context else { return }
+            self.dumpRead = nil
+            self.readingDumpMetadata = false
+            do {
+                let packages = try result.get()
+                guard let package = packages.first else { return }
+                self.dumpTitleID = package.record.titleID == 0 ? "" : package.record.titleIDString
+                self.dumpDLCs = packages.count { $0.record.kind == 2 }
+                self.applyDumpMetadata(package)
+            } catch {
+                self.dumpMetadataNotice = .verbatim(error.localizedDescription)
+            }
+        }
+    }
+
+    private func applyDumpMetadata(_ package: DumpPackage) {
+        let draft = ArchivePackageDraft(package.record)
+        if options.name.isEmpty { options.name = draft.name }
+        if options.publisher.isEmpty { options.publisher = draft.publisher }
+        if options.displayVersion.isEmpty { options.displayVersion = draft.displayVersion }
+        if options.icon == nil { options.icon = draft.icon }
+        for row in draft.localized {
+            if let i = packLanguages.firstIndex(where: { $0.tag == row.tag }) {
+                if packLanguages[i].title.isEmpty { packLanguages[i].title = row.title }
+                if packLanguages[i].icon == nil { packLanguages[i].icon = row.icon }
+            } else {
+                packLanguages.append(row)
+            }
+        }
+        options.reviewedSources = package.metadataSources
+        if package.invalidApplicationData {
+            dumpMetadataNotice = .localized("Einige NACP- oder Icon-Dateien konnten nicht übernommen werden. Bitte prüfe die Metadaten.")
+        } else if package.record.metadata[2] != nil || draft.icon != nil {
+            let covers = draft.localized.count { $0.icon != nil }
+            dumpMetadataNotice = .localized("Aus dem Dump übernommen · \(String(draft.localized.count)) Sprachen · \(String(covers)) Sprachcover")
+        }
+    }
+
     func packSettings() throws -> PackOptions {
         if let message = LocalizedEntry.validationError(in: packLanguages) { throw NUPError(message) }
         var settings = options
@@ -298,14 +464,20 @@ final class WorkspaceStore: ObservableObject {
         return settings
     }
     func pack() {
-        guard !busy else { return }
+        guard !busy, !readingDumpMetadata else { return }
         let capturedSettings: PackOptions
         do { capturedSettings = try packSettings() }
         catch { self.error = error.localizedDescription; return }
         if deferNavigation(.create) { return }
-        guard let source = sourceFolder,
-              let target = FilePanels.save(name: source.lastPathComponent + ".nup", title: L10n.text("NUP-Container erstellen")) else { return }
-        perform(.localized("Container erstellen")) { context in
+        guard let source = sourceFolder else { return }
+        let titleID = capturedSettings.titleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fields = LibraryNaming.Values(title: capturedSettings.name,
+            id: titleID.isEmpty ? dumpTitleID : titleID.uppercased(),
+            version: capturedSettings.displayVersion, dlcs: dumpDLCs, codec: capturedSettings.codec.shortName)
+        let template = defaults.string(forKey: LibraryNaming.templateKey) ?? LibraryNaming.standard
+        let proposed = defaults.bool(forKey: LibraryNaming.useFolderKey) ? nil : try? fields.filename(template)
+        guard let target = FilePanels.save(name: proposed ?? source.lastPathComponent + ".nup", title: L10n.text("NUP-Container erstellen")) else { return }
+        perform(.localized("Container erstellen"), transfer: true) { context in
             try NUPWriter.pack(source: source, destination: target, options: capturedSettings, context: context)
             return JobResult(message: .localized("Container erstellt; Struktur geprüft."), archive: try NUPArchive(url: target), reveal: target)
         }
@@ -429,16 +601,24 @@ final class WorkspaceStore: ObservableObject {
         status = .localized("Cover vorgemerkt · Mit Übernehmen gemeinsam speichern.")
     }
 
-    func cancel() { context?.cancel(); status = .localized("Wird abgebrochen …") }
+    func togglePause() {
+        guard busy, let context, context.meter != nil else { return }
+        paused.toggle()
+        context.setPaused(paused)
+    }
+
+    func cancel() { paused = false; context?.cancel(); status = .localized("Wird abgebrochen …") }
     func reveal() { if let lastOutput { NSWorkspace.shared.activateFileViewerSelecting([lastOutput]) } }
 
-    func perform(_ title: AppMessage, reportFailure: ((String) -> Void)? = nil,
+    func perform(_ title: AppMessage, transfer: Bool = false, reportFailure: ((String) -> Void)? = nil,
                          operation: @escaping @Sendable (JobContext) throws -> JobResult) {
         guard !busy else { return }
-        busy = true; fraction = 0; status = title
+        busy = true; fraction = 0; status = title; outcome = .idle; lastOutput = nil
         let identifier = UUID()
         jobID = identifier
-        let job = JobContext { [weak self] progress, message in
+        let keepAwake = transfer && (defaults.object(forKey: TransferActivity.preference) as? Bool ?? true)
+        let workers = ZstandardWorkers.configured(defaults)
+        let job = JobContext(workers: workers, meter: transfer ? TransferMeter() : nil) { [weak self] progress, message in
             Task { @MainActor [weak self] in
                 guard let self, self.busy, self.jobID == identifier else { return }
                 self.fraction = progress; self.status = message
@@ -448,14 +628,18 @@ final class WorkspaceStore: ObservableObject {
         Task {
             var completedNavigation: EditorNavigation?
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    var result = try operation(job)
+                let catalog = library
+                let (result, updatedEntry, deleted) = try await Task.detached(priority: .userInitiated) {
+                    var result = try TransferActivity.run(enabled: keepAwake) { try operation(job) }
                     // Prepare the first immutable tree off the main thread; later view updates reuse it.
                     if let opened = result.archive {
                         _ = opened.browserNodes(package: 0)
                         result.editDraft = opened.permitsEditing ? ArchiveEditDraft(archive: opened) : nil
                     }
-                    return result
+                    // Resolving paths on a network share can block for seconds.
+                    let entry = result.metadataResult == nil ? result.archive.flatMap { catalog?.updatingFile($0) } : nil
+                    let deleted = result.conversionReport?.deleted ?? []
+                    return (result, entry, deleted)
                 }.value
                 if let scanned = result.library {
                     library = scanned; section = .library
@@ -464,23 +648,68 @@ final class WorkspaceStore: ObservableObject {
                     defaults.set(scanned.folder.path, forKey: "libraryFolderPath")
                     libraryMetadata.load(scanned)
                 }
+                if let plan = result.namingPlan { namingPlan = plan }
+                if let report = result.namingReport {
+                    namingReport = report
+                    if !report.changes.isEmpty, let library {
+                        let updated = library.renaming(report.changes)
+                        self.library = updated
+                        libraryMetadata.load(updated)
+                        recent = recent.map { report.changes[URL(fileURLWithPath: $0, isDirectory: false)]?.path ?? $0 }
+                        defaults.set(recent, forKey: "recentNUPFiles")
+                        if let pendingOpenURL, let new = report.changes[pendingOpenURL] { self.pendingOpenURL = new }
+                        lastInspection = nil
+                    }
+                }
                 if let draft = result.coverDraft { libraryCoverDraft = draft }
+                if let changes = result.metadataResult {
+                    metadataBatch = changes.batch
+                    if !changes.updates.isEmpty, let current = library, current.folder == catalog?.folder {
+                        let updated = current.updatingMetadata(changes.updates)
+                        library = updated
+                        libraryMetadata.update(changes.updates, in: updated)
+                        lastInspection = nil
+                    }
+                }
                 if let report = result.repairReport { self.error = nil; repairError = nil; repairReport = report; lastInspection = report }
                 if result.repaired { repairReport = nil; repairError = nil }
                 if result.converted { showingConversion = false; conversionError = nil }
+                if let report = result.conversionReport {
+                    batchReport = report
+                    if !deleted.isEmpty {
+                        // Snapshot after the transfer so Finder opens received
+                        // during a long batch are included. Never resolve aliases
+                        // on the UI thread or apply a stale result to a new URL.
+                        let candidates = recent + [pendingOpenURL?.path, archive?.url.path].compactMap { $0 }
+                        let removed = await Task.detached(priority: .utility) {
+                            ConversionTask.deletedReferences(deleted, among: candidates)
+                        }.value
+                        recent.removeAll { removed.contains($0) }
+                        defaults.set(recent, forKey: "recentNUPFiles")
+                        if let pendingOpenURL, removed.contains(pendingOpenURL.path) {
+                            self.pendingOpenURL = nil
+                        }
+                        if let archive, removed.contains(archive.url.path) {
+                            self.archive = nil; editDraft = nil; fileSelection = nil; packageIndex = 0
+                        }
+                        lastInspection = nil
+                    }
+                }
                 if let estimate = result.levelEstimate, estimate.snapshot == archive?.snapshotID {
                     levelEstimate = estimate.result
                 }
                 if let opened = result.archive {
                     fileSelection = nil
-                    lastInspection = nil
+                    lastInspection = result.repairReport
                     let sameFile = archive?.url.standardizedFileURL == opened.url.standardizedFileURL
                     archive = opened
                     editDraft = result.editDraft
-                    library = library?.updatingFile(opened)
+                    if let updatedEntry, library?.id == catalog?.id {
+                        library = updatedEntry.snapshot
+                        libraryMetadata.update(opened, in: updatedEntry)
+                    }
                     packageIndex = sameFile ? min(packageIndex, opened.packages.count - 1) : 0
-                    section = .archive
-                    libraryMetadata.update(opened)
+                    if !result.preferLibrary { section = .archive }
                     recent.removeAll { $0 == opened.url.path }
                     recent.insert(opened.url.path, at: 0)
                     recent = Array(recent.prefix(8))
@@ -489,12 +718,14 @@ final class WorkspaceStore: ObservableObject {
                     editDraft = staged
                 }
                 if result.preferLibrary { section = .library }
-                if let url = result.reveal { lastOutput = url }
-                status = result.message; fraction = 1
+                lastOutput = result.reveal
+                status = result.message; outcome = result.outcome
+                if outcome == .success || outcome == .warning { fraction = 1 }
                 activity.insert(result.message, at: 0)
                 if let action = afterApply { afterApply = nil; completedNavigation = action }
             } catch let failure as ArchiveEditFailure {
                 afterApply = nil
+                outcome = failure.underlying is CancellationError ? .cancelled : .failed
                 if var draft = editDraft, (try? draft.rebase(on: failure.recovered)) != nil {
                     archive = failure.recovered; editDraft = draft
                 }
@@ -507,10 +738,12 @@ final class WorkspaceStore: ObservableObject {
                 activity.insert(status, at: 0)
             } catch is CancellationError {
                 afterApply = nil
+                outcome = .cancelled
                 status = .localized("Abgebrochen. Temporäre Ausgaben wurden entfernt.")
                 activity.insert(status, at: 0)
             } catch {
                 afterApply = nil
+                outcome = .failed
                 if let reportFailure { reportFailure(error.localizedDescription) }
                 else { self.error = error.localizedDescription }
                 if restoringLibrary, let libraryUnavailableMessage { status = libraryUnavailableMessage }
@@ -518,7 +751,8 @@ final class WorkspaceStore: ObservableObject {
                 activity.insert(.verbatim(error.localizedDescription), at: 0)
             }
             activity = Array(activity.prefix(20))
-            busy = false; context = nil; jobID = nil
+            if !batchEntries.isEmpty { pendingBatch = batchJournal.load() }
+            busy = false; paused = false; context = nil; jobID = nil
             restoringLibrary = false
             if let action = completedNavigation { continueNavigation(action) }
             drainPendingOpenIfPossible()

@@ -1,8 +1,13 @@
 import Foundation
 
 enum ArchiveRepair {
-    /// Structural step of an explicit open. Never relocate payloads or repair a trailing TOC automatically.
+    /// Only an explicit open can normalize an appended package table.
+    /// Legacy streaming layouts still require a separate repair request.
     static func correctOnOpen(_ source: NUPArchive, context: JobContext) throws -> NUPArchive {
+        if source.hasAppendedPackageTOC {
+            let plan = try ArchiveFilePlan.repair(source, context: context)
+            return try source.repairContainerLayout(plan, context: context)
+        }
         guard source.hasCanonicalLayout, !source.orderRepairs.isEmpty || !source.hasCanonicalUUID else { return source }
         do {
             return try correctOnce(source, context: context)
@@ -54,6 +59,19 @@ enum ArchiveRepair {
         }
         guard let source = report.source, let complete = report.proposed else { throw NUPError(L10n.text("Reparaturvorschau fehlt.")) }
         let selected = selection ?? report.repairTargets
+        if !report.metadataRepairs.isEmpty {
+            let current = try NUPArchive(url: report.url, context: context, recoverPendingMetadata: false)
+            let changes = try report.selectedMetadata(selected, current: current)
+            // The editor owns the write lock and the undo journal. Reproduce
+            // the evidence under that same lock before touching any bytes.
+            return try current.applyEdits(ArchiveEditRequest(metadata: changes), context: context) { lockedRevision in
+                let fresh = try ArchiveDiagnosis.inspect(report.url, context: context)
+                try require(try fresh.source?.revision == lockedRevision &&
+                            fresh.source?.matchesMetadataSnapshot(source) == true &&
+                            fresh.selectedMetadata(selected) == changes,
+                            L10n.text("Die Belege haben sich seit der Vorschau geändert. Bitte erneut diagnostizieren."))
+            }
+        }
         let file = try regularFile(report.url, writable: true); defer { try? file.close() }
         try MetadataTransaction.lock(file)
         try ArchiveRepairJournal.requireNoPendingChanges(at: report.url)

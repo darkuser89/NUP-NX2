@@ -14,6 +14,7 @@ struct ArchiveRepairView: View {
     }
 
     private var repairTitle: String {
+        if !report.metadataRepairs.isEmpty { return language.text("Metadaten reparieren") }
         if report.repairsOrder { return language.text("Sortierung reparieren") }
         if report.layoutPlan != nil { return language.text("Containeraufbau reparieren") }
         if report.uuidOnly { return language.text("UUID reparieren") }
@@ -68,17 +69,19 @@ struct ArchiveRepairView: View {
                             repairToggle(language.text("Paket \(String(describing: finding.package + 1)) · /romfs wieder verbinden"), target: .romfs(finding.id))
                             field(language.text("Direkte Einträge"), before: "0", after: String(finding.count))
                             Text(language.text("Vorhandene Kindknotenplätze \(String(describing: finding.first))–\(String(describing: finding.first + finding.count - 1)) sind eindeutig diesem leeren RomFS zugeordnet. TOC-SHA-256 und vollständiger Dateibaum wurden geprüft."))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(.secondary)
                             Text(finding.names.joined(separator: ", ") + (finding.count > finding.names.count ? language.text(", …") : ""))
                                 .font(.caption.monospaced()).textSelection(.enabled)
                             Text(language.text("Nur die Eintragszahl wird korrigiert; Dateien und Unterordner werden wieder erreichbar."))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(.secondary)
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                     }
                     ForEach(report.packages) { finding in
                         VStack(alignment: .leading, spacing: 8) {
-                            if finding.changed { repairToggle(language.text("Paket \(String(describing: finding.id + 1)) · Paketangaben korrigieren"), target: .package(finding.id)) }
+                            if let fields = report.metadataRepairs[finding.id] {
+                                metadataPreview(finding, fields: fields)
+                            } else if finding.changed { repairToggle(language.text("Paket \(String(describing: finding.id + 1)) · Paketangaben korrigieren"), target: .package(finding.id)) }
                             else { Text(language.text("Paket \(String(describing: finding.id + 1)) · Keine Änderung")).font(.headline) }
                             field(language.text("Titel-ID"), before: finding.before.title, after: finding.proposed.title)
                             field(language.text("Paketart"), before: finding.before.kindName(in: language),
@@ -86,7 +89,7 @@ struct ArchiveRepairView: View {
                             field(language.text("Interne NCM-Version"), before: finding.before.versionText, after: finding.proposed.versionText)
                             field(language.text("Standalone-Update"), before: finding.before.flags & 1 == 0 ? language.text("Nein") : language.text("Ja"),
                                   after: finding.proposed.flags & 1 == 0 ? language.text("Nein") : language.text("Ja"))
-                            ForEach(finding.evidence, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                            ForEach(finding.evidence, id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                     }
@@ -99,24 +102,26 @@ struct ArchiveRepairView: View {
                                 LabeledContent(language.text("Berechnete UUID"), value: uuid.hex)
                             }
                             Text(language.text("Die berechnete UUID ergibt sich aus den vorhandenen Paketangaben."))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(.secondary)
                         }.font(.callout.monospaced()).textSelection(.enabled)
                     }
                     if report.layoutPlan == nil && !report.uuidOnly && !report.repairTargets.isEmpty {
-                        Text(language.text("Zugehörige Prüfsummen und die UUID werden passend zur Auswahl aktualisiert. Abhängige Strukturfehler müssen gemeinsam ausgewählt werden."))
-                            .font(.caption).foregroundStyle(.secondary)
+                        if report.metadataRepairs.isEmpty {
+                            Text(language.text("Zugehörige Prüfsummen und die UUID werden passend zur Auswahl aktualisiert. Abhängige Strukturfehler müssen gemeinsam ausgewählt werden."))
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                         HStack {
                             Button(language.text("Alle Korrekturen auswählen")) { selection = report.repairTargets }
                             Button(language.text("Keine Korrektur auswählen")) { selection.removeAll() }
                         }.disabled(store.busy || !report.canRepair)
                     }
                     ForEach(report.warnings, id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary) }
-                    ForEach(report.blockers, id: \.self) { Label($0, systemImage: "exclamationmark.octagon").foregroundStyle(.red) }
+                    ForEach(report.blockers, id: \.self) { Label($0, systemImage: "exclamationmark.octagon").foregroundStyle(.primary).textSelection(.enabled) }
                     if report.blockers.isEmpty && !report.canRepair {
                         Label(language.text("Keine sicher korrigierbaren Abweichungen gefunden."), systemImage: "checkmark.circle")
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(minHeight: 240, maxHeight: 500)
+            }.frame(minHeight: 195, idealHeight: 330, maxHeight: 365)
             Divider()
             Text(report.repairsOrder
                  ? language.text("Die App sortiert die Einträge nach UTF-8 und korrigiert bei Bedarf die UUID. Ein Rücknahmeprotokoll schützt den Vorgang. Metadaten und Spieldaten bleiben unverändert.")
@@ -125,14 +130,13 @@ struct ArchiveRepairView: View {
                  : report.uuidOnly
                  ? language.text("„UUID reparieren“ speichert nur die berechnete UUID direkt in dieser NUP. Paketangaben, Metadaten und Spieldaten bleiben unverändert. Ein Rücknahmeprotokoll schützt den Vorgang.")
                  : language.text("Die Prüfung verändert nichts und liest den gespeicherten Stand. „Auswahl reparieren“ schreibt nur ausgewählte, belegte Korrekturen direkt in dieselbe NUP; kein erneutes Packen. Defekte Dateiinhalte und ihre Hashes werden nicht umgeschrieben. Ein Rücknahmeprotokoll schützt die Reparatur."))
-                .font(.caption).foregroundStyle(.secondary)
-            if store.hasPendingEdits { Text(language.text("Dein Entwurf bleibt erhalten. Vor einer Reparatur Änderungen erst übernehmen oder verwerfen und erneut prüfen.")).font(.caption).foregroundStyle(.orange) }
-            if let selectionError { Text(selectionError).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+                .font(.callout).foregroundStyle(.secondary)
+            if store.hasPendingEdits { Text(language.text("Dein Entwurf bleibt erhalten. Vor einer Reparatur Änderungen erst übernehmen oder verwerfen und erneut prüfen.")).font(.callout).foregroundStyle(.orange) }
+            if let selectionError { Text(selectionError).font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
             if let error = store.repairError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 if store.busy {
-                    ProgressView(value: store.fraction).frame(width: 100)
-                    Text(store.status.text(in: language)).font(.caption)
+                    WorkspaceProgress(store: store)
                     Spacer()
                     Button(language.text("Abbrechen"), action: store.cancel)
                 } else {
@@ -144,13 +148,16 @@ struct ArchiveRepairView: View {
                         .disabled(!report.canRepair || selection.isEmpty || validatedSelection != selection || store.hasPendingEdits)
                 }
             }
-        }.padding(24).frame(width: 850).interactiveDismissDisabled(store.busy)
+        }.padding(24).frame(width: 810).interactiveDismissDisabled(store.busy)
             .task(id: selection) {
                 validatedSelection = nil; selectionError = nil
                 guard report.canRepair, !selection.isEmpty else { return }
                 let selected = selection, snapshot = report
                 do {
-                    _ = try await Task.detached(priority: .userInitiated) { try snapshot.selectedLayout(selected) }.value
+                    try await Task.detached(priority: .userInitiated) {
+                        if snapshot.metadataRepairs.isEmpty { _ = try snapshot.selectedLayout(selected) }
+                        else { _ = try snapshot.selectedMetadata(selected) }
+                    }.value
                     guard !Task.isCancelled else { return }
                     validatedSelection = selected
                 } catch {
@@ -170,6 +177,39 @@ struct ArchiveRepairView: View {
                  ? language.text("Containerstruktur und UUID geprüft. Dateiinhalte wurden dabei nicht vollständig geprüft.")
                  : (report.deepInspection ? language.text("Dateiinhalte konnten wegen der Strukturfehler nicht geprüft werden.") : language.text("Struktur und Paketbelege geprüft. Noch keine vollständige Prüfung der Dateiinhalte.")))
                 .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func metadataPreview(_ finding: ArchivePackageFinding, fields: [UInt16: Data]) -> some View {
+        let legacy = report.source.map { ArchiveMetadataEvidence.isCandidate($0.packages[finding.id]) } ?? false
+        repairToggle(legacy
+            ? language.text("Paket \(String(describing: finding.id + 1)) · Metadaten richtig zuordnen")
+            : language.text("Paket \(String(describing: finding.id + 1)) · Anwendungsdaten aktualisieren"),
+            target: .metadata(finding.id))
+        if legacy {
+            Text(language.text("Die Feldnummern weichen von der Spezifikation ab. Die Reparatur ordnet Anwendungsdaten, Cover und Sprachdaten richtig zu."))
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        if let name = LibraryMetadataReader.readableText(fields[5]) {
+            LabeledContent(language.text("Titel"), value: name)
+        }
+        if let publisher = LibraryMetadataReader.readableText(fields[6]) {
+            LabeledContent(language.text("Publisher"), value: publisher)
+        }
+        if let version = LibraryMetadataReader.readableText(fields[4]) {
+            LabeledContent(language.text("Angezeigte Version"), value: version)
+        }
+        if let changes = finding.applicationChanges {
+            if let size = changes.newCover {
+                field(language.text("Cover"), before: changes.oldCover?.label ?? "–", after: size.label)
+            }
+            if changes.titlesAdded > 0 || changes.iconsChanged > 0 {
+                Text(language.text("Neue Sprachtitel: \(String(changes.titlesAdded)) · Aktualisierte Sprach-Cover: \(String(changes.iconsChanged))"))
+            }
+            if changes.newCover != nil || changes.iconsChanged > 0 {
+                Text(language.text("Die Original-Icons des Spiels ersetzen abweichende Cover auch bei gleicher oder geringerer Auflösung."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 

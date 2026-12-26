@@ -5,11 +5,11 @@ import Darwin
 @testable import NUPStudio
 
 extension NUPCoreTests {
-    private func libraryCoverPNG() throws -> Data {
-        let context = try XCTUnwrap(CGContext(data: nil, width: 256, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
+    func libraryCoverPNG(size: Int = 256, red: CGFloat = 0.2) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(CGColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+        context.setFillColor(CGColor(red: red, green: 0.6, blue: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: size, height: size))
         let output = try XCTUnwrap(CFDataCreateMutable(nil, 0))
         let destination = try XCTUnwrap(CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)

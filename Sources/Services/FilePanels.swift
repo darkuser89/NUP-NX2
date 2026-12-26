@@ -26,7 +26,7 @@ enum FilePanels {
         let panel = NSOpenPanel()
         panel.title = L10n.text("Paket-Icon auswählen")
         panel.prompt = L10n.text("Auswählen …")
-        panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowedContentTypes = [.png, .jpeg] + [UTType(filenameExtension: "dat")].compactMap { $0 }
         return panel.runModal() == .OK ? panel.url : nil
     }
     static func applicationControl() -> URL? {
@@ -55,6 +55,9 @@ enum FilePanels {
         return panel.runModal() == .OK ? panel.url : nil
     }
     static func imageData(_ url: URL) throws -> Data {
+        if url.pathExtension.lowercased() == "dat" {
+            return try LibraryCoverService.loadImage(url).data
+        }
         let values = try url.resourceValues(forKeys: [.fileSizeKey])
         try require((values.fileSize ?? Int.max) <= 16 * 1024 * 1024, L10n.text("Icons dürfen höchstens 16 MB groß sein."))
         let data = try Data(contentsOf: url)

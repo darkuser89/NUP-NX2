@@ -161,7 +161,8 @@ extension NUPArchive {
         } catch let failure as ArchiveEditFailure { throw failure.underlying }
     }
 
-    func applyEdits(_ request: ArchiveEditRequest, context: JobContext = JobContext()) throws -> NUPArchive {
+    func applyEdits(_ request: ArchiveEditRequest, context: JobContext = JobContext(),
+                    validateLocked: ((FileRevision) throws -> Void)? = nil) throws -> NUPArchive {
         try require(permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nicht zur normalen Bearbeitung verwendet werden."))
         try context.report(0, .localized("Bereite Änderungen vor …"))
         for (url, revision) in request.sourceRevisions { try revision.requireCurrent(at: url) }
@@ -174,7 +175,8 @@ extension NUPArchive {
         // attempt to reacquire the same file for a single package.
         if mutations.isEmpty && metadata.count == 1, let entry = metadata.first {
             var recovered: NUPArchive?
-            do { return try MetadataTransaction.update(archive: self, package: entry.key, metadata: entry.value, context: context, didRollback: { recovered = $0 }) }
+            do { return try MetadataTransaction.update(archive: self, package: entry.key, metadata: entry.value,
+                context: context, validateLocked: validateLocked, didRollback: { recovered = $0 }) }
             catch {
                 if let recovered { throw ArchiveEditFailure(underlying: error, recovered: recovered) }
                 throw error
@@ -187,6 +189,7 @@ extension NUPArchive {
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
         let source = try metadataOnly ? metadataSaveRevision(file: output, context: context) : revision
         try source.requireCurrent(at: url)
+        try validateLocked?(source)
         if mutations.isEmpty && metadata.isEmpty { return self }
         let placeholders = mutations.map { mutation in
             ArchiveFilePlanGroup(package: mutation.package, directory: mutation.directory,

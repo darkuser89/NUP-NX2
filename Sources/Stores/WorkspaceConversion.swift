@@ -2,8 +2,63 @@ import Foundation
 
 extension WorkspaceStore {
     func showConversion() {
-        guard !busy, archive != nil, repairReport == nil, libraryCoverDraft == nil else { return }
+        guard !busy, !showingConversion, metadataBatch == nil, namingPlan == nil, archive != nil, repairReport == nil, libraryCoverDraft == nil else { return }
         conversionError = nil; showingConversion = true
+    }
+
+    func showBatchConversion(_ entries: [LibraryEntry]) {
+        guard !busy, !showingConversion, metadataBatch == nil, namingPlan == nil, !entries.isEmpty, library != nil,
+              pendingNavigation == nil, repairReport == nil, libraryCoverDraft == nil else { return }
+        batchEntries = entries
+        conversionError = nil
+        showingConversion = true
+    }
+
+    func saveBatch(_ tasks: [ConversionTask], options: ArchiveConversionOptions) {
+        guard !busy, showingConversion, batchReport == nil, !tasks.isEmpty,
+              tasks.map(\.source.id) == batchEntries.map(\.url) else { return }
+        let pending = SavedBatch(tasks: tasks, options: options, resuming: resumedBatch)
+        guard !pending.items.isEmpty else { return }
+        do {
+            try batchJournal.save(pending)
+            pendingBatch = pending
+            showingConversion = false
+            status = .localized("Warteschlange gespeichert.")
+        } catch { conversionError = error.localizedDescription }
+    }
+
+    func resumeBatch() {
+        guard !busy, !showingConversion, let pendingBatch, pendingNavigation == nil,
+              repairReport == nil, libraryCoverDraft == nil else { return }
+        resumedBatch = pendingBatch
+        batchEntries = pendingBatch.items.map(\.entry)
+        conversionError = nil
+        showingConversion = true
+    }
+
+    func discardBatch() {
+        guard !busy, !showingConversion else { return }
+        do { try batchJournal.clear(); pendingBatch = nil }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func convertBatch(_ tasks: [ConversionTask], options: ArchiveConversionOptions, deleteOriginals: Bool) {
+        guard !busy, showingConversion, batchReport == nil, !tasks.isEmpty, library != nil || resumedBatch != nil,
+              tasks.map(\.source.id) == batchEntries.map(\.url) else { return }
+        guard !hasPendingEdits else {
+            conversionError = L10n.text("Vor der Konvertierung Änderungen übernehmen oder verwerfen.")
+            return
+        }
+        conversionError = nil
+        let library = library, journal = batchJournal, saved = resumedBatch
+        perform(.localized("NUP-Kompression konvertieren"), transfer: true,
+                reportFailure: { [weak self] in self?.conversionError = $0 }) { context in
+            let report = try journal.run(tasks, options: options, resuming: saved,
+                                         deleteOriginals: deleteOriginals, context: context)
+            let last = report.items.last(where: { $0.output != nil })?.output
+            return JobResult(message: report.summary, reveal: last, library: library?.applying(report),
+                             conversionReport: report, preferLibrary: true)
+        }
     }
 
     func convert(options: ArchiveConversionOptions, destination: URL? = nil) {
@@ -13,11 +68,19 @@ extension WorkspaceStore {
             return
         }
         guard let target = destination ?? FilePanels.save(
-            name: source.url.deletingPathExtension().lastPathComponent + "-" + options.codec.shortName + ".nup",
+            name: options.outputName(for: source.url),
             title: L10n.text("Konvertierte NUP speichern")) else { return }
         conversionError = nil
-        perform(.localized("NUP-Kompression konvertieren"), reportFailure: { [weak self] in self?.conversionError = $0 }) { context in
-            let result = try source.converted(to: target, options: options, context: context)
+        perform(.localized("NUP-Kompression konvertieren"), transfer: true, reportFailure: { [weak self] in self?.conversionError = $0 }) { context in
+            let result = try TransferRetry.run(source: source.url, target: target, context: context) { retry in
+                let current = retry ? try NUPArchive(url: source.url, context: context, recoverPendingMetadata: false, validation: .browsing) : source
+                try require(current.header == source.header && current.toc == source.toc &&
+                            current.revision.size == source.revision.size &&
+                            current.revision.modifiedSeconds == source.revision.modifiedSeconds &&
+                            current.revision.modifiedNanoseconds == source.revision.modifiedNanoseconds,
+                            L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
+                return try current.converted(to: target, options: options, context: context)
+            }
             let old = ByteCountFormatter.string(fromByteCount: Int64(clamping: source.fileSize), countStyle: .file)
             let new = ByteCountFormatter.string(fromByteCount: Int64(clamping: result.fileSize), countStyle: .file)
             let message: AppMessage

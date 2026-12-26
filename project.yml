@@ -15,6 +15,8 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     CLANG_ENABLE_MODULES: YES
     GCC_C_LANGUAGE_STANDARD: c99
+    MARKETING_VERSION: "1.5.12"
+    CURRENT_PROJECT_VERSION: "41"
 targets:
   Zstandard:
     type: library.static
@@ -25,19 +27,89 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Zstandard
-        GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "ZSTD_DISABLE_ASM=1"]
+        GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "ZSTD_DISABLE_ASM=1", "ZSTD_MULTITHREAD=1"]
         HEADER_SEARCH_PATHS: ["$(SRCROOT)/Vendor/zstd", "$(SRCROOT)/Vendor/zstd/common"]
         SKIP_INSTALL: YES
+  NUPThumbnail:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Thumbnail
+      - path: Sources/Services/FinderCoverPreference.swift
+      - path: Sources/Support/NUPDocument.icns
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.local.nupstudio.thumbnail
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_USER_SELECTED_FILES: readonly
+    entitlements:
+      path: Thumbnail/Thumbnail.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-only: true
+        com.apple.security.temporary-exception.shared-preference.read-only: [de.local.nupstudio.findercovers]
+    info:
+      path: Thumbnail/Info.plist
+      properties:
+        CFBundleDisplayName: NUP Studio
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.quicklook.thumbnail
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ThumbnailProvider"
+          NSExtensionAttributes:
+            QLSupportedContentTypes: [de.local.nup-container]
+            QLThumbnailMinimumDimension: 32
+  NUPPreview:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Preview
+      - path: Thumbnail/Cartridge.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.local.nupstudio.preview
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_USER_SELECTED_FILES: readonly
+    entitlements:
+      path: Preview/Preview.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-only: true
+    info:
+      path: Preview/Info.plist
+      properties:
+        CFBundleDisplayName: NUP Studio Preview
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.quicklook.preview
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).PreviewViewController"
+          NSExtensionAttributes:
+            QLSupportedContentTypes: [de.local.nup-container]
+            QLIsDataBasedPreview: false
   NUPStudio:
     type: application
     platform: macOS
     sources:
       - path: Sources
+      - path: Help
+        type: folder
+        buildPhase: resources
       - path: Licenses
         buildPhase: resources
       - path: Assets.xcassets
     dependencies:
       - target: Zstandard
+      - target: NUPThumbnail
+        embed: true
+      - target: NUPPreview
+        embed: true
     settings:
       base:
         PRODUCT_NAME: NUP Studio
@@ -52,8 +124,6 @@ targets:
         INFOPLIST_KEY_NSHumanReadableCopyright: "NUP Studio · NUP format © 2026 a55uka"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        MARKETING_VERSION: "1.5.11"
-        CURRENT_PROJECT_VERSION: "40"
         ENABLE_APP_SANDBOX: NO
     info:
       path: Sources/Support/Info.plist
@@ -63,6 +133,7 @@ targets:
         CFBundleLocalizations: [de, ro, en]
         CFBundleDocumentTypes:
           - CFBundleTypeName: NUP Container
+            CFBundleTypeIconFile: NUPDocument.icns
             CFBundleTypeRole: Editor
             LSHandlerRank: Alternate
             LSItemContentTypes: [de.local.nup-container]
@@ -73,13 +144,16 @@ targets:
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: de.local.nup-container
             UTTypeDescription: NUP Container
+            UTTypeIconFile: NUPDocument.icns
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification:
               public.filename-extension: [nup]
   NUPStudioTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [Tests]
+    sources:
+      - path: Tests
+      - path: Thumbnail/Cartridge.swift
     dependencies:
       - target: NUPStudio
     settings:

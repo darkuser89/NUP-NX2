@@ -8,7 +8,9 @@ enum LibraryMetadataReader {
         // Library previews never recover journals or write to the user's NUP.
         let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
         try context.check()
-        let result = metadata(from: archive.packages, compression: archive.compression)
+        var result = metadata(from: archive.packages, compression: archive.compression)
+        result.item.revision = archive.revision
+        result.item.archiveHeader = archive.header
         try archive.revision.requireCurrent(at: url)
         return result
     }
@@ -29,11 +31,17 @@ enum LibraryMetadataReader {
             if title != nil && thumbnail != nil { break }
         }
         var item = LibraryItemMetadata(title: title, hasCover: thumbnail != nil)
+        item.titleID = ordered.first { $0.titleID != 0 }?.titleID
+        let latest = packages.filter { $0.kind == 1 }.max { $0.version < $1.version } ?? ordered.first
+        if let latest {
+            item.displayVersion = readableText(latest.metadata[4]) ?? (latest.version == 0 ? nil : latest.versionString)
+        }
+        item.dlcCount = packages.filter { $0.kind == 2 }.count
         item.compression = compression
         return LibraryMetadataResult(item: item, thumbnail: thumbnail)
     }
 
-    private static func readableText(_ data: Data?) -> String? {
+    static func readableText(_ data: Data?) -> String? {
         guard let data, data.count <= 65536, let text = String(data: data, encoding: .utf8) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
@@ -54,7 +62,13 @@ enum LibraryMetadataReader {
         return data.starts(with: [137,80,78,71,13,10,26,10]) || data.starts(with: [255,216,255])
     }
 
-    static func makeThumbnail(_ data: Data) -> Data? {
+    struct ImageSize: Equatable, Sendable {
+        let width: Int
+        let height: Int
+        var label: String { "\(width) × \(height)" }
+    }
+
+    private static func imageInfo(_ data: Data) -> (CGImageSource, ImageSize)? {
         guard isImage(data),
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -62,6 +76,13 @@ enum LibraryMetadataReader {
               let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
               width.doubleValue > 0, height.doubleValue > 0,
               width.doubleValue * height.doubleValue <= 64_000_000 else { return nil }
+        return (source, ImageSize(width: width.intValue, height: height.intValue))
+    }
+
+    static func imageSize(_ data: Data) -> ImageSize? { imageInfo(data)?.1 }
+
+    static func makeThumbnail(_ data: Data) -> Data? {
+        guard let (source, _) = imageInfo(data) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceThumbnailMaxPixelSize: 128,
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true]
@@ -76,7 +97,22 @@ enum LibraryMetadataReader {
 
 // One serial actor bounds archive parsing and image decoding to a single background read.
 actor LibraryMetadataLoader {
+    static let shared = LibraryMetadataLoader()
+    private let cache: LibraryDiskCache
+
+    init(cache: LibraryDiskCache = LibraryDiskCache()) { self.cache = cache }
+
     func read(_ entry: LibraryEntry, context: JobContext) throws -> LibraryMetadataResult {
-        try autoreleasepool { try LibraryMetadataReader.read(entry.url, context: context) }
+        try context.check()
+        return try autoreleasepool {
+            if let cached = cache.lookup(entry.url) { return cached }
+            let result = try LibraryMetadataReader.read(entry.url, context: context)
+            try context.check()
+            cache.store(result, at: entry.url)
+            return result
+        }
     }
+
+    func save(_ result: LibraryMetadataResult, at url: URL) { cache.store(result, at: url) }
+    func clearCache() throws { try cache.clear() }
 }

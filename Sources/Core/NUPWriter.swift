@@ -2,45 +2,23 @@ import Foundation
 
 enum NUPWriter {
     static func pack(source: URL, destination: URL, options: PackOptions, context: JobContext) throws {
-        try requireNewDestination(destination)
+        var planned: Plan?
+        try TransferRetry.run(source: source, target: destination, context: context) { _ in
+            try requireNewDestination(destination)
+            // Never silently build a different set of packages on retry.
+            let layout = try planned ?? plan(source: source, options: options, context: context)
+            planned = layout
+            try write(layout, source: source, destination: destination, options: options, context: context)
+        }
+    }
+
+    private static func write(_ layout: Plan, source: URL, destination: URL,
+                              options: PackOptions, context: JobContext) throws {
         let canonicalSource = source.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         let canonicalDestination = destination.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(destination.lastPathComponent).path
         try require(!canonicalDestination.hasPrefix(canonicalSource), L10n.text("Die NUP-Zieldatei muss außerhalb des Quellordners liegen."))
-        let packages = try DumpDiscovery.discover(source, options: options, context: context)
-        var records = packages.map(\.record)
-        var dirs: [NUPDirectory] = []
-        var paths: [(url: URL, codec: NUPCompressionCodec)] = []
-        func walk(_ url: URL, name: String, depth: Int, codec: NUPCompressionCodec) throws -> Int {
-            try context.check()
-            try require(depth <= 256, L10n.text("Quellordner ist tiefer als 256 Ebenen."))
-            let index = dirs.count
-            dirs.append(NUPDirectory(name: name, children: []))
-            var children: [Int] = []
-            var names = Set<String>()
-            let entries = try DumpDiscovery.entries(url).map {
-                (url: $0, name: $0.lastPathComponent.precomposedStringWithCanonicalMapping)
-            }.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
-            for (entry, name) in entries {
-                if name == ".DS_Store" || (!options.keepListings && name == ".listing") { continue }
-                try safeName(name)
-                try require(names.insert(name).inserted, L10n.text("Dateinamen kollidieren nach Unicode-Normalisierung: \(String(describing: name))"))
-                let info = try entry.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
-                try require(info.isSymbolicLink != true, L10n.text("Symbolische Links werden nicht gepackt: \(String(describing: entry.path))"))
-                if info.isDirectory == true {
-                    // Match LZ4B conversion for package-level ExeFS, including its subfolders.
-                    let keepRaw = depth == 0 && name == "exefs" && codec == .lz4b
-                    children.append(try walk(entry, name: name, depth: depth + 1, codec: keepRaw ? .raw : codec))
-                } else {
-                    try require(info.isRegularFile == true, L10n.text("Spezialdatei wird nicht gepackt: \(String(describing: entry.path))"))
-                    paths.append((entry, codec)); children.append(-paths.count)
-                }
-            }
-            dirs[index].children = children
-            return index
-        }
-        for index in packages.indices {
-            records[index].root = try walk(packages[index].url, name: "", depth: 0, codec: options.codec)
-        }
+        var records = layout.records, dirs = layout.dirs
+        let paths = layout.paths
         var counts = [Int](repeating: 0, count: dirs.count)
         for index in dirs.indices.reversed() {
             counts[index] = dirs[index].children.reduce(0) { $0 + ($1 < 0 ? 1 : counts[$1]) }
@@ -64,23 +42,37 @@ enum NUPWriter {
         let tocSize = 48 + records.count * 64 + dirs.count * 24 + paths.count * 80 + childCount * 4 + pool.count
         try require(tocSize <= 256 * 1024 * 1024, L10n.text("Inhaltsverzeichnis ist größer als 256 MB."))
         let blobOffset = try aligned(128 + UInt64(tocSize))
-        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".nup-\(UUID().uuidString).partial")
-        guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-            throw NUPError(L10n.text("Temporäre Zieldatei kann nicht angelegt werden."))
+        let metadata = try records.map { record in
+            let data = try MetadataCodec.serialize(record.metadata)
+            try require(data.count <= 64 * 1024 * 1024, L10n.text("Paketmetadaten sind größer als 64 MB."))
+            return data
         }
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let output = try FileHandle(forWritingTo: temporary)
-        defer { try? output.close() }
-        try output.write(contentsOf: Data(count: Int(blobOffset)))
+        let total = paths.reduce(0.0) { $0 + Double($1.size) }
+        let space = try OutputSpace(prefix: blobOffset, metadata: metadata.reduce(0) { $0 + UInt64($1.count) },
+                                    payloads: paths.map { ($0.size, $0.codec == .raw) })
+        let monitor = try space.prepare(target: destination, bytes: total, verification: false, context: context)
+        try context.check()
+        let writer = try NUPOutput(target: destination)
+        defer { writer.close() }
+        let output = writer.output
+        try writer.reservePrefix(blobOffset)
         var files: [NUPFile] = []
         var seen: [NUPFile.ContentKey: NUPFile] = [:]
-        for (index, source) in paths.enumerated() {
+        var completed = 0.0
+        for source in paths {
             let path = source.url
-            try context.report(Double(index) / Double(max(1, paths.count)), .localized("Packe \(String(describing: path.lastPathComponent))"))
+            let message = AppMessage.localized("Packe \(String(describing: path.lastPathComponent))")
+            try context.report(0.99 * completed / max(1, total), message)
             let cursor = try output.offset()
             let start = try aligned(cursor)
             try output.write(contentsOf: Data(count: Int(start - cursor)))
-            var file = try StreamCodec.encode(path, output: output, codec: source.codec, level: options.level, context: context)
+            var file = try StreamCodec.encode(path, output: output, codec: source.codec, level: options.level, planned: source.revision, context: context) { count in
+                completed += Double(count)
+                context.meter?.record(count)
+                try monitor?.advance(count)
+                try context.report(0.99 * completed / max(1, total), message)
+            }
+            try require(file.size == source.size, L10n.text("Quelldatei wurde beim Packen verändert."))
             file.name = path.lastPathComponent.precomposedStringWithCanonicalMapping
             let key = NUPFile.ContentKey(size: file.size, digest: file.hash, target: source.codec)
             if let shared = seen[key], file.size > 0 {
@@ -89,9 +81,9 @@ enum NUPWriter {
             } else { seen[key] = file }
             files.append(file)
         }
+        try monitor?.checkMetadata()
         for index in records.indices {
-            let data = try MetadataCodec.serialize(records[index].metadata)
-            try require(data.count <= 64 * 1024 * 1024, L10n.text("Paketmetadaten sind größer als 64 MB."))
+            let data = metadata[index]
             records[index].metaOffset = data.isEmpty ? 0 : try output.offset()
             records[index].metaSize = data.count
             try output.write(contentsOf: data)
@@ -144,12 +136,8 @@ enum NUPWriter {
         header.put(blobOffset, at: 56, width: 8); header.put(fileSize, at: 64, width: 8)
         header.put(UInt64(records.count), at: 72, width: 4)
         header.put(Data(identity.sha256.prefix(16)), at: 80)
-        try output.seek(toOffset: 0)
-        try output.write(contentsOf: header); try output.write(contentsOf: toc)
-        try output.synchronize()
-        _ = try NUPArchive(url: temporary, context: context)
-        try context.check()
-        try publishFile(temporary, to: destination)
+        let result = try writer.preview(header: header, toc: toc, context: context)
+        _ = try writer.publish(result, context: context)
         try? context.report(1, .localized("Container erstellt."))
     }
 
@@ -163,5 +151,61 @@ enum NUPWriter {
         toc.put(UInt64(record.flags), at: position + 25, width: 1)
         toc.put(record.metaOffset, at: position + 32, width: 8)
         toc.put(UInt64(record.metaSize), at: position + 40, width: 4)
+    }
+}
+
+extension NUPWriter {
+    struct Payload {
+        let url: URL
+        let codec: NUPCompressionCodec
+        let revision: FileRevision
+        var size: UInt64 { UInt64(clamping: revision.size) }
+    }
+
+    typealias Plan = (records: [NUPPackage], dirs: [NUPDirectory], paths: [Payload])
+
+    static func plan(source: URL, options: PackOptions, context: JobContext) throws -> Plan {
+        let packages = try DumpDiscovery.discover(source, options: options, context: context)
+        var records = packages.map(\.record)
+        var dirs: [NUPDirectory] = []
+        var paths: [Payload] = []
+        func walk(_ url: URL, name: String, depth: Int, codec: NUPCompressionCodec,
+                  excluding roots: Set<String> = []) throws -> Int {
+            try context.check()
+            try require(depth <= 256, L10n.text("Quellordner ist tiefer als 256 Ebenen."))
+            let index = dirs.count
+            dirs.append(NUPDirectory(name: name, children: []))
+            var children: [Int] = []
+            var names = Set<String>()
+            let entries = try DumpDiscovery.entries(url).map {
+                (url: $0, name: $0.lastPathComponent.precomposedStringWithCanonicalMapping)
+            }.sorted { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
+            for (entry, name) in entries {
+                try context.check()
+                if roots.contains(name) || DumpDiscovery.skip(name, keepListings: options.keepListings) { continue }
+                try safeName(name)
+                try require(names.insert(name).inserted, L10n.text("Dateinamen kollidieren nach Unicode-Normalisierung: \(String(describing: name))"))
+                let info = try entry.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
+                try require(info.isSymbolicLink != true, L10n.text("Symbolische Links werden nicht gepackt: \(String(describing: entry.path))"))
+                if info.isDirectory == true {
+                    // Match LZ4B conversion for package-level ExeFS, including its subfolders.
+                    let keepRaw = depth == 0 && name == "exefs" && codec == .lz4b
+                    children.append(try walk(entry, name: name, depth: depth + 1, codec: keepRaw ? .raw : codec))
+                } else {
+                    try require(info.isRegularFile == true, L10n.text("Spezialdatei wird nicht gepackt: \(String(describing: entry.path))"))
+                    let revision = try FileRevision(at: entry)
+                    paths.append(Payload(url: entry, codec: codec, revision: revision))
+                    children.append(-paths.count)
+                }
+            }
+            dirs[index].children = children
+            return index
+        }
+        for index in packages.indices {
+            records[index].root = try walk(packages[index].url, name: "", depth: 0, codec: options.codec,
+                                           excluding: packages[index].excludedRoots)
+            for (url, revision) in packages[index].metadataSources { try revision.requireCurrent(at: url) }
+        }
+        return (records, dirs, paths)
     }
 }

@@ -99,6 +99,9 @@ struct ArchiveFilePlan: Sendable {
         let tocStart = try normalizeLayout ? UInt64(128) : archive.header.uint(8, 8)
         let changesFiles = groups.contains { !$0.additions.isEmpty || !$0.removing.isEmpty }
         var rebuiltTOC = changesFiles ? try Self.serialize(packages: packages, directories: dirs, files: files) : archive.toc
+        if normalizeLayout && archive.hasAppendedPackageTOC {
+            rebuiltTOC = try NUPArchive.normalizedDLCFields(archive.toc)
+        }
         let tocSize = rebuiltTOC.count
         let blob = max(normalizeLayout ? 0 : archive.blobOffset, try aligned(tocStart + UInt64(tocSize)))
         var cursor = max(archive.fileSize, blob), relocations: [Extent: UInt64] = [:], moves: [Move] = []

@@ -20,13 +20,14 @@ struct LibraryCoverEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(language.text("Cover vormerken")).font(.title2.bold())
-            Text(draft.archive.url.lastPathComponent).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+            WorkspaceHeading(title: language.text("Cover vormerken"), symbol: "photo", subtitle: draft.archive.url.lastPathComponent)
+            Divider()
             HStack(alignment: .top, spacing: 22) {
                 Group {
                     if let preview { Image(nsImage: preview).resizable().scaledToFit() }
                     else { Image(systemName: "photo.badge.plus").font(.system(size: 48)).foregroundStyle(.secondary) }
                 }.frame(width: 150, height: 150).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel(preview == nil ? language.text("Kein Cover") : language.text("Cover"))
                 VStack(alignment: .leading, spacing: 12) {
                     Picker(language.text("Paket"), selection: $packageIndex) {
                         ForEach(draft.archive.packages) { package in
@@ -35,24 +36,24 @@ struct LibraryCoverEditor: View {
                     }
                     LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
                     Button(language.text("Bild auswählen …")) { choosingImage = true }
-                    Text(language.text("PNG oder JPEG · maximal 16 MiB")).font(.caption).foregroundStyle(.secondary)
+                    Text(language.text("PNG oder JPEG · maximal 16 MiB")).font(.callout).foregroundStyle(.secondary)
                     if imageLoading { ProgressView().controlSize(.small) }
                 }.disabled(store.busy || imageLoading)
             }
             Text(language.text("Das Cover wird im gemeinsamen Entwurf vorgemerkt. Erst Übernehmen speichert Cover, Metadaten und Dateiänderungen gemeinsam in der NUP."))
-                .font(.caption).foregroundStyle(.secondary)
-            if let error = imageError ?? store.libraryCoverError { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                .font(.callout).foregroundStyle(.secondary)
+            if let error = imageError ?? store.libraryCoverError { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 if store.busy { ProgressView(value: store.fraction).frame(width: 100) }
                 Spacer()
                 Button(language.text("Abbrechen")) {
                     if store.busy { store.cancel() }
                     else { store.libraryCoverDraft = nil }
-                }.disabled(imageLoading)
+                }.keyboardShortcut(.cancelAction).disabled(imageLoading)
                 Button(language.text("Cover vormerken")) {
                     guard let chosen else { return }
                     store.saveLibraryCover(draft, package: packageIndex, cover: chosen.data)
-                }.buttonStyle(.borderedProminent).disabled(chosen == nil || store.busy || imageLoading)
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(chosen == nil || store.busy || imageLoading)
             }
         }
         .padding(24).frame(width: 610)

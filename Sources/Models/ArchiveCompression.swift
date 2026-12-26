@@ -40,7 +40,7 @@ enum NUPCompressionCodec: UInt8, CaseIterable, Sendable {
     }
 }
 
-struct ArchiveCompressionSummary: Equatable, Sendable {
+struct ArchiveCompressionSummary: Equatable, Sendable, Codable {
     private var counts = [Int](repeating: 0, count: NUPCompressionCodec.allCases.count)
     private(set) var unpackedBytes: Int64 = 0
 
@@ -58,6 +58,18 @@ struct ArchiveCompressionSummary: Equatable, Sendable {
     func count(_ codec: NUPCompressionCodec) -> Int { counts[Int(codec.rawValue)] }
 
     private var codecs: [NUPCompressionCodec] { NUPCompressionCodec.allCases.filter { count($0) > 0 } }
+
+    // Use the same classification as the library's "RAW (unkomprimiert)" label.
+    var isRawOnly: Bool { codecs == [.raw] }
+
+    var validForLibrary: Bool {
+        counts.count == NUPCompressionCodec.allCases.count && counts.allSatisfy { (0...4_000_000).contains($0) } && unpackedBytes >= 0
+    }
+
+    var filenameCodec: String {
+        let compressed = codecs.filter { $0 != .raw }
+        return (compressed.isEmpty ? codecs : compressed).map(\.shortName).joined(separator: "+")
+    }
 
     func title(in language: AppLanguage) -> String {
         let used = codecs

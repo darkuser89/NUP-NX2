@@ -6,7 +6,17 @@ struct MetadataView: View {
     let package: NUPPackage
 
     var body: some View {
-        if let draft = store.editDraft?.packages[package.id] ?? store.archive.map({ _ in ArchivePackageDraft(package) }) {
+        if let report = store.lastInspection, report.source?.revision == store.archive?.revision,
+           report.metadataRepairs[package.id] != nil, ArchiveMetadataEvidence.isCandidate(package) {
+            ContentUnavailableView {
+                Label(language.text("Metadaten reparieren"), systemImage: "wrench.and.screwdriver")
+            } description: {
+                Text(language.text("Die Feldnummern weichen von der Spezifikation ab. Die Reparatur ordnet Anwendungsdaten, Cover und Sprachdaten richtig zu."))
+            } actions: {
+                Button(language.text("NUP prüfen und reparieren")) { store.verify(deep: false) }
+                    .disabled(store.busy)
+            }
+        } else if let draft = store.editDraft?.packages[package.id] ?? store.archive.map({ _ in ArchivePackageDraft(package) }) {
             Form {
                 Section(language.text("Anwendungsdaten")) {
                     TextField(language.text("Titel"), text: binding(\.name, draft.name))
@@ -18,15 +28,15 @@ struct MetadataView: View {
                         Spacer()
                         if let data = draft.icon, let image = NSImage(data: data) {
                             Image(nsImage: image).resizable().scaledToFit().frame(width: 40, height: 40)
-                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .clipShape(RoundedRectangle(cornerRadius: 7)).accessibilityLabel(language.text("Cover"))
                         }
-                        Button(language.text("Auswählen …")) {
+                        Button(language.text("Bild auswählen …")) {
                             if let url = FilePanels.image() {
                                 do { binding(\.icon, draft.icon).wrappedValue = try FilePanels.imageData(url) }
                                 catch { store.error = error.localizedDescription }
                             }
                         }
-                        Button(language.text("Entfernen")) { binding(\.icon, draft.icon).wrappedValue = nil }.disabled(draft.icon == nil)
+                        Button(language.text("Entfernen")) { binding(\.icon, draft.icon).wrappedValue = nil }.accessibilityLabel(language.text("Cover entfernen")).disabled(draft.icon == nil)
                         if let packages = store.editDraft?.packages, packages.count > 1 {
                             coverMenu(packages)
                         }
@@ -35,15 +45,15 @@ struct MetadataView: View {
                         applicationDataMenu(store.editDraft?.packages ?? [])
                     }
                     Text(language.text("Leere Textfelder entfernen die jeweilige Angabe. Die Paketidentität bleibt geschützt."))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 Section(language.text("Sprachen")) {
                     if let notice = draft.decodingNotice {
-                        Text(notice).font(.caption).foregroundStyle(.secondary)
+                        Text(notice).font(.callout).foregroundStyle(.secondary)
                     } else {
                         HStack(spacing: 16) {
                             Text(language.text("Füllt nur leere Felder mit Titel und Cover dieses Pakets. Vorhandene Übersetzungen und Cover bleiben erhalten."))
-                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                             Button { store.stageStandardLanguages(package: package.id) } label: {
                                 Label(language.text("14 Sprachen ergänzen"), systemImage: "globe")
@@ -62,11 +72,11 @@ struct MetadataView: View {
                 }
                 Section(language.text("Paketidentität")) {
                     LabeledContent(language.text("Metadaten-Format"), value: language.text("Spezifikation v1"))
-                    LabeledContent(language.text("Titel-ID"), value: package.titleIDString)
+                    LabeledContent(language.text("Titel-ID"), value: package.titleIDString).textSelection(.enabled)
                     LabeledContent(language.text("Paketart"), value: package.kindName(in: language))
                     LabeledContent(language.text("Interne Version"), value: String(package.version))
                 }
-                if let error = draft.validationError { Text(error).font(.caption).foregroundStyle(.red) }
+                if let error = draft.validationError { Label(error, systemImage: "exclamationmark.triangle.fill").font(.callout).textSelection(.enabled) }
             }.formStyle(.grouped).textFieldStyle(.roundedBorder).disabled(store.busy || store.archive?.permitsEditing != true)
         }
     }
@@ -110,7 +120,7 @@ struct MetadataView: View {
                     }
                 }
             }
-        }.help(language.text("Ergänzt leere Felder und fehlende Sprachtitel im Entwurf."))
+        }.help(language.text("Ergänzt leere Felder. Beim Lesen aus dem Paket haben die Original-Icons des Spiels Vorrang."))
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<ArchivePackageDraft, Value>, _ fallback: Value) -> Binding<Value> {

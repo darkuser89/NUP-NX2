@@ -40,7 +40,11 @@ enum ArchiveFileCompressor {
         var stored = try output.offset() - start
         if usedCodec != .raw && stored >= size {
             try output.truncate(atOffset: start); try output.seek(toOffset: start)
-            let rawDigest = try read { try output.write(contentsOf: $0) }
+            context.meter?.beginRawReplay(size: size)
+            let rawDigest = try read { data in
+                try output.write(contentsOf: data)
+                context.meter?.record(data.count)
+            }
             try require(rawDigest == digest, L10n.text("Quelldatei wurde beim Packen verändert."))
             stored = size; usedCodec = .raw
         }
@@ -56,6 +60,12 @@ enum ArchiveFileCompressor {
         guard let encoder = ZSTD_createCCtx() else { throw NUPError(L10n.text("Zstandard-Speicher konnte nicht reserviert werden.")) }
         defer { ZSTD_freeCCtx(encoder) }
         _ = try StreamCodec.checked(ZSTD_CCtx_setParameter(encoder, ZSTD_c_compressionLevel, Int32(level)))
+        let workers = context.workers.count(size: size, level: level)
+        if workers > 1 {
+            _ = try StreamCodec.checked(ZSTD_CCtx_setParameter(encoder, ZSTD_c_nbWorkers, Int32(workers)))
+            let jobSize = ZstandardWorkers.jobSize(level: level)
+            _ = try StreamCodec.checked(ZSTD_CCtx_setParameter(encoder, ZSTD_c_jobSize, Int32(jobSize)))
+        }
         _ = try StreamCodec.checked(ZSTD_CCtx_setPledgedSrcSize(encoder, size))
         var buffer = [UInt8](repeating: 0, count: StreamCodec.chunkSize)
         func encodeChunk(_ data: Data, finish: Bool) throws {
@@ -155,8 +165,7 @@ private final class LZ4BlockEncoder {
     private var writtenOffsets: UInt64 = 0
     private var offsets = Data()
     private var pending = Data()
-    private var buffer = [UInt8](repeating: 0, count: 65536)
-    private var scratch = [UInt8](repeating: 0, count: compression_encode_scratch_buffer_size(COMPRESSION_LZ4_RAW))
+    private var block = LZ4BlockCompressor()
 
     init(size: UInt64, output: FileHandle, context: JobContext) throws {
         self.output = output; self.context = context
@@ -184,16 +193,7 @@ private final class LZ4BlockEncoder {
 
     private func writeBlock(_ data: Data) throws {
         try context.check()
-        let count = data.withUnsafeBytes { source in
-            buffer.withUnsafeMutableBufferPointer { target in
-                scratch.withUnsafeMutableBytes { scratch in
-                    compression_encode_buffer(target.baseAddress!, data.count - 1,
-                        source.bindMemory(to: UInt8.self).baseAddress!, source.count,
-                        scratch.baseAddress, COMPRESSION_LZ4_RAW)
-                }
-            }
-        }
-        try output.write(contentsOf: count > 0 ? Data(buffer.prefix(count)) : data)
+        try output.write(contentsOf: block.encode(data))
         writtenBlocks += 1
         offsets.appendLE(try output.offset() - start, width: 8)
         if offsets.count >= 65536 { try flushOffsets() }
@@ -212,5 +212,24 @@ private final class LZ4BlockEncoder {
         if !pending.isEmpty { try writeBlock(pending) }
         try require(writtenBlocks == blocks, L10n.text("Ungültige LZ4B-Blockanzahl."))
         try flushOffsets()
+    }
+}
+
+struct LZ4BlockCompressor {
+    private var buffer = [UInt8](repeating: 0, count: 65536)
+    private var scratch = [UInt8](repeating: 0, count: compression_encode_scratch_buffer_size(COMPRESSION_LZ4_RAW))
+
+    mutating func encode(_ data: Data) -> Data {
+        precondition(!data.isEmpty && data.count <= 65536)
+        let count = data.withUnsafeBytes { source in
+            buffer.withUnsafeMutableBufferPointer { target in
+                scratch.withUnsafeMutableBytes { scratch in
+                    compression_encode_buffer(target.baseAddress!, data.count - 1,
+                        source.bindMemory(to: UInt8.self).baseAddress!, source.count,
+                        scratch.baseAddress, COMPRESSION_LZ4_RAW)
+                }
+            }
+        }
+        return count > 0 ? Data(buffer.prefix(count)) : data
     }
 }

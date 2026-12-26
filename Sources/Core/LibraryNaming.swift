@@ -1,0 +1,155 @@
+import Foundation
+
+enum LibraryNaming {
+    static let useFolderKey = "packUseFolderName"
+    static let templateKey = "libraryFilenameTemplate"
+    static let standard = "{title} [{id}] [{version}]-{codec}"
+    static let fields = ["{title}", "{id}", "{version}", "{dlc}", "{codec}"]
+    static let example = Values(title: "Demo", id: "0400123456789000", version: "1.2.3", dlcs: 2, codec: "ZSTD")
+
+    struct Values: Sendable {
+        let title: String
+        let id: String
+        let version: String
+        let dlcs: Int
+        let codec: String
+
+        func filename(_ template: String) throws -> String {
+            var pattern = template.trimmingCharacters(in: .whitespacesAndNewlines)
+            if pattern.lowercased().hasSuffix(".nup") { pattern.removeLast(4) }
+            let invalid = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
+            let error = NUPError(L10n.text("Ungültige Vorlage. Verwende mindestens einen bekannten Platzhalter und keine Pfade."))
+            guard pattern.utf8.count <= 512, pattern.rangeOfCharacter(from: invalid) == nil,
+                  LibraryNaming.fields.contains(where: { pattern.contains($0) }) else { throw error }
+            let values = [title, id, version, String(dlcs), codec]
+            // Expand only tokens in the template. A title that contains braces
+            // cannot introduce new placeholders or directory components.
+            var name = ""
+            while let i = pattern.firstIndex(where: { $0 == "{" || $0 == "}" }) {
+                name += pattern[..<i]
+                let tail = pattern[i...]
+                guard let index = LibraryNaming.fields.firstIndex(where: { tail.hasPrefix($0) }) else { throw error }
+                let token = LibraryNaming.fields[index]
+                let raw = values[index].components(separatedBy: invalid).joined(separator: " ")
+                if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && index == 0 { throw NUPError(L10n.text("Kein Spieltitel in den Metadaten.")) }
+                pattern = String(tail.dropFirst(token.count))
+                if raw.isEmpty && ((name.last == "[" && pattern.first == "]") || (name.last == "(" && pattern.first == ")")) {
+                    name.removeLast()
+                    pattern.removeFirst()
+                    if pattern.first == "-" {
+                        while name.last == " " { name.removeLast() }
+                    }
+                } else {
+                    name += raw
+                }
+            }
+            name += pattern
+            name = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                .trimmingCharacters(in: CharacterSet(charactersIn: ". -_"))
+            guard !name.isEmpty, name.utf8.count <= 251 else {
+                throw NUPError(L10n.text("Der erzeugte Dateiname ist leer oder zu lang."))
+            }
+            try safeName(name)
+            return name + ".nup"
+        }
+    }
+
+    struct Source: Sendable {
+        let url: URL
+        let revision: FileRevision?
+        let values: Values?
+        let problem: String?
+    }
+
+    struct Row: Identifiable, Sendable {
+        let source: Source
+        var id: URL { source.url }
+        var destination: URL?
+        var reason: String?
+        var renamed = false
+    }
+
+    struct Plan: Identifiable, Sendable {
+        let id = UUID()
+        let sources: [Source]
+        let existing: Set<String>
+
+        func rows(template: String) -> [Row] {
+            var targets = [String: Int]()
+            var rows = sources.map { source -> Row in
+                guard let values = source.values else { return Row(source: source, reason: source.problem) }
+                do {
+                    let name = try values.filename(template)
+                    let url = source.url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false)
+                    if name == source.url.lastPathComponent { return Row(source: source, reason: L10n.text("Keine Änderung")) }
+                    let key = url.path.lowercased()
+                    if existing.contains(key) { return Row(source: source, reason: L10n.text("Name bereits belegt.")) }
+                    targets[key, default: 0] += 1
+                    return Row(source: source, destination: url)
+                } catch { return Row(source: source, reason: error.localizedDescription) }
+            }
+            for i in rows.indices {
+                if let url = rows[i].destination, targets[url.path.lowercased(), default: 0] > 1 {
+                    rows[i].reason = L10n.text("Mehrere Dateien hätten denselben Namen.")
+                    rows[i].destination = nil
+                }
+            }
+            return rows
+        }
+    }
+
+    static func prepare(_ entries: [LibraryEntry], catalog: LibrarySnapshot, protected: Set<URL>,
+                        context: JobContext) throws -> Plan {
+        let locked = Set(protected.map { $0.resolvingSymlinksInPath().path.lowercased() })
+        var sources: [Source] = []
+        for (i, entry) in entries.enumerated() {
+            try context.report(Double(i) / Double(entries.count), .verbatim(entry.name))
+            do {
+                guard !locked.contains(entry.url.resolvingSymlinksInPath().path.lowercased()) else {
+                    throw NUPError(L10n.text("Datei geöffnet oder für einen Auftrag reserviert."))
+                }
+                let result = try autoreleasepool { try LibraryMetadataReader.read(entry.url, context: context).item }
+                let values = Values(title: result.title ?? "", id: result.titleID.map { String(format: "%016llX", $0) } ?? "",
+                                    version: result.displayVersion ?? "", dlcs: result.dlcCount,
+                                    codec: result.compression?.filenameCodec ?? "")
+                sources.append(Source(url: entry.url, revision: result.revision, values: values, problem: nil))
+            } catch is CancellationError { throw CancellationError() }
+            catch { sources.append(Source(url: entry.url, revision: nil, values: nil, problem: error.localizedDescription)) }
+        }
+        return Plan(sources: sources, existing: Set(catalog.entries.map { $0.url.path.lowercased() }).union(locked))
+    }
+
+    struct Report: Sendable {
+        var rows: [Row]
+        var changes = [URL: URL]()
+        var cancelled = false
+    }
+
+    static func apply(_ rows: [Row], context: JobContext) -> Report {
+        var report = Report(rows: rows)
+        for (i, row) in rows.enumerated() {
+            guard let dest = row.destination, let revision = row.source.revision else { continue }
+            do {
+                try context.report(Double(i) / Double(rows.count), .verbatim(row.id.lastPathComponent))
+                guard row.id.deletingLastPathComponent().path == dest.deletingLastPathComponent().path,
+                      row.id.pathExtension.lowercased() == "nup", dest.pathExtension == "nup" else {
+                    throw NUPError(L10n.text("Ungültiger Zielordner."))
+                }
+                try requireNewDestination(dest)
+                try ArchiveContentJournal.requireNoPendingChanges(at: row.id)
+                try ArchiveContentJournal.requireNoPendingChanges(at: dest)
+                try revision.requireCurrent(at: row.id)
+                try context.check()
+                // Never use a copy/delete fallback or overwrite an existing name.
+                do { try TransactionJournal.nativeRename(row.id, dest) }
+                catch let failure as POSIXError where failure.code == .ENOTSUP {
+                    throw NUPError(L10n.text("Dieses Laufwerk unterstützt kein sicheres Umbenennen ohne Überschreiben."))
+                }
+                report.changes[row.id] = dest
+                report.rows[i].renamed = true
+            } catch is CancellationError { report.cancelled = true; break }
+            catch { report.rows[i].reason = error.localizedDescription }
+        }
+        return report
+    }
+}

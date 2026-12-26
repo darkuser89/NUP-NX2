@@ -2,6 +2,65 @@ import XCTest
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    func testConversionReplacesPreviousCodecInsteadOfAppending() {
+        let title = "Pokemon Legends Z-A Switch 2 Edition + Mega Dimension [0400F43008C44001]"
+        func name(_ source: String, _ codec: NUPCompressionCodec) -> String {
+            ArchiveConversionOptions(codec: codec).outputName(for: URL(fileURLWithPath: source))
+        }
+        let raw = name(title + ".nup", .raw)
+        XCTAssertEqual(raw, title + "-RAW.nup")
+        let compressed = name(raw, .zstandard)
+        XCTAssertEqual(compressed, title + "-ZSTD.nup")
+        XCTAssertEqual(name(compressed, .zstandard), compressed)
+        XCTAssertEqual(name(title + "-RAW-ZSTD.nup", .zstandard), compressed)
+        XCTAssertEqual(name(title + "-RAW-ZSTD.nup", .lz4b), title + "-LZ4B.nup")
+        XCTAssertEqual(name(title + "-lz4b-Raw-Zstd.NUP", .raw), raw)
+        XCTAssertEqual(name("Spiel [1.0.19] [RU] [LZ4].nup", .raw), "Spiel [1.0.19] [RU]-RAW.nup")
+        XCTAssertEqual(name("Spiel (LZ4)-RAW.nup", .zstandard), "Spiel-ZSTD.nup")
+        XCTAssertEqual(name("RAW.nup", .lz4b), "RAW-LZ4B.nup")
+        XCTAssertEqual(name("Spiel-RAW-Edition [v2].nup", .zstandard), "Spiel-RAW-Edition [v2]-ZSTD.nup")
+    }
+
+    func testDirectConversionPublishesOnlyVerifiedContentsAndRefusesCollisions() throws {
+        let source = try levelFixture(3)
+        let target = root.appendingPathComponent("direct.nup")
+        let observer = JobContext { fraction, _ in
+            if fraction >= 1 {
+                // Even at the last hash check the target must not be a readable NUP.
+                XCTAssertTrue(FileManager.default.fileExists(atPath: target.path))
+                XCTAssertNil(try? NUPArchive(url: target, recoverPendingMetadata: false))
+            }
+        }
+        let converted = try source.converted(to: target, options: .init(codec: .raw), context: observer, publication: .direct)
+        XCTAssertEqual(converted.files.map(\.hash), source.files.map(\.hash))
+        XCTAssertEqual(converted.packages.map(\.metadata), source.packages.map(\.metadata))
+        XCTAssertTrue(converted.files.allSatisfy { $0.codec == 0 })
+        try converted.verify(deep: true, context: JobContext())
+        XCTAssertThrowsError(try source.converted(to: target, options: .init(), context: JobContext(), publication: .direct))
+        try converted.revision.requireCurrent(at: target)
+        try source.revision.requireCurrent(at: source.url)
+    }
+
+    func testDirectConversionCancellationCleansOnlyOwnedFile() throws {
+        final class Control: @unchecked Sendable { weak var job: JobContext? }
+        let source = try levelFixture(3)
+        let target = root.appendingPathComponent("cancel-direct.nup")
+        let other = Data("replacement".utf8)
+        for replace in [false, true] {
+            let control = Control()
+            let context = JobContext { fraction, _ in
+                guard fraction >= 1 else { return }
+                if replace { try? other.write(to: target, options: .atomic) }
+                control.job?.cancel()
+            }
+            control.job = context
+            XCTAssertThrowsError(try source.converted(to: target, options: .init(codec: .lz4b), context: context, publication: .direct))
+            if replace { XCTAssertEqual(try Data(contentsOf: target), other) }
+            else { XCTAssertFalse(fm.fileExists(atPath: target.path)) }
+            try source.revision.requireCurrent(at: source.url)
+        }
+    }
+
     private func levelFixture(_ level: Int, codec: NUPCompressionCodec = .zstandard) throws -> NUPArchive {
         let folder = UUID().uuidString
         var bytes = Data()
@@ -180,6 +239,27 @@ extension NUPCoreTests {
         }
     }
 
+    func testMixedContainersConvertToFullyUncompressedRAW() throws {
+        let original = try rawConversionFixture()
+        let options = ArchiveConversionOptions(codec: .raw, level: 0)
+        for codec in [NUPCompressionCodec.zstandard, .lz4b] {
+            let input = try original.converted(to: root.appendingPathComponent(codec.shortName + ".nup"),
+                                               options: .init(codec: codec), context: JobContext())
+            XCTAssertGreaterThan(input.compression.count(codec), 0)
+            XCTAssertGreaterThan(input.compression.count(.raw), 0)
+            let target = root.appendingPathComponent(options.outputName(for: input.url))
+            XCTAssertEqual(target.lastPathComponent, codec.shortName + "-RAW.nup")
+            let result = try input.converted(to: target, options: options, context: JobContext())
+            XCTAssertEqual(result.compression.title(in: .de), "RAW (unkomprimiert)")
+            XCTAssertTrue(result.files.allSatisfy { $0.codec == 0 && $0.storedSize == $0.size })
+            XCTAssertEqual(result.files.map(\.hash), original.files.map(\.hash))
+            XCTAssertEqual(result.packages.map(\.metadata), original.packages.map(\.metadata))
+            XCTAssertEqual(result.uuid, original.uuid)
+            try result.verify(deep: true, context: JobContext())
+            try input.revision.requireCurrent(at: input.url)
+        }
+    }
+
     func testConversionTranscodesAndNormalizesReadOnlyUUIDWithoutEditingSource() throws {
         let source = try packed(), original = try Data(contentsOf: source.url)
         let lz4 = try source.converted(to: root.appendingPathComponent("lz4.nup"),
@@ -301,6 +381,46 @@ extension NUPCoreTests {
         XCTAssertFalse(try fm.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".nup-convert-") })
         // The conversion never rewrote the caller's externally changed source.
         XCTAssertEqual(try Data(contentsOf: source.url), before + Data([0]))
+    }
+
+    @MainActor func testSingleConversionUpdatesLibraryAndFailureClearsPreviousOutput() async throws {
+        let source = try rawConversionFixture()
+        let suite = "SingleConversion-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        defer { store.libraryMetadata.cancel() }
+        let folder = root.appendingPathComponent("library")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let library = try LibraryScanner.scan(folder)
+        XCTAssertNil(library.updatingFile(source))
+        store.library = library
+        store.libraryMetadata.load(library)
+        store.archive = source
+        let target = folder.appendingPathComponent("single.nup")
+        let deadline = Date().addingTimeInterval(15)
+        func waitFor(_ predicate: () -> Bool) async throws {
+            while !predicate() {
+                if Date() > deadline { throw NUPError("Timed out") }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        store.showConversion()
+        store.convert(options: .init(codec: .lz4b), destination: target)
+        try await waitFor { !store.busy }
+        XCTAssertEqual(store.outcome, .success)
+        XCTAssertNotNil(store.lastOutput)
+        XCTAssertEqual(store.library?.entries.map(\.relativePath), ["single.nup"])
+        let entry = try XCTUnwrap(store.library?.entries.first)
+        try ConversionSource(entry).validate()
+        try await waitFor { store.libraryMetadata.items[entry.url]?.compression != nil }
+        XCTAssertEqual(store.libraryMetadata.completed, 1)
+        store.showConversion()
+        store.convert(options: .init(), destination: target)
+        try await waitFor { !store.busy }
+        XCTAssertEqual(store.outcome, .failed)
+        XCTAssertNil(store.lastOutput)
+        XCTAssertEqual(store.library?.entries.count, 1)
     }
 
     @MainActor func testWorkspaceConversionKeepsDraftAndBuffersFinderUntilClosed() async throws {

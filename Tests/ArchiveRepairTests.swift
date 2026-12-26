@@ -32,7 +32,7 @@ extension NUPCoreTests {
         }
     }
 
-    private func repairNPDM(_ id: UInt64) -> Data {
+    func repairNPDM(_ id: UInt64) -> Data {
         var b = Data(count: 192)
         b.put(Data("META".utf8), at: 0); b.put(128, at: 0x70, width: 4); b.put(64, at: 0x74, width: 4)
         b.put(Data("ACI0".utf8), at: 128); b.put(id, at: 144, width: 8)

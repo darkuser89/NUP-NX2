@@ -119,14 +119,22 @@ struct ArchiveContentJournal {
                     L10n.text("Ungültiger Originalheader im Datei-Protokoll."))
         if layoutRepair {
             try bounded(start, oldCount, by: originalSize)
+            let oldBlob = try oldHeader.uint(56, 8), declared = try oldHeader.uint(64, 8)
             try require(try oldHeader.uint(4, 2) == 128 && start % 16 == 0 && start > 128 &&
-                        start + oldCount == originalSize && oldHeader.uint(56, 8) == originalSize &&
-                        oldHeader.uint(64, 8) >= originalSize && newHeader.uint(8, 8) == 128 && oldCount == tocSize &&
+                        start + oldCount == originalSize && declared >= originalSize &&
+                        newHeader.uint(8, 8) == 128 && oldCount == tocSize &&
                         prefixSize == min(originalSize, 128 + tocSize), L10n.text("Ungültiger Wiederherstellungsbereich."))
             try require(try oldTOC.sha256 == oldHeader.bytes(24, 32), L10n.text("Original-TOC im Protokoll ist beschädigt."))
+            if oldBlob != originalSize {
+                try require(declared == originalSize && oldBlob < start && prefixSize >= 240,
+                            L10n.text("Ungültiger Wiederherstellungsbereich."))
+                // Read the pre-repair prefix from the journal even after a torn TOC write.
+                try NUPArchive.validatePreviousTOC(readRange(input, offset: 176 + 128, count: 112),
+                                                   blob: oldBlob, active: oldTOC)
+            }
             // Normalization may relocate extents and metadata, but preserves
             // every file hash, codec, name, tree edge and package identity.
-            var expectedTOC = oldTOC
+            var expectedTOC = try oldBlob == originalSize ? oldTOC : NUPArchive.normalizedDLCFields(oldTOC)
             let pc = try integer(oldTOC.uint(4, 4)), dc = try integer(oldTOC.uint(8, 8)), fc = try integer(oldTOC.uint(16, 8))
             try require(pc <= oldTOC.count / 64 && dc <= oldTOC.count / 24 && fc <= oldTOC.count / 80 &&
                         48 + pc * 64 + dc * 24 + fc * 80 <= oldTOC.count, L10n.text("Ungültige Knotenanzahl im Datei-Protokoll."))

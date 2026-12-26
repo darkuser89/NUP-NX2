@@ -20,11 +20,17 @@ enum StreamCodec {
     }
 
     static func encode(_ url: URL, output: FileHandle, codec: NUPCompressionCodec = .zstandard,
-                       level: Int, context: JobContext) throws -> NUPFile {
+                       level: Int, planned: FileRevision? = nil, context: JobContext,
+                       progress: (Int) throws -> Void = { _ in }) throws -> NUPFile {
         let input = try regularFile(url)
         defer { try? input.close() }
+        let revision = try FileRevision(handle: input)
+        if let planned {
+            try require(revision == planned, L10n.text("Quelldatei wurde beim Packen verändert: \(String(describing: url.lastPathComponent))"))
+        }
         let expected = try input.seekToEnd()
-        return try ArchiveFileCompressor.encode(name: url.lastPathComponent, size: expected, output: output,
+        var firstPass = true
+        let encoded = try ArchiveFileCompressor.encode(name: url.lastPathComponent, size: expected, output: output,
                                                 codec: codec, level: level, context: context) { sink in
             try input.seek(toOffset: 0)
             var hash = SHA256()
@@ -37,10 +43,16 @@ enum StreamCodec {
                 try require(size <= expected, L10n.text("Quelldatei wurde beim Packen verändert."))
                 hash.update(data: data)
                 try sink(data)
+                if firstPass { try progress(data.count) }
             }
+            firstPass = false
             try require(size == expected, L10n.text("Quelldatei wurde beim Packen verändert: \(String(describing: url.lastPathComponent))"))
             return Data(hash.finalize())
         }
+        // Equal-length edits and replacements are invisible to byte counts.
+        try require(try FileRevision(handle: input) == revision && FileRevision(at: url) == revision,
+                    L10n.text("Quelldatei wurde beim Packen verändert."))
+        return encoded
     }
 
     static func consume(_ file: NUPFile, input: FileHandle, context: JobContext,

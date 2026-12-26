@@ -286,3 +286,133 @@ extension NUPCoreTests {
         XCTAssertLessThan(updated.fileSize - source.fileSize, 4096)
     }
 }
+
+extension NUPCoreTests {
+    // Keep the old, base-only TOC and all payloads. Append an expanded table
+    // with empty DLC roots, parent IDs, and the now outdated UUID in the header.
+    private func appendedPackagesFixture(count: Int = 2) throws -> URL {
+        try write("base/romfs/data", Data(repeating: 65, count: 65536))
+        let url = root.appendingPathComponent("expanded.nup")
+        let options = PackOptions(titleID: "0400000000002000", name: "Expanded", codec: .lz4b)
+        try NUPWriter.pack(source: root.appendingPathComponent("base"), destination: url,
+                           options: options, context: JobContext())
+        let base = try NUPArchive(url: url)
+        let old = base.toc, pool = try integer(old.uint(24, 8))
+        let fileStart = 112 + 24 * base.directories.count
+        let childStart = fileStart + 80 * base.files.count
+        var toc = Data(old.prefix(112))
+        var dirs = try old.bytes(112, fileStart - 112)
+        var children = Data()
+        for position in stride(from: childStart, to: pool, by: 4) {
+            let node = try integer(old.uint(position, 4))
+            children.appendLE(UInt64(node < base.directories.count ? node : node + 2 * count), width: 4)
+        }
+        for index in 0..<count {
+            let rootID = base.directories.count + index * 2
+            var package = NUPPackage(id: index + 1)
+            package.titleID = 0x0400000000003001 + UInt64(index)
+            package.kind = 2; package.root = rootID; package.romfs = rootID + 1
+            toc.append(Data(count: 64))
+            NUPWriter.putPackage(package, into: &toc, at: toc.count - 64)
+            var pair = Data(count: 48)
+            pair.put(UInt64(children.count / 4), at: 8, width: 4)
+            pair.put(1, at: 12, width: 4)
+            pair.put(UInt64(UInt32.max), at: 16, width: 8)
+            pair.put(try old.bytes(112 + 24, 8), at: 24)
+            pair.put(UInt64(rootID), at: 40, width: 8)
+            dirs.append(pair)
+            children.appendLE(UInt64(rootID + 1), width: 4)
+        }
+        toc.append(dirs)
+        toc.append(try old.bytes(fileStart, childStart - fileStart))
+        toc.append(children)
+        toc.put(UInt64(toc.count), at: 24, width: 8)
+        toc.append(old.suffix(from: pool))
+        toc.put(UInt64(count + 1), at: 4, width: 4)
+        toc.put(UInt64(base.directories.count + 2 * count), at: 8, width: 8)
+        var data = try Data(contentsOf: url)
+        while data.count % 16 != 0 { data.append(0) }
+        data.put(UInt64(data.count), at: 8, width: 8)
+        data.put(UInt64(toc.count), at: 16, width: 8)
+        data.put(toc.sha256, at: 24)
+        data.append(toc)
+        data.put(UInt64(data.count), at: 64, width: 8)
+        data.put(UInt64(count + 1), at: 72, width: 4)
+        try data.write(to: url)
+        return url
+    }
+
+    @MainActor func testAppendedPackageTOCOnlyRepairsOnExplicitOpen() async throws {
+        let url = try appendedPackagesFixture(count: 51), before = try Data(contentsOf: url)
+        let archive = try NUPArchive(url: url, recoverPendingMetadata: false, validation: .browsing)
+        XCTAssertTrue(archive.hasAppendedPackageTOC)
+        XCTAssertFalse(archive.hasCanonicalUUID)
+        XCTAssertEqual(archive.files.first?.codec, 2)
+        XCTAssertTrue(try ArchiveDiagnosis.inspect(url).canRepair)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        let suite = "NUPAppended-\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: preferences)
+        store.open(url)
+        let deadline = Date().addingTimeInterval(10)
+        while store.busy && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(store.error); XCTAssertNil(store.repairReport); XCTAssertNotNil(store.editDraft)
+        let repaired = try XCTUnwrap(store.archive)
+        XCTAssertTrue(repaired.hasCanonicalLayout && repaired.hasCanonicalUUID && repaired.permitsEditing)
+        XCTAssertEqual(repaired.packages.count, 52)
+        XCTAssertEqual(repaired.packages.map(\.titleID), archive.packages.map(\.titleID))
+        XCTAssertEqual(repaired.packages.map(\.metadata), archive.packages.map(\.metadata))
+        XCTAssertEqual(repaired.files.map(\.hash), archive.files.map(\.hash))
+        try NUPArchive(url: url).verify(deep: true, context: JobContext())
+        let finished = try Data(contentsOf: url)
+        _ = try ArchiveRepair.correctOnOpen(repaired, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: url), finished)
+    }
+
+    func testAppendedPackageTOCConversionPreservesOriginal() throws {
+        let url = try appendedPackagesFixture(), before = try Data(contentsOf: url)
+        let source = try NUPArchive(url: url, validation: .browsing)
+        let converted = try source.converted(to: root.appendingPathComponent("raw.nup"),
+                                             options: .init(codec: .raw), context: JobContext())
+        XCTAssertTrue(converted.permitsEditing)
+        XCTAssertEqual(converted.packages.map(\.titleID), source.packages.map(\.titleID))
+        try converted.verify(deep: true, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
+    func testAppendedPackageTOCRecoversEvenWithOverwrittenFrontTable() throws {
+        let url = try appendedPackagesFixture(), before = try Data(contentsOf: url)
+        for phase in 0...4 {
+            try interruptedLayout(url, phase: phase)
+            let restored = try NUPArchive(url: url, validation: .browsing)
+            XCTAssertTrue(restored.hasAppendedPackageTOC)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+        try interruptedLayout(url, phase: 4, committed: true)
+        try NUPArchive(url: url).verify(deep: true, context: JobContext())
+    }
+
+    func testAppendedPackageTOCRejectsAmbiguousOrDamagedTables() throws {
+        let url = try appendedPackagesFixture(), before = try Data(contentsOf: url)
+        let start = try integer(before.uint(8, 8))
+        let dirs = 48 + 3 * 64, files = dirs + 6 * 24
+        func rejects(_ change: (inout Data) -> Void, rehash: Bool = true) throws {
+            var bytes = before
+            change(&bytes)
+            if rehash { bytes.put(Data(bytes.suffix(from: start)).sha256, at: 24) }
+            try bytes.write(to: url)
+            XCTAssertThrowsError(try NUPArchive(url: url, validation: .browsing))
+            XCTAssertFalse(try ArchiveDiagnosis.inspect(url).canRepair)
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+        try rejects { $0[128] ^= 1 }
+        try rejects { $0[128 + 48] ^= 1 }
+        try rejects { $0.put(144, at: 56, width: 8) }
+        try rejects { $0.put(128, at: start + files + 16, width: 8) }
+        try rejects { $0.put(UInt64(start), at: start + 48 + 32, width: 8) }
+        try rejects { $0[start + dirs + 3 * 24 + 16] ^= 1 }
+        try rejects { $0[start + dirs + 16] ^= 1 }
+        try rejects({ $0[start + 48] ^= 1 }, rehash: false)
+    }
+}

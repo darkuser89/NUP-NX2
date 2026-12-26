@@ -43,6 +43,15 @@ struct ArchiveEditRequest: Sendable {
 }
 
 extension NUPArchive {
+    /// A document-open event can change ctime without changing the NUP.
+    /// The TOC digest does not cover the contents of the metadata blocks.
+    func matchesMetadataSnapshot(_ other: NUPArchive) -> Bool {
+        url == other.url &&
+        (revision == other.revision || revision.differsOnlyInChangeTime(from: other.revision)) &&
+        header == other.header && toc == other.toc && packages.count == other.packages.count &&
+        zip(packages, other.packages).allSatisfy { $0.metadata == $1.metadata }
+    }
+
     /// macOS can change ctime alone when recording that a document was opened.
     /// Only metadata-only saves may refresh their baseline, before any write.
     /// In-place callers hold the write lock throughout validation and commit.
@@ -55,8 +64,7 @@ extension NUPArchive {
         try context.check()
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
         let fresh = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
-        try require(fresh.revision == current && fresh.header == header && fresh.toc == toc &&
-                    zip(fresh.packages, packages).allSatisfy { $0.metadata == $1.metadata }, conflict)
+        try require(fresh.revision == current && fresh.matchesMetadataSnapshot(self), conflict)
         try current.requireCurrent(at: url)
         return current
     }

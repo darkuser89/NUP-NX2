@@ -1,6 +1,31 @@
 import Foundation
 
 extension WorkspaceStore {
+    func checkLibraryMetadata(_ entries: [LibraryEntry]) {
+        guard !busy, let library, !entries.isEmpty, metadataBatch == nil, namingPlan == nil, !showingConversion,
+              libraryCoverDraft == nil, pendingNavigation == nil, repairReport == nil else { return }
+        let selected = Set(entries.map(\.url))
+        let targets = library.entries.filter { selected.contains($0.url) }
+        guard targets.count == selected.count else { return }
+        perform(.localized("Metadaten prüfen")) { context in
+            let batch = LibraryMetadataBatch.check(targets, context: context)
+            return JobResult(message: batch.summary, metadataResult: .init(batch: batch), preferLibrary: true)
+        }
+    }
+
+    func repairLibraryMetadata() {
+        guard !busy, !hasPendingEdits, let batch = metadataBatch, batch.readyCount > 0,
+              let library else { return }
+        let urls = Set(library.entries.map(\.url))
+        guard batch.items.allSatisfy({ urls.contains($0.id) }) else { return }
+        let opened = archive
+        perform(.localized("Metadaten reparieren")) { context in
+            let result = batch.repair(opened: opened, context: context)
+            return JobResult(message: result.batch.summary, archive: result.opened,
+                             metadataResult: result, preferLibrary: true)
+        }
+    }
+
     func stageStandardLanguages(package: Int) {
         guard !busy, let draft = editDraft, draft.archive.permitsEditing,
               draft.packages.indices.contains(package) else { return }
@@ -46,17 +71,16 @@ extension WorkspaceStore {
             let control: ApplicationControl
             let source: String
             if let file {
-                control = try ApplicationControl.read(from: file)
+                control = try ApplicationControl.read(from: file, context: context)
                 source = file.lastPathComponent
             } else {
                 (control, source) = try ApplicationControl.read(from: draft.archive, package: package, context: context)
             }
             try context.check()
             var updated = draft
-            let changed = updated.packages[package].fillMissing(name: control.name, publisher: control.publisher,
-                version: control.displayVersion, titles: control.titles)
-            return JobResult(message: changed ? .localized("\(String(describing: source)) · Fehlende Anwendungsdaten vorgemerkt.") :
-                .localized("\(String(describing: source)) gelesen · Keine fehlenden Anwendungsdaten zum Ergänzen."),
+            let changed = updated.packages[package].importApplicationData(control, fromPackage: file == nil)
+            return JobResult(message: changed ? .localized("\(String(describing: source)) · Anwendungsdaten vorgemerkt.") :
+                .localized("\(String(describing: source)) gelesen · Keine Änderungen erforderlich."),
                 editDraft: changed ? updated : nil)
         }
     }

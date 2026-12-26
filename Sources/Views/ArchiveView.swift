@@ -54,7 +54,7 @@ struct ArchiveView: View {
                 Picker(language.text("Ansicht"), selection: $tab) {
                     Text(language.text("Inhalte")).tag(0)
                     Text(language.text("Metadaten")).tag(1)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 212)
+                }.pickerStyle(.segmented).labelsHidden().frame(minWidth: 192, idealWidth: 224, maxWidth: 260).accessibilityLabel(language.text("Ansicht"))
                 Spacer(minLength: 0)
                 if tab == 0 {
                     fileActions
@@ -64,7 +64,7 @@ struct ArchiveView: View {
                     Text(archive.permitsEditing
                          ? language.text("Änderungen werden vorgemerkt und erst mit Übernehmen gespeichert.")
                          : language.text("Metadaten sind in diesem Nur-Lesen-Modus schreibgeschützt."))
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 }
             }.padding(.horizontal, 22).padding(.vertical, 11)
             if tab == 0 { fileBrowser }
@@ -144,7 +144,7 @@ struct ArchiveView: View {
                     if let data = icon, let image = NSImage(data: data) {
                         Image(nsImage: image).resizable().scaledToFit()
                     } else {
-                        Image(systemName: "shippingbox.fill").font(.system(size: 32)).foregroundStyle(.tint)
+                        NUPDocumentIcon(size: 62)
                     }
                 }
                 .frame(width: 72, height: 72)
@@ -155,7 +155,7 @@ struct ArchiveView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     let name = store.editDraft?.packages[package.id].name ?? package.text(5, profile: store.profile)
                     let title = name.isEmpty ? archive.url.deletingPathExtension().lastPathComponent : name
-                    Text(title).font(.title2.bold()).lineLimit(1).textSelection(.enabled).help(title)
+                    Text(title).font(.title2.bold()).accessibilityHeading(.h1).lineLimit(2).textSelection(.enabled).help(title)
                         .accessibilityAddTraits(.isHeader)
                     Text(archive.url.lastPathComponent).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(archive.url.path)
@@ -195,7 +195,7 @@ struct ArchiveView: View {
                 } label: {
                     Label(language.text("Weitere Aktionen"), systemImage: "ellipsis.circle")
                 }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
-                    .frame(width: 24).disabled(store.busy).help(language.text("Weitere Aktionen"))
+                    .frame(width: 32, height: 30).disabled(store.busy).help(language.text("Weitere Aktionen"))
             }
             HStack(spacing: 14) {
                 Picker(language.text("Paket"), selection: $store.packageIndex) {
@@ -205,9 +205,16 @@ struct ArchiveView: View {
                 }.frame(minWidth: 220, idealWidth: 270, maxWidth: 325).disabled(store.busy)
                     .help(language.text("Entpackte Größe: \(archive.compression(package: package.id).unpackedSize)"))
                 HStack(spacing: 6) {
-                    Text(language.text("Titel-ID")).font(.caption)
+                    Text(language.text("Titel-ID")).font(.callout)
                     Text(package.titleIDString).font(.callout.monospaced()).textSelection(.enabled)
-                }.foregroundStyle(.secondary).fixedSize()
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(package.titleIDString, forType: .string)
+                    } label: {
+                        Label(language.text("Titel-ID kopieren"), systemImage: "doc.on.doc")
+                            .labelStyle(.iconOnly).frame(width: 24, height: 28)
+                    }.buttonStyle(.borderless).help(language.text("Titel-ID kopieren"))
+                }.fixedSize()
                 if package.flags & 1 != 0 {
                     Label(language.text("Standalone-Update"), systemImage: "square.stack.3d.up")
                         .labelStyle(.iconOnly).foregroundStyle(.secondary).help(language.text("Standalone-Update"))
@@ -224,7 +231,7 @@ struct ArchiveView: View {
                             Text(description)
                         }
                         Label(description, systemImage: "shippingbox")
-                    }.font(.caption).help(language.text("Paket-Kompression") + "\n" + title + "\n" + compression.details)
+                    }.font(.callout).help(language.text("Paket-Kompression") + "\n" + title + "\n" + compression.details)
                 }
             }
         }
@@ -268,7 +275,7 @@ struct ArchiveView: View {
                     Label(language.text("Entfernen zurücknehmen"), systemImage: "arrow.uturn.backward")
                 }.help(language.text("Entfernen zurücknehmen"))
             }
-        }.labelStyle(.iconOnly).disabled(store.busy || !resultsReady)
+        }.labelStyle(.iconOnly).controlSize(.large).disabled(store.busy || !resultsReady)
     }
 
     private var fileBrowser: some View {
@@ -286,29 +293,34 @@ struct ArchiveView: View {
                 TableColumn(language.text("Name")) { node in
                     HStack(spacing: 8) {
                         Image(systemName: node.isDirectory ? "folder.fill" : "doc")
-                            .foregroundStyle(node.isDirectory ? Color.studioAccent : Color.secondary)
+                            .foregroundStyle(selection.contains(node.id) ? Color.white : (node.isDirectory ? Color.studioAccent : .secondary))
                             .frame(width: 18)
+                            .accessibilityLabel(node.isDirectory ? language.text("Ordner") : language.text("Datei"))
                         Text(node.name).lineLimit(1).truncationMode(.middle).help(node.name)
                             .strikethrough(node.id >= archive.directories.count && store.editDraft?.removals.contains(node.id - archive.directories.count) == true)
-                        if node.id < 0 { Image(systemName: "plus.circle.fill").foregroundStyle(.green).help(language.text("Hinzufügen vorgemerkt")) }
+                        if node.id < 0 { Image(systemName: "plus.circle.fill").foregroundStyle(selection.contains(node.id) ? Color.white : .green).accessibilityLabel(language.text("Hinzufügen vorgemerkt")).help(language.text("Hinzufügen vorgemerkt")) }
                         else if node.id >= archive.directories.count && store.editDraft?.removals.contains(node.id - archive.directories.count) == true {
-                            Image(systemName: "minus.circle.fill").foregroundStyle(.orange).help(language.text("Entfernen vorgemerkt"))
+                            Image(systemName: "minus.circle.fill").foregroundStyle(selection.contains(node.id) ? Color.white : .orange).accessibilityLabel(language.text("Entfernen vorgemerkt")).help(language.text("Entfernen vorgemerkt"))
                         }
-                    }.padding(.vertical, 3)
+                    }.padding(.vertical, 5)
+                        .accessibilityElement(children: .combine)
+                        .foregroundStyle(selection.contains(node.id) ? Color.white : .primary)
+                        .background(WorkspaceRowHighlight(selected: selection.contains(node.id)))
                 }.width(min: 170, ideal: 260)
                 TableColumn(language.text("Größe")) { node in
-                    Text(size(node.size)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+                    Text(size(node.size)).foregroundStyle(selection.contains(node.id) ? Color.white : .primary).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }.width(90)
                 TableColumn(language.text("Gespeichert")) { node in
-                    Text(size(node.storedSize)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+                    Text(size(node.storedSize)).foregroundStyle(selection.contains(node.id) ? Color.white : .primary).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }.width(language == .ro ? 128 : 100)
                 TableColumn(language.text("Codec")) { node in
                     Text(node.id < 0 ? language.text("Neu") : (node.codec.flatMap(NUPCompressionCodec.init(rawValue:))?.shortName ?? "—"))
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.callout.monospaced()).foregroundStyle(selection.contains(node.id) ? Color.white : .primary)
                         .help(node.codec.flatMap(NUPCompressionCodec.init(rawValue:))?.name(in: language) ?? "")
-                }.width(54)
+                }.width(80)
             }
             .padding(.horizontal, 14)
+            .accessibilityLabel(language.text("Inhalte"))
             .disabled(store.busy || !resultsReady)
             .overlay {
                 if loadedQuery?.package != package.id { ProgressView().controlSize(.small) }
@@ -325,6 +337,7 @@ struct ArchiveView: View {
                         .help(destination.path + "\n" + language.text("Ordner in der Liste auswählen, um das Ziel für neue Dateien festzulegen."))
                     Spacer()
                     Image(systemName: "info.circle")
+                        .accessibilityLabel(language.text("Änderungen werden vorgemerkt und erst mit Übernehmen gespeichert."))
                         .help(language.text("Dateiänderungen werden vorgemerkt. Erst Übernehmen speichert sie gemeinsam mit den Metadaten; vorhandene Dateien werden nicht neu komprimiert."))
                 }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 22).padding(.vertical, 8)
             }

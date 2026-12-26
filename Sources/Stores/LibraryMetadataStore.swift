@@ -9,7 +9,7 @@ final class LibraryMetadataStore: ObservableObject {
     private(set) var items: [URL: LibraryItemMetadata] = [:]
     private(set) var generation = UUID()
     private let covers = NSCache<NSURL, NSImage>()
-    private let loader = LibraryMetadataLoader()
+    private let loader = LibraryMetadataLoader.shared
     private var snapshot: LibrarySnapshot?
     private var task: Task<Void, Never>?
     private var context = JobContext()
@@ -61,13 +61,13 @@ final class LibraryMetadataStore: ObservableObject {
                 let now = clock.now
                 // Show the first result immediately, then coalesce fast reads.
                 if processed == 1 || processed % 16 == 0 || lastPublication.duration(to: now) >= .milliseconds(100) {
-                    self.completed = processed
+                    self.completed = self.items.count
                     if unpublished { self.revision += 1; unpublished = false }
                     lastPublication = now
                 }
             }
             if let self, self.generation == identifier {
-                self.completed = processed
+                self.completed = self.items.count
                 if unpublished { self.revision += 1 }
                 self.loading = false
             }
@@ -88,17 +88,35 @@ final class LibraryMetadataStore: ObservableObject {
         }
     }
 
-    func update(_ archive: NUPArchive) {
-        guard snapshot?.entries.contains(where: { $0.url == archive.url }) == true else { return }
+    func update(_ changes: [URL: LibraryMetadataResult], in catalog: LibrarySnapshot) {
+        snapshot = catalog
+        for entry in catalog.entries {
+            guard let result = changes[entry.url] else { continue }
+            entryRevisions[entry.url] = UUID()
+            apply(result, to: entry.url, publish: false)
+            Task { [loader] in await loader.save(result, at: entry.url) }
+        }
+        completed = items.count
+        revision += 1
+    }
+
+    func update(_ archive: NUPArchive, in catalog: (snapshot: LibrarySnapshot, url: URL)? = nil) {
+        if let catalog { snapshot = catalog.snapshot }
+        let url = catalog?.url ?? archive.url
+        guard snapshot?.entries.contains(where: { $0.url == url }) == true else { return }
         // Keep edits fresh without rebuilding the whole catalog or decoding images on the main thread.
-        let identifier = generation, token = UUID(), url = archive.url, packages = archive.packages, compression = archive.compression
+        let identifier = generation, token = UUID(), packages = archive.packages, compression = archive.compression
         entryRevisions[url] = token
         Task { [weak self] in
-            let result = await Task.detached(priority: .utility) {
+            var result = await Task.detached(priority: .utility) {
                 autoreleasepool { LibraryMetadataReader.metadata(from: packages, compression: compression) }
             }.value
+            result.item.revision = archive.revision
+            result.item.archiveHeader = archive.header
             guard let self, self.generation == identifier, self.entryRevisions[url] == token else { return }
             self.apply(result, to: url)
+            await self.loader.save(result, at: url)
+            self.completed = self.items.count
         }
     }
 

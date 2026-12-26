@@ -233,8 +233,19 @@ struct MetadataTransaction {
         }
     }
     static func syncDirectory(_ url: URL) {
-        let descriptor = Darwin.open(url.path, O_RDONLY | O_DIRECTORY)
-        if descriptor >= 0 { _ = fsync(descriptor); Darwin.close(descriptor) }
+        try? requireDirectorySync(url)
+    }
+
+    /// A verified output is not a safe replacement for its source if the
+    /// destination directory could not be synchronized.
+    static func requireDirectorySync(_ url: URL) throws {
+        let descriptor = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(descriptor) }
+        while fsync(descriptor) != 0 {
+            let code = errno
+            if code != EINTR { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+        }
     }
     static func lock(_ file: FileHandle, metadataSave context: JobContext? = nil) throws {
         // A preceding save may still be releasing its lock on a network share.
@@ -252,6 +263,7 @@ struct MetadataTransaction {
 
     @discardableResult
     static func update(archive: NUPArchive, package index: Int, metadata: [UInt16: Data], context: JobContext,
+                       validateLocked: ((FileRevision) throws -> Void)? = nil,
                        didRollback: ((NUPArchive) -> Void)? = nil) throws -> NUPArchive {
         try require(archive.permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nur über die bestätigte Reparatur geschrieben werden."))
         try require(archive.packages.indices.contains(index), L10n.text("Paket existiert nicht."))
@@ -261,6 +273,7 @@ struct MetadataTransaction {
         try lock(file, metadataSave: context)
         try ArchiveContentJournal.requireNoPendingChanges(at: archive.url)
         let source = try archive.metadataSaveRevision(file: file, context: context)
+        try validateLocked?(source)
         if metadata == archive.packages[index].metadata { return archive }
         let transaction = try MetadataTransaction(archive: archive, package: index, metadata: metadata, input: file)
         try context.check()

@@ -36,6 +36,7 @@ struct ArchivePackageDraft: Sendable {
     var source: String
     var buildID: String
     private let originalBuild: String
+    private var importedControl: Data?
     var icon: Data?
     var localized: [LocalizedEntry] = []
     private let originalLocalized: [LocalizedEntry]
@@ -66,21 +67,50 @@ struct ArchivePackageDraft: Sendable {
         originalLocalized = localized
     }
 
-    mutating func fillMissing(name: String, publisher: String, version: String = "", titles: [String: String] = [:]) -> Bool {
+    mutating func importApplicationData(_ control: ApplicationControl, fromPackage: Bool) -> Bool {
+        // Never embed a manually selected external control record into a different game.
+        let addControl = fromPackage && original.metadata[2] == nil && importedControl == nil && control.rawData != nil
+        if addControl { importedControl = control.rawData }
+        // A non-empty, undecodable text record is not a missing value.
+        func readable(_ tag: UInt16) -> Bool {
+            guard let data = original.metadata[tag] else { return true }
+            return String(data: data, encoding: .utf8) != nil
+        }
+        let changed = fillMissing(name: readable(5) ? control.name : "", publisher: readable(6) ? control.publisher : "",
+                                  version: readable(4) ? control.displayVersion : "", titles: control.titles,
+                                  cover: control.icons.cover(for: control.primaryLanguage),
+                                  icons: control.icons.localized, preferGameIcons: fromPackage)
+        return addControl || changed
+    }
+
+    mutating func fillMissing(name: String, publisher: String, version: String = "", titles: [String: String] = [:],
+                              cover: Data? = nil, icons: [String: Data] = [:], preferGameIcons: Bool = false) -> Bool {
+        // Only decoded original icons from this package take precedence.
+        // Compare bytes rather than dimensions so repeated imports are a no-op.
+        func prefers(_ candidate: Data, over current: Data?) -> Bool {
+            current == nil || (preferGameIcons && candidate != current)
+        }
         var changed = false
         if self.name.isEmpty && !name.isEmpty { self.name = name; changed = true }
         if self.publisher.isEmpty && !publisher.isEmpty { self.publisher = publisher; changed = true }
         if displayVersion.isEmpty && !version.isEmpty { displayVersion = version; changed = true }
+        if let cover, prefers(cover, over: icon) { icon = cover; changed = true }
         // An opaque language list must survive importing unrelated text fields.
         if decodingNotice == nil {
-            for (tag, title) in titles.sorted(by: { $0.key < $1.key }) {
+            for tag in Set(titles.keys).union(icons.keys).sorted() {
                 if let index = localized.firstIndex(where: { $0.tag == tag }) {
-                    guard localized[index].title.isEmpty else { continue }
-                    localized[index].title = title
+                    if localized[index].title.isEmpty, let title = titles[tag] {
+                        localized[index].title = title
+                        changed = true
+                    }
+                    if let image = icons[tag], prefers(image, over: localized[index].icon) {
+                        localized[index].icon = image
+                        changed = true
+                    }
                 } else {
-                    localized.append(LocalizedEntry(language: tag, title: title))
+                    localized.append(LocalizedEntry(language: tag, title: titles[tag] ?? "", icon: icons[tag]))
+                    changed = true
                 }
-                changed = true
             }
         }
         return changed
@@ -136,7 +166,7 @@ struct ArchivePackageDraft: Sendable {
     var hasChanges: Bool {
         name != original.text(5, profile: .specification) || publisher != original.text(6, profile: .specification) ||
         displayVersion != original.text(4, profile: .specification) || source != original.text(8, profile: .specification) ||
-        buildID != originalBuild || icon != original.metadata[3] || localized != originalLocalized
+        buildID != originalBuild || importedControl != nil || icon != original.metadata[3] || localized != originalLocalized
     }
     var validationError: String? {
         if buildID != originalBuild && !buildID.isEmpty && (buildID.utf8.count != 64 || !buildID.utf8.allSatisfy({
@@ -150,6 +180,7 @@ struct ArchivePackageDraft: Sendable {
     func metadata() throws -> [UInt16: Data] {
         if let error = validationError { throw NUPError(error) }
         var result = original.metadata
+        if let importedControl { result[2] = importedControl }
         for (type, text) in [(UInt16(5), name), (6, publisher), (4, displayVersion), (8, source)] {
             if text != original.text(type, profile: .specification) { result[type] = text.isEmpty ? nil : Data(text.utf8) }
         }

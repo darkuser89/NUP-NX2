@@ -1,9 +1,105 @@
 import Foundation
 
+/// Older writers started at tag 0. Some editors then rewrote only the three
+/// display strings at 4...6. Never infer the layout from tag 0 alone.
+enum ArchiveMetadataEvidence {
+    static func isCandidate(_ package: NUPPackage) -> Bool {
+        let fields = package.metadata
+        guard let first = fields[0], let second = fields[1], second.count == ApplicationControl.size,
+              first.starts(with: "META".utf8) else { return false }
+        return (try? ArchivePackageEvidence.programID(first)) != nil &&
+            (try? ArchivePackageEvidence.programID(second)) == nil
+    }
+
+    static func supplement(_ old: ArchivePackageDraft, from control: ApplicationControl) throws
+        -> ([UInt16: Data], ApplicationMetadataChanges)? {
+        // Never interpret an unverified legacy layout as standard records.
+        let package = old.original
+        guard !isCandidate(package) else { return nil }
+        var draft = old
+        guard draft.importApplicationData(control, fromPackage: true) else { return nil }
+        let fields = try draft.metadata()
+        guard fields != package.metadata else { return nil }
+        var changes = ApplicationMetadataChanges()
+        if old.icon != draft.icon {
+            changes.oldCover = old.icon.flatMap(LibraryMetadataReader.imageSize)
+            changes.newCover = draft.icon.flatMap(LibraryMetadataReader.imageSize)
+        }
+        let previous = Dictionary(uniqueKeysWithValues: old.localized.map { ($0.language, $0) })
+        for entry in draft.localized {
+            let prior = previous[entry.language]
+            if !entry.title.isEmpty && (prior?.title.isEmpty ?? true) { changes.titlesAdded += 1 }
+            if entry.icon != prior?.icon { changes.iconsChanged += 1 }
+        }
+        return (fields, changes)
+    }
+
+    /// The caller has verified the package's own main.npdm and its program ID.
+    static func corrected(_ package: NUPPackage, npdm: Data, context: JobContext) throws -> [UInt16: Data] {
+        let fields = package.metadata
+        let unclear = L10n.text("Die Metadaten lassen sich nicht eindeutig zuordnen. Die Originalwerte bleiben erhalten.")
+        guard fields[0] == npdm, let nacp = fields[1], fields[10] == nil else { throw NUPError(unclear) }
+        let control = try ApplicationControl(nacp, preferredLanguages: [])
+        let text = LibraryMetadataReader.readableText
+        let fourth = text(fields[4])
+        let duplicateVersion = fields[3] != nil && fields[3] == fields[4]
+        let hybrid = duplicateVersion || (fields[3] == nil && fourth == control.displayVersion)
+        if hybrid {
+            try require(fourth != nil && (fourth == control.displayVersion ||
+                text(fields[5]).map(control.titles.values.contains) == true), unclear)
+            try require(fields[6] == nil || text(fields[6]) != nil, unclear)
+        } else {
+            // A different value at 4 could also be a conflicting version.
+            // Only move it to the title slot when corroborated by the NACP.
+            if fields[4] != nil {
+                try require(fourth.map(control.titles.values.contains) == true, unclear)
+            } else if fields[5] != nil {
+                try require(text(fields[5]) == control.publisher, unclear)
+            }
+            try require(fields[6] == nil || fields[6]?.count == 32, unclear)
+        }
+        try require(fields[3] == nil || text(fields[3]) != nil, unclear)
+        try require(fields[5] == nil || text(fields[5]) != nil, unclear)
+        // A 32-byte field at 7 may already be a build ID.
+        try require(fields[7] == nil || (fields[7]?.count != 32 && text(fields[7]) != nil), unclear)
+
+        if let cover = fields[2] {
+            try require(LibraryMetadataReader.makeThumbnail(cover) != nil, unclear)
+        }
+        if let titles = fields[8] {
+            for value in try MetadataCodec.localized(titles).values {
+                try context.check()
+                try require(text(value) != nil, unclear)
+            }
+        }
+        if let icons = fields[9] {
+            for value in try MetadataCodec.localized(icons).values {
+                try context.check()
+                try require(LibraryMetadataReader.makeThumbnail(value) != nil, unclear)
+            }
+        }
+
+        // Copy payloads byte for byte, including unknown extension records.
+        // Only the duplicate version is redundant in the mixed layout.
+        var result = fields.filter { $0.key > 10 }
+        result[1] = npdm
+        result[2] = nacp
+        result[3] = fields[2]
+        result[4] = hybrid ? fields[4] : fields[3]
+        result[5] = hybrid ? fields[5] : fields[4]
+        result[6] = hybrid ? fields[6] : fields[5]
+        if !hybrid { result[7] = fields[6] }
+        result[8] = fields[7]
+        result[9] = fields[8]
+        result[10] = fields[9]
+        return result
+    }
+}
+
 enum ArchiveValidation: Sendable { case strict, browsing, packageDiagnosis }
 
-/// Only repair diagnostics/journal replay use an in-memory layout. The parser
-/// still validates its hash, all bounds, trees, metadata and data regions.
+/// Preview a repair or a pending network conversion before committing the header.
+/// The parser still validates the hash, all bounds, trees, metadata and data regions.
 struct ArchiveRepairLayout: Sendable {
     let header: Data
     let toc: Data

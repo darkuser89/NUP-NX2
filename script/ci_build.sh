@@ -54,6 +54,17 @@ if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
   [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_BUNDLE/Contents/Info.plist")" == "${GITHUB_REF_NAME#v}" ]]
 fi
 [[ ! -d "$APP_BUNDLE/Contents/PlugIns/NUPStudioTests.xctest" ]]
+for extension in NUPPreview NUPThumbnail; do
+  PLUGIN="$APP_BUNDLE/Contents/PlugIns/$extension.appex"
+  [[ -x "$PLUGIN/Contents/MacOS/$extension" ]]
+  [[ "$(lipo -archs "$PLUGIN/Contents/MacOS/$extension")" == "arm64" ]]
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    [[ "$(plutil -extract "$key" raw -o - "$PLUGIN/Contents/Info.plist")" == "$(plutil -extract "$key" raw -o - "$APP_BUNDLE/Contents/Info.plist")" ]]
+  done
+done
+for language in de en ro; do
+  cmp "Help/$language.md" "$APP_BUNDLE/Contents/Resources/Help/$language.md"
+done
 mkdir -p "$DIST_DIR"
 ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$DIST_DIR/$ZIP_NAME"
 cd "$DIST_DIR"
