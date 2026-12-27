@@ -163,3 +163,102 @@ final class LibraryToolsTests: XCTestCase {
         store.libraryMetadata.cancel()
     }
 }
+
+extension LibraryToolsTests {
+    func testRenameReservationProtectsLateAndReplacedTargets() throws {
+        let source = try make(), content = try Data(contentsOf: source)
+        let target = directory.appendingPathComponent("reserved.nup")
+        let other = Data("other file".utf8)
+        try other.write(to: target)
+        XCTAssertThrowsError(try LibraryNaming.renameWithReservation(source, to: target, folder: false) {
+            XCTFail("Must not claim an existing name")
+        })
+        XCTAssertEqual(try Data(contentsOf: target), other)
+        try FileManager.default.removeItem(at: target)
+        XCTAssertThrowsError(try LibraryNaming.renameWithReservation(source, to: target, folder: false) {
+            throw CancellationError()
+        })
+        XCTAssertFalse(try destinationExists(target))
+        XCTAssertThrowsError(try LibraryNaming.renameWithReservation(source, to: target, folder: false) {
+            try other.write(to: target, options: .atomic)
+        })
+        XCTAssertEqual(try Data(contentsOf: target), other)
+        XCTAssertEqual(try Data(contentsOf: source), content)
+        try FileManager.default.removeItem(at: target)
+        try FileManager.default.createSymbolicLink(at: target, withDestinationURL: directory.appendingPathComponent("missing"))
+        XCTAssertThrowsError(try LibraryNaming.renameWithReservation(source, to: target, folder: false) {})
+        XCTAssertTrue(try destinationExists(target))
+        XCTAssertEqual(try Data(contentsOf: source), content)
+    }
+
+    func testFolderReservationNeverRemovesForeignContents() throws {
+        let source = directory.appendingPathComponent("folder", isDirectory: true)
+        let target = directory.appendingPathComponent("renamed", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
+        let extra = target.appendingPathComponent("extra")
+        XCTAssertThrowsError(try LibraryNaming.renameWithReservation(source, to: target, folder: true) {
+            try Data([3]).write(to: extra)
+        })
+        XCTAssertTrue(try destinationExists(source))
+        XCTAssertEqual(try Data(contentsOf: extra), Data([3]))
+    }
+
+    func testLibraryRenameAndUndoOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("Set NUP_STUDIO_SMB_TEST_FOLDER for the network rename test.")
+        }
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-rename-test-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let game = root.appendingPathComponent("old", isDirectory: true)
+        try fm.createDirectory(at: game, withIntermediateDirectories: false)
+        let file = game.appendingPathComponent("game.nup")
+        let data = try Data(contentsOf: make())
+        try data.write(to: file, options: .withoutOverwriting)
+        for folder in [false, true] {
+            let snapshot = try LibraryScanner.scan(root)
+            XCTAssertEqual(snapshot.entries.count, 1)
+            let plan = try folder
+                ? LibraryNaming.prepareFolders(snapshot.entries, catalog: snapshot, protected: [], context: JobContext())
+                : LibraryNaming.prepare(snapshot.entries, catalog: snapshot, protected: [], context: JobContext())
+            let rows = plan.rows(template: LibraryNaming.standard)
+            let row = try XCTUnwrap(rows.first)
+            let dest = try XCTUnwrap(row.destination, row.reason ?? "No destination")
+            let target = try XCTUnwrap(row.to)
+            XCTAssertThrowsError(try LibraryNaming.renameWithReservation(row.from, to: target, folder: folder) {
+                throw CancellationError()
+            }) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertFalse(try destinationExists(target))
+            if folder { try fm.createDirectory(at: target, withIntermediateDirectories: false) }
+            else { try Data([42]).write(to: target, options: .withoutOverwriting) }
+            XCTAssertTrue(LibraryNaming.apply(rows, context: JobContext()).changes.isEmpty)
+            if !folder { XCTAssertEqual(try Data(contentsOf: target), Data([42])) }
+            XCTAssertEqual(try Data(contentsOf: file), data)
+            try fm.removeItem(at: target)
+            let report = LibraryNaming.apply(rows, context: JobContext())
+            XCTAssertEqual(report.changes[file], dest, report.rows.first?.reason ?? "Rename failed")
+            guard !report.changes.isEmpty else { return }
+            XCTAssertEqual(try Data(contentsOf: dest), data)
+            XCTAssertFalse(try destinationExists(file))
+            var history = LibraryNaming.History()
+            history.update(report, undoID: nil, defaults: defaults)
+            let batch = try XCTUnwrap(LibraryNaming.History.load(defaults).batches.first)
+            let undo = try LibraryNaming.prepareUndo(batch, catalog: LibraryScanner.scan(root),
+                                                     protected: [], context: JobContext())
+            let restored = LibraryNaming.apply(undo.rows(template: ""), context: JobContext())
+            XCTAssertEqual(restored.changes[dest], file, restored.rows.first?.reason ?? "Undo failed")
+            XCTAssertEqual(try Data(contentsOf: file), data)
+            XCTAssertFalse(try destinationExists(dest))
+        }
+        let snapshot = try LibraryScanner.scan(root)
+        let rows = try LibraryNaming.prepare(snapshot.entries, catalog: snapshot, protected: [], context: JobContext())
+            .rows(template: "{title}")
+        let destination = try XCTUnwrap(rows.first?.destination)
+        try Data([9]).write(to: file)
+        XCTAssertTrue(LibraryNaming.apply(rows, context: JobContext()).changes.isEmpty)
+        XCTAssertFalse(try destinationExists(destination))
+        XCTAssertEqual(try Data(contentsOf: file), Data([9]))
+    }
+}

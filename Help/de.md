@@ -85,6 +85,8 @@ Markiere eine oder mehrere NUPs und wähle **Umbenennen …**. Die App liest die
 
 Die Standardvorlage lautet **{title} [{id}] [{version}]-{codec}**. Du kannst zusätzlich **{dlc}** für die Anzahl der DLCs verwenden. Ein Beispiel ist **{title} [{id}] ({dlc} DLC)**. Die Endung .nup ergänzt die App selbst. Bei fehlendem Titel kannst du eine Vorlage ohne {title} verwenden.
 
+Auf SMB-Freigaben ohne exklusives Umbenennen reserviert NUP Studio den Zielnamen kurz mit einer leeren Datei oder einem leeren Ordner. Die Spieldaten werden dabei nicht kopiert. Verändere die beteiligten Namen währenddessen auch auf anderen Geräten nicht.
+
 Geöffnete, reservierte oder inzwischen geänderte Dateien bleiben erhalten. Bei Namenskonflikten und auf Laufwerken ohne sicheres Umbenennen überspringt die App den Eintrag. Ein Abbruch stoppt weitere Änderungen. Bereits umbenannte Dateien behalten ihren neuen Namen.
 
 ### Schnellvorschau mit der Leertaste

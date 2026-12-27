@@ -120,6 +120,10 @@ extension LibraryNaming {
             }
         }
         try requireNewDestination(target)
+        try validateContents(row, destination: dest)
+    }
+
+    static func validateContents(_ row: Row, destination dest: URL) throws {
         try ArchiveContentJournal.requireNoPendingChanges(at: row.id)
         if row.folder {
             let files = try FileManager.default.contentsOfDirectory(atPath: row.from.path)

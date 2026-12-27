@@ -83,6 +83,8 @@ Select one or more NUPs and choose **Rename…**. Review the suggestions based o
 
 The default template is **{title} [{id}] [{version}]-{codec}**. Add **{dlc}** for the DLC count, for example **{title} [{id}] ({dlc} DLC)**. The .nup extension is added automatically. If the title is missing, choose a template without {title}.
 
+On SMB shares without exclusive rename support, NUP Studio briefly reserves the destination name with an empty file or folder. It moves the original without copying game data. Avoid changing either name on other devices during this operation.
+
 Open, reserved or subsequently changed files are skipped. Name conflicts and volumes without safe renaming are also skipped. Cancelling stops further changes. Files already renamed keep their new names.
 
 ### Quick Look with the Space bar

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 enum LibraryNaming {
     static let useFolderKey = "packUseFolderName"
@@ -145,20 +146,100 @@ enum LibraryNaming {
                 try context.check()
                 // Never use a copy/delete fallback or overwrite an existing name.
                 guard let target = row.to else { continue }
-                do { try TransactionJournal.nativeRename(row.from, target) }
-                catch let failure as POSIXError where failure.code == .ENOTSUP {
-                    throw NUPError(L10n.text("Dieses Laufwerk unterstützt kein sicheres Umbenennen ohne Überschreiben."))
+                let recorded: FileRevision?
+                do {
+                    try TransactionJournal.nativeRename(row.from, target)
+                    let now = try? FileRevision(at: dest)
+                    recorded = now.flatMap { $0 == revision || $0.differsOnlyInChangeTime(from: revision) ? $0 : nil }
+                } catch let failure as POSIXError where failure.code == .ENOTSUP {
+                    recorded = try renameOnSMB(row, target: target, destination: dest,
+                                               revision: revision, context: context)
                 }
                 report.changes[row.id] = dest
                 report.rows[i].renamed = true
-                // A rename can advance ctime. Never adopt a replacement that
-                // appeared at the destination after the exclusive rename.
-                let now = try? FileRevision(at: dest)
-                let recorded = now.flatMap { $0 == revision || $0.differsOnlyInChangeTime(from: revision) ? $0 : nil }
                 report.records.append(Record(before: row.id, after: dest, folder: row.folder, revision: recorded ?? revision))
             } catch is CancellationError { report.cancelled = true; break }
             catch { report.rows[i].reason = error.localizedDescription }
         }
         return report
+    }
+
+    private static func renameOnSMB(_ row: Row, target: URL, destination: URL,
+                                    revision: FileRevision, context: JobContext) throws -> FileRevision? {
+        let source = try regularFile(row.id)
+        defer { try? source.close() }
+        var volume = statfs()
+        guard fstatfs(source.fileDescriptor, &volume) == 0,
+              withUnsafeBytes(of: volume.f_fstypename, { $0.prefix(6).elementsEqual("smbfs\0".utf8) }) else {
+            throw NUPError(L10n.text("Dieses Laufwerk unterstützt kein sicheres Umbenennen ohne Überschreiben."))
+        }
+        try context.check()
+        try revision.requireCurrent(at: row.id)
+        try renameWithReservation(row.from, to: target, folder: row.folder) {
+            try validateContents(row, destination: destination)
+            try require(try FileRevision(handle: source) == revision,
+                        L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst."))
+            try revision.requireCurrent(at: row.id)
+        }
+        // SMB can derive the inode from the name. Only adopt the new revision
+        // for undo if the still-open source descriptor proves its identity.
+        guard let moved = try? FileRevision(handle: source), moved == (try? FileRevision(at: destination)),
+              moved.device == revision.device, moved.size == revision.size, moved.permissions == revision.permissions,
+              moved.modifiedSeconds == revision.modifiedSeconds,
+              moved.modifiedNanoseconds == revision.modifiedNanoseconds else { return nil }
+        return moved
+    }
+
+    /// Some SMB servers support neither RENAME_EXCL nor hard links. Claim
+    /// the name first, then replace only our own empty reservation. This
+    /// prevents competing creators, but isn't atomic against an external
+    /// client deliberately replacing the reservation during the final rename.
+    static func renameWithReservation(_ source: URL, to target: URL, folder: Bool,
+                                      recheck: () throws -> Void) throws {
+        let parent = source.deletingLastPathComponent()
+        try require(parent.path == target.deletingLastPathComponent().path, L10n.text("Ungültiger Zielordner."))
+        let directory = Darwin.open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(directory) }
+        let name = target.lastPathComponent
+        let flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
+        let fd: Int32
+        if folder {
+            guard mkdirat(directory, name, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            fd = openat(directory, name, flags | O_RDONLY | O_DIRECTORY)
+        } else {
+            fd = openat(directory, name, flags | O_RDWR | O_CREAT | O_EXCL, 0o600)
+        }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(fd) }
+        var initial = stat()
+        guard fstat(fd, &initial) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        func unchanged(_ info: stat) -> Bool {
+            info.st_mode & S_IFMT == (folder ? S_IFDIR : S_IFREG) &&
+                info.st_dev == initial.st_dev && info.st_ino == initial.st_ino &&
+                (folder || info.st_size == 0) &&
+                info.st_birthtimespec.tv_sec == initial.st_birthtimespec.tv_sec &&
+                info.st_birthtimespec.tv_nsec == initial.st_birthtimespec.tv_nsec &&
+                info.st_mtimespec.tv_sec == initial.st_mtimespec.tv_sec &&
+                info.st_mtimespec.tv_nsec == initial.st_mtimespec.tv_nsec &&
+                info.st_ctimespec.tv_sec == initial.st_ctimespec.tv_sec &&
+                info.st_ctimespec.tv_nsec == initial.st_ctimespec.tv_nsec
+        }
+        func stillReserved() -> Bool {
+            var opened = stat(), named = stat()
+            return fstat(fd, &opened) == 0 && unchanged(opened) &&
+                fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0 && unchanged(named)
+        }
+        do {
+            try recheck()
+            guard stillReserved() else { throw POSIXError(.EEXIST) }
+            guard renameat(directory, source.lastPathComponent, directory, name) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } catch {
+            // Never recursively remove a directory or unlink a changed file.
+            if stillReserved() { _ = unlinkat(directory, name, folder ? AT_REMOVEDIR : 0) }
+            throw error
+        }
     }
 }

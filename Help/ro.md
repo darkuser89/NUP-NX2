@@ -83,6 +83,8 @@ Selectează unul sau mai multe fișiere NUP și alege **Redenumește…**. Verif
 
 Șablonul implicit este **{title} [{id}] [{version}]-{codec}**. Adaugă **{dlc}** pentru numărul de DLC-uri, de exemplu **{title} [{id}] ({dlc} DLC)**. Extensia .nup se adaugă automat. Dacă lipsește titlul, folosește un șablon fără {title}.
 
+Pe volumele SMB fără redenumire exclusivă, NUP Studio rezervă pentru scurt timp numele destinației cu un fișier sau dosar gol. Datele jocului nu sunt copiate. Nu modifica niciunul dintre nume de pe alte dispozitive în timpul operației.
+
 Fișierele deschise, rezervate sau modificate între timp sunt omise. Se omit conflictele de nume și volumele fără redenumire sigură. Anularea oprește modificările viitoare. Fișierele deja redenumite își păstrează numele noi.
 
 ### Previzualizare cu tasta Spațiu
