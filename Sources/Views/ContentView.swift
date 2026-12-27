@@ -10,6 +10,11 @@ struct ContentView: View {
     @State private var libraryArt: NSImage?
     @State private var targeted = false
 
+    init(store: WorkspaceStore, applicationDelegate: WorkspaceApplicationDelegate) {
+        self.store = store
+        self.applicationDelegate = applicationDelegate
+    }
+
     var body: some View {
         let glass = glassPreference.active
         NavigationSplitView {
