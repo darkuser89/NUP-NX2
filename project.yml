@@ -15,8 +15,8 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     CLANG_ENABLE_MODULES: YES
     GCC_C_LANGUAGE_STANDARD: c99
-    MARKETING_VERSION: "1.5.12"
-    CURRENT_PROJECT_VERSION: "41"
+    MARKETING_VERSION: "1.5.13"
+    CURRENT_PROJECT_VERSION: "56"
 targets:
   Zstandard:
     type: library.static
@@ -36,6 +36,7 @@ targets:
     sources:
       - path: Thumbnail
       - path: Sources/Services/FinderCoverPreference.swift
+      - path: Sources/Services/NASAccess.swift
       - path: Sources/Support/NUPDocument.icns
         buildPhase: resources
     settings:
@@ -68,6 +69,7 @@ targets:
     platform: macOS
     sources:
       - path: Preview
+      - path: Sources/Services/NASAccess.swift
       - path: Thumbnail/Cartridge.swift
     settings:
       base:
@@ -81,6 +83,7 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.files.user-selected.read-only: true
+        com.apple.security.temporary-exception.shared-preference.read-only: [de.local.nupstudio.findercovers]
     info:
       path: Preview/Info.plist
       properties:
@@ -141,6 +144,40 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.folder]
+        NSServices:
+          - NSMenuItem:
+              default: "NUPs konvertieren …"
+              German: "NUPs konvertieren …"
+              English: "Convert NUPs…"
+              Romanian: "Convertește fișierele NUP…"
+            NSMessage: handleNUP
+            NSPortName: "NUP Studio"
+            NSUserData: convert
+            NSRequiredContext:
+              NSApplicationIdentifier: com.apple.finder
+            NSSendFileTypes: [de.local.nup-container]
+          - NSMenuItem:
+              default: "NUPs vollständig prüfen"
+              German: "NUPs vollständig prüfen"
+              English: "Verify NUPs"
+              Romanian: "Verifică fișierele NUP"
+            NSMessage: handleNUP
+            NSPortName: "NUP Studio"
+            NSUserData: verify
+            NSRequiredContext:
+              NSApplicationIdentifier: com.apple.finder
+            NSSendFileTypes: [de.local.nup-container]
+          - NSMenuItem:
+              default: "NUPs entpacken …"
+              German: "NUPs entpacken …"
+              English: "Extract NUPs…"
+              Romanian: "Extrage fișierele NUP…"
+            NSMessage: handleNUP
+            NSPortName: "NUP Studio"
+            NSUserData: extract
+            NSRequiredContext:
+              NSApplicationIdentifier: com.apple.finder
+            NSSendFileTypes: [de.local.nup-container]
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: de.local.nup-container
             UTTypeDescription: NUP Container

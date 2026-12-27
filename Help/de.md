@@ -25,7 +25,43 @@ Gib links einen Begriff wie **Nicht prüfbar**, **NAS** oder **LZ4B** ein. Die S
 
 ## Bibliothek und Auswahl <!-- library -->
 
-Mit **⇧⌘O** wählst du den Ordner deiner Sammlung. Du kannst den Ordner auch in die Bibliothek ziehen. NUP Studio merkt sich die letzte erfolgreich geladene Bibliothek.
+### Offline arbeiten und Änderungen erkennen
+
+Bei aktivem Bibliothekscache bleiben die zuletzt erfassten Dateinamen, Informationen und kleinen Cover auch nach dem Trennen eines Laufwerks sichtbar. **Offline** kennzeichnet den gespeicherten Stand. Mit **Filter → Nur verfügbare Dateien** begrenzt du deine Auswahl auf erreichbare NUPs. Nach dem Wiederverbinden kannst du den Ordner bei Bedarf manuell neu einlesen.
+
+Unter **Einstellungen → Bibliothek und Netzwerk** wählst du für Netzlaufwerke ein Intervall zwischen 2 und 60 Minuten. Voreingestellt sind 10 Minuten. Nach langsamen oder fehlgeschlagenen Abgleichen verlängert sich die Pause auf bis zu zwei Stunden. Du kannst jederzeit manuell aktualisieren. Die automatische Überwachung lässt sich abschalten. Beim Start lädt die App weiterhin die gespeicherte Bibliothek. Laufende Aufträge haben Vorrang.
+
+**Langsame Zugriffe protokollieren** ist standardmäßig aus. Aktiviere die Option bei Bedarf und filtere in der macOS-Konsole nach dem Subsystem de.local.nupstudio und der Kategorie NAS. Erfasst werden Vorgang und Dauer ab zwei Sekunden, auch bei lokalen Laufwerken. Dateinamen und Pfade werden nicht protokolliert.
+
+### Sammlungen, Details und Speicher
+
+Öffne **Filter → Intelligente Sammlungen → Neue Sammlung …**. Vergib einen Namen und kombiniere Größe in GB, Version, Kompression und fehlende Metadaten. Eine Datei muss alle gewählten Bedingungen erfüllen. Ein Beispiel ist eine Sammlung für unkomprimierte Spiele ab 10 GB.
+
+Wähle ein Spiel und blende rechts die Details ein. Dort findest du Basispakete, Updates und DLCs. Für **Dateien vergleichen …** wählst du zwei verfügbare NUPs. Der schnelle Vergleich verwendet Pfade, Dateigrößen und gespeicherte Prüfsummen. Die vollständige Prüfung liest auch die Inhalte.
+
+Öffne den Bereich **Speicher** in der Statistik. **Ersparnis schätzen** testet auf Wunsch Stichproben verfügbarer RAW-Spiele mit Zstandard auf Stufe 3. Das Ergebnis ist eine Schätzung. Die Größe der endgültigen Ausgabe kann abweichen.
+
+Mit **⇧⌘O** fügst du einen oder mehrere Ordner hinzu. Über das Ordnersymbol mit dem Plus kannst du Laufwerke hinzufügen oder aus der Ansicht entfernen. Die Dateien bleiben dabei erhalten. Die App merkt sich die Ordner. Verbinde fehlende Laufwerke und drücke **⌘R**, um sie erneut einzulesen.
+
+### Favoriten und Kategorien
+
+Markiere Spiele und öffne **Aktionen** oder das Kontextmenü. Wähle **Zu Favoriten hinzufügen** oder **Kategorien → Neue Kategorie …**. Eine Datei kann in mehreren Kategorien stehen. Ein zweiter Klick auf einen gesetzten Haken hebt die Zuordnung auf. **Filter** kombiniert Bibliotheksordner, Favoriten, Kategorie und Kompression. Zugehörigkeiten sind lokal pro Dateipfad gespeichert.
+
+### Statistik und Vergleich
+
+Öffne das Diagrammsymbol neben **Aktionen**. Wähle die ganze Bibliothek oder die markierten Dateien. Die Statistik zählt Spiele nach Titel-ID und DLC-Pakete je NUP. Die Ersparnis vergleicht entpackte Dateigrößen mit der tatsächlichen Größe der NUPs. Unter **Versionen** siehst du mehrere Ausgaben derselben Titel-ID. Klicke in der Liste oder Coveransicht auf das gelbe Warndreieck. Du siehst, welche Metadaten fehlen oder warum sie nicht gelesen werden konnten.
+
+**Automatisch aus NUP ergänzen** liest die Anwendungsdaten und Original-Icons des Spiels. NUP Studio merkt fehlende Angaben zu Titel, Publisher, angezeigter Version und Cover im Entwurf vor, soweit sie in der NUP enthalten sind. Vorhandene Angaben bleiben erhalten. Prüfe die Ergänzungen und speichere mit **Übernehmen**.
+
+Mit **Metadaten korrigieren …** öffnest du den Entwurf für dieses Spiel. Fehlt die angezeigte Version, ist das neueste Update vorausgewählt, sofern vorhanden. Speichere mit **Übernehmen**. Bei Lesefehlern oder einer fehlenden Titel-ID als einzigem Problem öffnest du stattdessen die Diagnose.
+
+Wähle **Gleiche Inhalte → Inhalte vergleichen**. Die App vergleicht Paketarten, interne Pfade, Größen und gespeicherte Prüfsummen. Nur mögliche Treffer liest und prüft sie vollständig per SHA-256. Unterschiedliche Dateinamen, Cover, NUP-Metadaten und Kompression sind möglich. Das Lesen kann auf einem NAS dauern. Die App löscht keine Duplikate.
+
+### Ordner benennen und Änderungen zurücknehmen
+
+**Aktionen → Spielordner umbenennen** schlägt den Spieltitel aus der NUP als Ordnernamen vor. Kontrolliere die Liste und bestätige sie. Der Bibliotheksordner selbst, offene oder reservierte Pfade sowie Ordner mit weiteren Dateien bleiben unverändert. Eine Finder-Datei namens .DS_Store ist zulässig.
+
+Unter **Aktionen → Umbenennung rückgängig machen** findest du die letzten zehn Umbenennungsvorgänge für Dateien und Ordner. Wähle einen Vorgang, prüfe die ursprünglichen Namen und bestätige **Rückgängig**. Die App speichert nur Pfade und Dateimerkmale. Sie überspringt geänderte Dateien und belegte Ziele.
 
 ### Ein Spiel finden
 
@@ -57,15 +93,7 @@ Wähle eine NUP im Finder und drücke die **Leertaste**. Du siehst verfügbare A
 
 ### Spielcover im Finder
 
-Unter **NUP Studio → Einstellungen → Darstellung → Spielcover im Finder** schaltest du die Quick-Look-Erweiterung ein oder aus. In der Symbolansicht muss im Finder unter **Darstellung → Darstellungsoptionen einblenden** die Symbolvorschau aktiviert sein.
-
-Wähle bei aktivierter Vorschau **Spielkarte** für die rote Karte mit Cover oder **Nur Spielicon** für das eingebettete Bild ohne Karte. Die App merkt sich den Stil auch beim Ausschalten.
-
-Zeigt der Finder noch den alten Stil, kannst du **Vorschau-Cache leeren …** wählen und danach den Ordner erneut öffnen. Erst nach deiner Bestätigung entfernt macOS zwischengespeicherte Vorschauen für alle Dateitypen. Beim erneuten Anzeigen können zusätzliche Lesezugriffe entstehen.
-
-Die Vorschau liest auf Anfrage höchstens 1 MiB aus der NUP. Sie bevorzugt das eingebettete Hauptcover der Basis und kann auch ein Sprach-Cover verwenden. Bei sehr kleinen Symbolen, fehlendem Cover oder überschrittenem Leselimit bleibt die rote NUP-Karte sichtbar.
-
-Die Funktion ist bei der ersten Installation ausgeschaltet. **Aus** sperrt neue Lesezugriffe der Vorschau auf NUPs und meldet die Erweiterung für dein macOS-Benutzerkonto ab. Selbst wenn macOS sie erneut registriert, bleibt die Lesesperre bestehen. Bereits geladene Bilder können im Finder noch sichtbar bleiben. Die Cover in der NUP-Studio-Bibliothek bleiben unabhängig davon verfügbar.
+In Arbeit. Die Spielcover im Finder sind vorübergehend deaktiviert. Die Vorschau mit der Leertaste bleibt verfügbar. Die Cover in der Bibliothek bleiben sichtbar. Der Finder kann bereits gespeicherte Vorschaubilder weiterhin anzeigen.
 
 ### Mehrere Spiele auswählen
 
@@ -103,6 +131,16 @@ Mit einem Doppelklick öffnest du ein einzelnes Spiel. Über **Zur Bibliothek** 
 4. **Alle reparieren** schreibt die angezeigten, belegten Korrekturen direkt in die reparierbaren Originale. Die Zahl in Klammern zählt NUPs. Die Spieldaten bleiben an ihrem Platz. Bei Abbruch bleiben bereits abgeschlossene Reparaturen bestehen.
 
 ## Titel, Sprachen und Cover <!-- metadata -->
+
+### Sprach-Icons und fehlende Cover
+
+Öffne **Metadaten → Sprach-Icons …**. Prüfe Bilder, Sprachkürzel und Auflösung. Über **Fehlende Cover ergänzen** wählst du eine passende NUP oder einen Dump mit main.npdm. Die Titel-ID muss eindeutig passen. Original-Icons aus dem Spiel haben Vorrang. Die Ergänzung füllt nur leere Plätze. Kontrolliere die Vorschau und wähle **Vormerken** und danach **Übernehmen**.
+
+### Daten zwischen NUPs übertragen
+
+Unter **Import und Export → Metadaten und Cover** speicherst du Textfelder und Sprachtitel als JSON. Ein Import setzt dieselbe Titel-ID, Paketart und interne Version voraus. Ausgefüllte Werte ersetzen die entsprechenden Felder im Entwurf. Leere Felder lassen die bisherigen Werte stehen.
+
+Exportiere das Standardcover oder ein Sprach-Cover separat als Bild. Nutze zum Import die Bildauswahl beim jeweiligen Cover. Prüfe den Entwurf und klicke auf **Übernehmen**, um die NUP zu ändern.
 
 Wähle oben das richtige Paket. Basis und Update können unterschiedliche Titel, Versionen und Bilder haben. Öffne **Metadaten** und prüfe danach jeweils den Entwurf.
 
@@ -143,6 +181,18 @@ Ein Entwurf sammelt die Änderungen aller Pakete einer geöffneten NUP. Du kanns
 **Speichern ist gesperrt?** Beachte die Meldung in der Entwurfsleiste. Prüfe die markierten Felder und die Schreibrechte. Bei einem Hinweis auf eine geänderte Originaldatei siehe „Fehler beheben“.
 
 ## Prüfen und reparieren <!-- verify -->
+
+### Befunde vergleichen
+
+**Vorher und nachher** zeigt die vorgeschlagenen Metadatenänderungen vor der Reparatur. Bei „Nicht prüfbar“ steht der konkrete Grund beim Eintrag. Nach einer vollständigen Prüfung kannst du Dateifehler anhand von Pfad, Paketnummer oder Fehlermeldung suchen. Beim Erstellen prüft NUP Studio automatisch alle Dateiinhalte per SHA-256, bevor es die fertige NUP freigibt.
+
+### Die Sammlung prüfen
+
+Wähle in der Bibliothek **Aktionen → Gesamte Bibliothek vollständig prüfen** oder **Auswahl vollständig prüfen**. Die erste Variante umfasst auch ausgefilterte Einträge der geladenen Bibliotheken. Verbinde vorher alle Laufwerke und aktualisiere die Liste. Die Prüfung liest die Spieldaten und meldet Fehler, ohne Reparaturen auszuführen.
+
+Bei früherem Erfolg prüft die App zunächst Dateikennung, Größe, Zeitstempel, Kopfbereich und offene Rücknahmeprotokolle. Stimmen die Angaben überein, zeigt der Bericht das Datum der letzten erfolgreichen Prüfung. Wenn du auch unbemerkte Schäden am Datenträger ausschließen möchtest, nutze **Alle erneut vollständig prüfen**. So werden auch unveränderte Dateien erneut gelesen.
+
+**Bericht exportieren …** speichert CSV für Tabellen oder HTML für den Browser. Auch bei aktivem Anzeigefilter enthält der Export alle abgeschlossenen Ergebnisse einschließlich Pfaden, Prüfdaten und verfügbaren Fehlerdetails. Beachte die enthaltenen persönlichen Pfade beim Teilen.
 
 ### Welche Prüfung brauche ich?
 
@@ -214,6 +264,12 @@ Die App entscheidet pro Datei, ob sich die Kompression lohnt. Bereits kompakte I
 
 ## Einzeln und im Stapel konvertieren <!-- batch -->
 
+### Laufenden Stapel erweitern
+
+Ziehe weitere NUP-Dateien aus dem Finder in den laufenden Stapel. Sie verwenden die gewählte Kompression und werden hinten angestellt. Bei individuellen Zielen wählst du den Speicherort. Später hinzugefügte Originale bleiben auch bei einer früheren Löschbestätigung erhalten.
+
+Unter **Nach diesem Stapel** kannst du für diesen Durchlauf die App beenden oder den Mac in den Ruhezustand versetzen lassen. Standardmäßig passiert nichts. Die Aktion setzt mindestens eine erfolgreiche Konvertierung und einen fehlerfreien Abschluss voraus. Du kannst den Countdown 30 Sekunden lang abbrechen.
+
 ### Eine neue NUP erzeugen
 
 Schließe offene Entwürfe ab. Öffne die NUP und wähle **Container → Kompression konvertieren …**. Wähle das Zielformat und einen freien Dateinamen. Die Einzelkonvertierung lässt das Original erhalten.
@@ -234,6 +290,12 @@ Der Namensvorschlag ersetzt alte Kompressionskürzel am Ende. Aus `Spiel-RAW-ZST
 Übersprungene und fehlgeschlagene Dateien behalten ihr Original. Ein Abbruch macht bereits erfolgte Löschungen nicht rückgängig. Lasse die Option aus, wenn du die Ausgaben zuerst selbst vergleichen möchtest.
 
 ## Leistung und freier Speicher <!-- performance -->
+
+### Diagramme und NAS-Limit
+
+Die Diagramme zeigen bis zu 60 Sekunden. 100 % CPU entspricht einem ausgelasteten Kern. RAM zeigt den Speicher der App in MiB. Der Durchsatz zeigt die verarbeiteten Daten, ersatzweise die Ein- und Ausgabe der App. Während langer Aufträge kannst du zum **Kompaktfenster** wechseln.
+
+Unter **Einstellungen → Bibliothek und Netzwerk → NAS-Limit** gibst du die gemeinsame Rate für das Lesen und Schreiben der Nutzdaten in MB/s ein. 0 hebt das Limit auf. Die Einstellung gilt ab dem nächsten Auftrag. Die Netzwerkaktivität anderer Apps bleibt unverändert.
 
 Öffne mit **⌘,** die Einstellungen und wähle **Leistung**. Die Einstellungen gelten für den nächsten Auftrag.
 
@@ -301,6 +363,16 @@ Lass nach einer unterbrochenen Reparatur die NUP und ihr Rücknahmeprotokoll im 
 
 ## Tastatur und Darstellung <!-- shortcuts -->
 
+Unter **Einstellungen → Tastaturkurzbefehle** kannst du 14 Befehlen eigene Kombinationen zuweisen. Reservierte und bereits belegte Tasten sind gesperrt. Im Folgenden stehen die Standardbelegungen.
+
+### Finder-Dienste und Aufträge
+
+Markiere eine oder mehrere NUPs im Finder und öffne per Rechtsklick **Dienste**. **NUPs konvertieren …** öffnet die Stapeloptionen. **NUPs vollständig prüfen** prüft alle ausgewählten Dateien erneut. **NUPs entpacken …** fragt nach einem Zielordner und legt je NUP einen neuen Unterordner mit der Endung -Dump an. Bei gleichen Namen wähle getrennte Ziele. Falls ein Dienst fehlt, prüfe die Dienste unter Tastatur → Tastaturkurzbefehle in den macOS-Systemeinstellungen.
+
+Unter **Einstellungen → Aufträge unter macOS** steuerst du die Prozentanzeige im Dock, die optionale Anzeige in der Menüleiste und Mitteilungen. Ein Klick auf die Prozentanzeige in der Menüleiste bringt den Auftrag nach vorn. Für Mitteilungen fragt macOS nach Erlaubnis.
+
+Unter **Updates** kannst du manuell nach neuen Versionen suchen oder die automatische Abfrage einschalten. Die App fragt GitHub bei Aktivierung höchstens einmal täglich ab. Über den Link öffnest du die Release-Seite und entscheidest selbst über Download und Installation.
+
 ### Navigieren
 
 **⌘1 · ⌘2 · ⌘3** wechseln zu Container, Bibliothek und Erstellen.
@@ -322,3 +394,5 @@ Lass nach einer unterbrochenen Reparatur die NUP und ihr Rücknahmeprotokoll im 
 **⌘?** öffnet diese Hilfe. Du erreichst sie auch über **Hilfe → NUP Studio-Hilfe**. Das Fragezeichen in der Metadatenprüfung öffnet direkt die Erklärung der Ergebnisse.
 
 **⌘,** öffnet die Einstellungen. Unter **Darstellung** kannst du **Größere Bedienelemente** einschalten. Unter **Sprache der App** wählst du die Systemsprache, Deutsch, Englisch oder Rumänisch. Die Hilfe folgt der App-Sprache und funktioniert offline.
+
+Ab macOS 26 schaltest du **Liquid Glass** unter **Darstellung** für das Hauptfenster, die Seitenleiste, Pop-ups und Dialoge gemeinsam ein oder aus. Die Änderung ist sofort sichtbar. Mit **Vorschau** kannst du ein Beispiel öffnen. In der Bibliothek können die Farben eines bereits geladenen Covers durchscheinen. Dafür liest NUP Studio keine zusätzlichen Dateien. Bei reduzierter Transparenz oder erhöhtem Kontrast bleibt die Standarddarstellung aktiv.

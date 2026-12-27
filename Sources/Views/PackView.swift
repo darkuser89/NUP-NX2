@@ -2,13 +2,15 @@ import SwiftUI
 
 struct PackView: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceHeading(title: language.text("Container erstellen"), symbol: "shippingbox.fill",
                              subtitle: language.text("Basis, Updates und DLC in einer NUP-Datei bündeln."))
-                .padding(.horizontal, 22).padding(.vertical, 16)
-            Divider()
+                .tint(.studioAccent)
+                .studioWindowHeader(glass)
+            Divider().opacity(glass ? 0 : 1)
             Form {
                 Section(language.text("Quelle")) {
                     HStack {
@@ -64,20 +66,21 @@ struct PackView: View {
                         }
                         Button(language.text("Bild auswählen …")) {
                             if let url = FilePanels.image() {
-                                do { store.options.icon = try FilePanels.imageData(url) } catch { store.error = error.localizedDescription }
+                                store.loadIcon(url) { store.options.icon = $0 }
                             }
                         }
                     }
                 }.disabled(store.readingDumpMetadata)
-                Section(language.text("Sprachen · optional")) { LocalizationEditor(entries: $store.packLanguages) }
+                Section(language.text("Sprachen · optional")) { LocalizationEditor(store: store, entries: $store.packLanguages) }
                     .disabled(store.readingDumpMetadata)
             }.formStyle(.grouped).textFieldStyle(.roundedBorder)
+                .scrollContentBackground(glass ? .hidden : .automatic)
             Divider()
             HStack {
                 Label(store.sourceFolder == nil ? language.text("Dump-Ordner auswählen") : language.text("Zieldatei außerhalb des Quellordners speichern."), systemImage: store.sourceFolder == nil ? "folder" : "info.circle").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button(language.text("Container erstellen …"), action: store.pack)
-                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(store.sourceFolder == nil || store.readingDumpMetadata)
+                    .studioPrimaryAction().controlSize(.large).disabled(store.sourceFolder == nil || store.readingDumpMetadata)
             }.padding(.horizontal, 22).padding(.vertical, 12)
         }.disabled(store.busy)
     }

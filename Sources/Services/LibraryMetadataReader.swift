@@ -31,14 +31,33 @@ enum LibraryMetadataReader {
             if title != nil && thumbnail != nil { break }
         }
         var item = LibraryItemMetadata(title: title, hasCover: thumbnail != nil)
-        item.titleID = ordered.first { $0.titleID != 0 }?.titleID
-        let latest = packages.filter { $0.kind == 1 }.max { $0.version < $1.version } ?? ordered.first
+        item.includesGame = ordered.contains { $0.kind == 0 || $0.kind == 1 }
+        item.titleID = ordered.first { $0.titleID != 0 && (!item.includesGame || $0.kind <= 1) }?.titleID
+        item.publisher = ordered.lazy.filter { !item.includesGame || $0.kind <= 1 }
+            .compactMap { readableText($0.metadata[6]) }.first
+        item.hasPublisher = item.publisher != nil
+        item.packages = packages.prefix(LibraryPackageSummary.limit).map(LibraryPackageSummary.init)
+        let latest = latestUpdate(in: packages) ?? ordered.first
         if let latest {
-            item.displayVersion = readableText(latest.metadata[4]) ?? (latest.version == 0 ? nil : latest.versionString)
+            let display = readableText(latest.metadata[4])
+            item.hasDisplayVersion = display != nil
+            item.internalVersion = latest.version
+            item.displayVersion = display ?? (latest.version == 0 ? nil : latest.versionString)
         }
         item.dlcCount = packages.filter { $0.kind == 2 }.count
         item.compression = compression
         return LibraryMetadataResult(item: item, thumbnail: thumbnail)
+    }
+
+    static func latestUpdate(in packages: [NUPPackage]) -> NUPPackage? {
+        packages.lazy.filter { $0.kind == 1 }.max { $0.version < $1.version }
+    }
+
+    static func editorPackage(in packages: [NUPPackage]) -> Int {
+        // Only the newest update supplies the library's displayed version.
+        let update = latestUpdate(in: packages)
+        if let update, readableText(update.metadata[4]) == nil { return update.id }
+        return packages.first { $0.kind == 0 }?.id ?? update?.id ?? 0
     }
 
     static func readableText(_ data: Data?) -> String? {
@@ -104,8 +123,18 @@ actor LibraryMetadataLoader {
 
     func read(_ entry: LibraryEntry, context: JobContext) throws -> LibraryMetadataResult {
         try context.check()
-        return try autoreleasepool {
-            if let cached = cache.lookup(entry.url) { return cached }
+        return try NASDiagnostics.measure(.metadata) {
+            try readCached(entry, context: context)
+        }
+    }
+
+    private func readCached(_ entry: LibraryEntry, context: JobContext) throws -> LibraryMetadataResult {
+        try autoreleasepool {
+            if entry.isOffline {
+                return cache.lookup(entry.url, offline: true) ??
+                    LibraryMetadataResult(item: .init(notice: L10n.text("Offline · Keine Metadaten im Cache.")))
+            }
+            if let cached = cache.lookup(entry.url), cached.item.packages != nil { return cached }
             let result = try LibraryMetadataReader.read(entry.url, context: context)
             try context.check()
             cache.store(result, at: entry.url)
@@ -114,5 +143,6 @@ actor LibraryMetadataLoader {
     }
 
     func save(_ result: LibraryMetadataResult, at url: URL) { cache.store(result, at: url) }
+    func remember(_ snapshot: LibrarySnapshot) { cache.remember(snapshot) }
     func clearCache() throws { try cache.clear() }
 }

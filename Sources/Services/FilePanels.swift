@@ -54,14 +54,4 @@ enum FilePanels {
         panel.message = [detail, hint].compactMap { $0 }.joined(separator: "\n")
         return panel.runModal() == .OK ? panel.url : nil
     }
-    static func imageData(_ url: URL) throws -> Data {
-        if url.pathExtension.lowercased() == "dat" {
-            return try LibraryCoverService.loadImage(url).data
-        }
-        let values = try url.resourceValues(forKeys: [.fileSizeKey])
-        try require((values.fileSize ?? Int.max) <= 16 * 1024 * 1024, L10n.text("Icons dürfen höchstens 16 MB groß sein."))
-        let data = try Data(contentsOf: url)
-        try require(NSImage(data: data) != nil, L10n.text("Das Bild konnte nicht gelesen werden."))
-        return data
-    }
 }

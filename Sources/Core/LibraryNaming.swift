@@ -67,6 +67,9 @@ enum LibraryNaming {
         var destination: URL?
         var reason: String?
         var renamed = false
+        var folder = false
+        var from: URL { folder ? id.deletingLastPathComponent() : id }
+        var to: URL? { folder ? destination?.deletingLastPathComponent() : destination }
     }
 
     struct Plan: Identifiable, Sendable {
@@ -74,7 +77,12 @@ enum LibraryNaming {
         let sources: [Source]
         let existing: Set<String>
 
+        var proposed: [Row]?
+        var undoID: UUID?
+        var folders: Bool { proposed?.first?.folder == true }
+
         func rows(template: String) -> [Row] {
+            if let proposed { return proposed }
             var targets = [String: Int]()
             var rows = sources.map { source -> Row in
                 guard let values = source.values else { return Row(source: source, reason: source.problem) }
@@ -123,6 +131,7 @@ enum LibraryNaming {
         var rows: [Row]
         var changes = [URL: URL]()
         var cancelled = false
+        var records: [Record] = []
     }
 
     static func apply(_ rows: [Row], context: JobContext) -> Report {
@@ -131,22 +140,22 @@ enum LibraryNaming {
             guard let dest = row.destination, let revision = row.source.revision else { continue }
             do {
                 try context.report(Double(i) / Double(rows.count), .verbatim(row.id.lastPathComponent))
-                guard row.id.deletingLastPathComponent().path == dest.deletingLastPathComponent().path,
-                      row.id.pathExtension.lowercased() == "nup", dest.pathExtension == "nup" else {
-                    throw NUPError(L10n.text("Ungültiger Zielordner."))
-                }
-                try requireNewDestination(dest)
-                try ArchiveContentJournal.requireNoPendingChanges(at: row.id)
-                try ArchiveContentJournal.requireNoPendingChanges(at: dest)
+                try validate(row)
                 try revision.requireCurrent(at: row.id)
                 try context.check()
                 // Never use a copy/delete fallback or overwrite an existing name.
-                do { try TransactionJournal.nativeRename(row.id, dest) }
+                guard let target = row.to else { continue }
+                do { try TransactionJournal.nativeRename(row.from, target) }
                 catch let failure as POSIXError where failure.code == .ENOTSUP {
                     throw NUPError(L10n.text("Dieses Laufwerk unterstützt kein sicheres Umbenennen ohne Überschreiben."))
                 }
                 report.changes[row.id] = dest
                 report.rows[i].renamed = true
+                // A rename can advance ctime. Never adopt a replacement that
+                // appeared at the destination after the exclusive rename.
+                let now = try? FileRevision(at: dest)
+                let recorded = now.flatMap { $0 == revision || $0.differsOnlyInChangeTime(from: revision) ? $0 : nil }
+                report.records.append(Record(before: row.id, after: dest, folder: row.folder, revision: recorded ?? revision))
             } catch is CancellationError { report.cancelled = true; break }
             catch { report.rows[i].reason = error.localizedDescription }
         }

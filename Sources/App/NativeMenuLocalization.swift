@@ -3,6 +3,8 @@ import AppKit
 /// SwiftUI's standard menu captions follow the macOS language. Rename the
 /// existing AppKit items so their native actions and validation stay connected.
 @MainActor final class NativeMenuLocalization: NSObject {
+    // File commands can be rebound; a different command may now use ⌘O.
+    private static let fileTitles = Set([AppLanguage.de, .en, .ro].map { $0.text("NUP öffnen …") })
     private var language = AppLanguage.en
     private var refreshScheduled = false
     private var isRefreshing = false
@@ -49,7 +51,7 @@ import AppKit
                 rename(item, to: language.text("Fenster"))
             } else if submenu === app.helpMenu {
                 rename(item, to: language.text("Hilfe"))
-            } else if submenu.items.contains(where: { $0.keyEquivalent == "o" && $0.keyEquivalentModifierMask == command }) {
+            } else if submenu.items.contains(where: { fileTitles.contains($0.title) }) {
                 rename(item, to: language.text("Ablage"))
             } else if submenu.items.contains(where: { $0.action == #selector(NSText.copy(_:)) }) {
                 rename(item, to: language.text("Bearbeiten"))

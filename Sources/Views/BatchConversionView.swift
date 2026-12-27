@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BatchConversionView: View {
     private enum Destination { case adjacent, folder, individual }
@@ -12,6 +13,10 @@ struct BatchConversionView: View {
     @State private var folder: URL?
     @State private var individual: [URL: URL] = [:]
     @State private var deleteOriginals = false
+    @State private var resumedFolders: [String] = []
+    @State private var dropTarget = false
+    @State private var appending = false
+    @State private var dropError: String?
     @State private var saveOnly = false
     @State private var confirmReplacement = false
     @State private var confirmDeletion = false
@@ -80,22 +85,58 @@ struct BatchConversionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        sheetBody
+            .padding(22).frame(width: 660)
+            .interactiveDismissDisabled(store.busy)
+            .overlay {
+                if dropTarget && store.liveBatch != nil {
+                    RoundedRectangle(cornerRadius: 14).strokeBorder(Color.studioAccent, lineWidth: 3)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [UTType.fileURL], isTargeted: $dropTarget, perform: receive)
+            .onDisappear { dropTarget = false }
+            .task { await prepare() }
+            .confirmationDialog(language.text("Gespeicherte Warteschlange ersetzen?"), isPresented: $confirmReplacement, titleVisibility: .visible) {
+                Button(language.text("Warteschlange ersetzen"), role: .destructive, action: authorize)
+                Button(language.text("Abbrechen"), role: .cancel) {}
+            }
+            .confirmationDialog(language.text("Originale endgültig löschen?"), isPresented: $confirmDeletion, titleVisibility: .visible) {
+                Button(language.text("Konvertieren und Originale löschen"), role: .destructive, action: run)
+                Button(language.text("Abbrechen"), role: .cancel) {}
+            } message: {
+                if store.pendingBatch != nil, store.resumedBatch == nil {
+                    Text(language.text("Gespeicherte Warteschlange ersetzen?"))
+                }
+                Text(removalMessage)
+            }
+    }
+
+    private var sheetBody: some View {
+        VStack(alignment: .leading, spacing: 11) {
             WorkspaceHeading(title: language.text("Kompression konvertieren"), symbol: "arrow.triangle.2.circlepath",
                              subtitle: subtitle)
+            BatchFinishControl(store: store, acceptingDrop: appending || dropError != nil)
+            if let dropError {
+                Label(dropError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
             if let report = store.batchReport {
                 results(report)
             } else {
-                if let saved = store.resumedBatch {
-                    Label(language.text("Quellbibliothek") + " · " + saved.sourceFolders.joined(separator: " · "),
+                if !resumedFolders.isEmpty {
+                    Label(language.text("Quellbibliothek") + " · " + resumedFolders.joined(separator: " · "),
                           systemImage: "folder")
                         .font(.callout.weight(.medium)).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(2).truncationMode(.middle).help(resumedFolders.joined(separator: "\n"))
                 }
-                settings.disabled(store.busy || sources.isEmpty)
+                if !store.busy { settings.disabled(sources.isEmpty) }
                 if let error = store.conversionError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 queue
                 if store.busy {
+                    Label(appending ? language.text("Dateien werden vorbereitet …") :
+                          language.text("Weitere NUPs hier ablegen. Nachträglich hinzugefügte Originale bleiben erhalten."),
+                          systemImage: "plus.rectangle.on.folder").font(.callout).foregroundStyle(.secondary)
                     WorkspaceProgress(store: store)
                 } else if conversionCount > 0 {
                     Toggle(language.text("Originale nach erfolgreicher Prüfung endgültig löschen"), isOn: $deleteOriginals)
@@ -126,52 +167,89 @@ struct BatchConversionView: View {
                             .help(language.text("Speichert Ziele und Optionen ohne Löschfreigabe."))
                         Button(needsTargets
                                ? language.text("Ziele auswählen …") : language.text("Konvertieren")) { start() }
-                            .buttonStyle(.borderedProminent)
+                            .studioPrimaryAction()
                             .disabled(incomplete || store.hasPendingEdits)
                     } else if store.batchReport?.items.contains(where: { $0.output != nil }) == true {
                         Button(language.text("Im Finder"), action: store.reveal)
                     }
                 }
             }
+            .studioDialogActions()
         }
-        .padding(24).frame(width: 660)
-        .interactiveDismissDisabled(store.busy)
-        .task {
-            if let saved = store.resumedBatch {
-                options = saved.options
-                destination = .individual
-                individual = Dictionary(uniqueKeysWithValues: saved.items.map { ($0.source, $0.destination) })
-            }
-            let saved = store.resumedBatch
-            let selection = entries, cached = store.libraryMetadata.items, context = JobContext()
-            sources = await withTaskCancellationHandler {
-                await Task.detached(priority: .userInitiated) {
-                    var prepared: [ConversionSource] = []
-                    for (index, entry) in selection.enumerated() {
-                        guard (try? context.check()) != nil else { break }
-                        prepared.append(autoreleasepool {
-                            ConversionSource(entry, cached: cached[entry.url], expectedHeader: saved?.items[index].archiveHeader, context: context)
-                        })
+    }
+
+    private var removalMessage: String {
+        let folders = store.resumedBatch?.sourceFolders ?? Set(entries.map { entry in
+            (store.library?.root(containing: entry.url) ?? entry.url.deletingLastPathComponent()).path
+        }).sorted()
+        return language.text("Quellbibliothek") + " · " + folders.joined(separator: " · ") + "\n\n" +
+             language.text("Für \(String(conversionCount)) NUP-Datei(en) wird das Original nach erfolgreicher Prüfung der Ausgabe endgültig gelöscht. Übersprungene Originale bleiben erhalten.")
+    }
+
+    private func prepare() async {
+        if let saved = store.resumedBatch {
+            resumedFolders = saved.sourceFolders
+            options = saved.options
+            destination = .individual
+            individual = Dictionary(uniqueKeysWithValues: saved.items.map { ($0.source, $0.destination) })
+        }
+        let saved = store.resumedBatch
+        let selection = entries, cached = store.libraryMetadata.items, context = JobContext()
+        sources = await withTaskCancellationHandler {
+            await Task.detached(priority: .userInitiated) {
+                var prepared: [ConversionSource] = []
+                for (index, entry) in selection.enumerated() {
+                    guard (try? context.check()) != nil else { break }
+                    prepared.append(autoreleasepool {
+                        ConversionSource(entry, cached: cached[entry.url], expectedHeader: saved.flatMap { $0.items.indices.contains(index) ? $0.items[index].archiveHeader : nil }, context: context)
+                    })
+                }
+                return prepared
+            }.value
+        } onCancel: { context.cancel() }
+    }
+
+    private func receive(_ providers: [NSItemProvider]) -> Bool {
+        guard !appending, store.busy, let live = store.liveBatch, !providers.isEmpty else { return false }
+        appending = true
+        dropError = nil
+        Task { @MainActor in
+            store.conversionError = nil
+            defer { appending = false }
+            do {
+                var urls = [URL]()
+                for provider in providers { urls.append(try await FileDropReader.url(from: provider)) }
+                let entries = try FinderRequest(action: .convert, urls: urls).entries
+                let options = options
+                let added = try await Task.detached(priority: .utility) {
+                    try entries.map { entry -> ConversionSource in
+                        let source = ConversionSource(entry)
+                        try source.validate()
+                        try require(source.archiveHeader != nil, L10n.text("Keine lesbare NUP-Datei."))
+                        return source
                     }
-                    return prepared
                 }.value
-            } onCancel: { context.cancel() }
-        }
-        .confirmationDialog(language.text("Gespeicherte Warteschlange ersetzen?"), isPresented: $confirmReplacement, titleVisibility: .visible) {
-            Button(language.text("Warteschlange ersetzen"), role: .destructive, action: authorize)
-            Button(language.text("Abbrechen"), role: .cancel) {}
-        }
-        .confirmationDialog(language.text("Originale endgültig löschen?"), isPresented: $confirmDeletion, titleVisibility: .visible) {
-            Button(language.text("Konvertieren und Originale löschen"), role: .destructive, action: run)
-            Button(language.text("Abbrechen"), role: .cancel) {}
-        } message: {
-            if store.pendingBatch != nil, store.resumedBatch == nil {
-                Text(language.text("Gespeicherte Warteschlange ersetzen?"))
+                var tasks: [ConversionTask] = []
+                for source in added {
+                    guard store.liveBatch === live else {
+                        throw NUPError(language.text("Die Warteschlange nimmt keine Dateien mehr an."))
+                    }
+                    let skipped = source.alreadyMatches(options.codec)
+                    if destination == .individual && !skipped && !chooseTarget(source) { return }
+                    guard let url = skipped ? source.id : target(source) else { return }
+                    tasks.append(ConversionTask(source: source, destination: url))
+                }
+                try await Task.detached(priority: .utility) { [tasks] in
+                    try live.append(tasks, options: options)
+                }.value
+                guard store.showingConversion, store.liveBatch === live || store.batchReport != nil else { return }
+                sources.append(contentsOf: added)
+                store.batchEntries.append(contentsOf: added.map(\.entry))
+            } catch {
+                dropError = error.localizedDescription
             }
-            let folders = store.resumedBatch?.sourceFolders ?? store.library.map { [$0.folder.path] } ?? []
-            Text(language.text("Quellbibliothek") + " · " + folders.joined(separator: " · ") + "\n\n" +
-                 language.text("Für \(String(conversionCount)) NUP-Datei(en) wird das Original nach erfolgreicher Prüfung der Ausgabe endgültig gelöscht. Übersprungene Originale bleiben erhalten."))
         }
+        return true
     }
 
     private var settings: some View {
@@ -216,7 +294,7 @@ struct BatchConversionView: View {
                     HStack {
                         NUPDocumentIcon(size: 32)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(store.resumedBatch == nil ? source.entry.relativePath : source.id.path)
+                            Text(store.resumedBatch == nil && store.libraryFolders.count < 2 ? source.entry.relativePath : source.id.path)
                                 .fontWeight(.medium).help(source.id.path).accessibilityLabel(source.id.path)
                             if source.alreadyMatches(options.codec) {
                                 Label(language.text("Übersprungen · Bereits RAW (unkomprimiert)"), systemImage: "forward.end")
@@ -237,7 +315,8 @@ struct BatchConversionView: View {
                     }
                 }
             }.padding(.horizontal, 5)
-        }.frame(height: min(145, CGFloat(entries.count) * 43))
+        }.frame(minHeight: 50, idealHeight: min(130, CGFloat(max(sources.count, entries.count)) * 48),
+                maxHeight: min(130, CGFloat(max(1, sources.count, entries.count)) * 50))
     }
 
     private func results(_ report: ConversionReport) -> some View {

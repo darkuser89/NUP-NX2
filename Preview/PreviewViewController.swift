@@ -3,18 +3,37 @@ import Quartz
 import SwiftUI
 
 final class PreviewViewController: NSViewController, QLPreviewingController {
+    private static let work = FinderReadQueue(.preview, timeout: 5)
+    private var reading: FinderReadQueue.Request?
+    private var request = UUID()
+
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 670, height: 380))
         preferredContentSize = view.frame.size
     }
 
     func preparePreviewOfFile(at url: URL) async throws {
-        let result = await Task.detached(priority: .userInitiated) {
-            var reader = CartridgeReader()
-            return reader.preview(at: url)
-        }.value
+        // A reused Quick Look controller can receive the next selection
+        // before the previous read from a network volume has returned.
+        reading?.cancel()
+        let token = UUID()
+        request = token
+        view.subviews = []
+        let read = FinderReadQueue.Request()
+        reading = read
+        let result: FinderPreviewInfo? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Self.work.submit(url, request: read) { request in
+                    var reader = CartridgeReader()
+                    reader.shouldStop = { request.stopped }
+                    return reader.preview(at: url)
+                } completion: { continuation.resume(returning: $0) }
+            }
+        } onCancel: { read.cancel() }
+        guard request == token else { throw CancellationError() }
+        reading = nil
         try Task.checkCancellation()
-        guard let result else { throw CocoaError(.fileReadCorruptFile) }
+        guard let result else { throw CocoaError(.fileReadUnknown) }
         let host = NSHostingView(rootView: PreviewDetails(info: result, filename: url.lastPathComponent))
         host.frame = view.bounds
         host.autoresizingMask = [.width, .height]

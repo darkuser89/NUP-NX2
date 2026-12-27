@@ -3,6 +3,15 @@ import XCTest
 @testable import NUPStudio
 
 final class ThumbnailTests: XCTestCase {
+    func testFinderCoversAreUnavailableEvenWhenRequested() async throws {
+        XCTAssertFalse(FinderCoverPreference.isAvailable)
+        XCTAssertFalse(FinderCoverPreference.enabled)
+        let settings = FinderCoverSettings(plugInsURL: nil)
+        let enabled = try await settings.update(to: true)
+        XCTAssertFalse(enabled)
+        XCTAssertFalse(FinderCoverPreference.enabled)
+    }
+
     private func le<T: FixedWidthInteger>(_ value: T) -> Data {
         withUnsafeBytes(of: value.littleEndian) { Data($0) }
     }
@@ -145,6 +154,20 @@ final class ThumbnailTests: XCTestCase {
         XCTAssertEqual(FinderCoverStyle(storedValue: "icon"), .icon)
     }
 
+    func testCancelledFinderRequestDoesNotReadTheFile() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".nup")
+        try fixture([(0, field(3, try png()))]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            var reader = CartridgeReader()
+            return reader.preview(at: file) == nil && reader.readCount == 0 &&
+                reader.cover(at: file, pixels: 128) == nil && reader.readCount == 0
+        }
+        let skipped = await cancelled.value
+        XCTAssertTrue(skipped)
+    }
+
     private func bitmap(_ width: Int, _ height: Int) throws -> CGContext {
         let space = CGColorSpaceCreateDeviceRGB()
         let flags = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
@@ -196,5 +219,93 @@ final class ThumbnailTests: XCTestCase {
                 XCTAssertEqual(bytes[(y * 166 + x) * 4 + channel], 255)
             }
         }
+    }
+}
+
+extension ThumbnailTests {
+    func testStalledVolumeTimesOutOnceAndOtherCoversRemainAvailable() {
+        let queue = FinderReadQueue(.thumbnail, timeout: 0.2, cooldown: 0.35)
+        let slow = URL(fileURLWithPath: "/Volumes/TestNAS/blocked.nup", isDirectory: false)
+        let other = URL(fileURLWithPath: "/Volumes/Other/game.nup", isDirectory: false)
+        let blocked = DispatchSemaphore(value: 0)
+        let started = expectation(description: "read started")
+        let timeout = expectation(description: "deadline")
+        timeout.assertForOverFulfill = true
+        let returned = expectation(description: "late result discarded")
+        let rejected = expectation(description: "blocked requests suppressed")
+        rejected.expectedFulfillmentCount = 2
+        let independent = expectation(description: "another volume still responds")
+        queue.submit(slow) { request -> Int? in
+            started.fulfill()
+            _ = blocked.wait(timeout: .now() + 3)
+            XCTAssertTrue(request.stopped)
+            returned.fulfill()
+            return 1
+        } completion: { value in
+            XCTAssertNil(value)
+            timeout.fulfill()
+        }
+        wait(for: [started], timeout: 1)
+        queue.submit(other, read: { _ in 42 }) { value in
+            XCTAssertEqual(value, 42)
+            independent.fulfill()
+        }
+        wait(for: [independent, timeout], timeout: 1)
+        func expectSkipped() {
+            queue.submit(slow) { _ -> Int? in
+                XCTFail("must not reopen a stalled volume")
+                return 0
+            } completion: { result in
+                XCTAssertNil(result)
+                rejected.fulfill()
+            }
+        }
+        expectSkipped()
+        blocked.signal()
+        wait(for: [returned], timeout: 1)
+        expectSkipped()
+        wait(for: [rejected], timeout: 1)
+        let resumed = expectation(description: "cover delivery resumes")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.45) {
+            queue.submit(slow, read: { _ in 7 }) { value in
+                XCTAssertEqual(value, 7)
+                resumed.fulfill()
+            }
+        }
+        wait(for: [resumed], timeout: 2)
+    }
+
+    func testQueuedPreviewCancellationAndCoverReadBudget() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".nup")
+        let bytes = try fixture([(0, field(3, png()))])
+        try bytes.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let queue = FinderReadQueue(.preview, timeout: 2)
+        let stop = FinderReadQueue.Request()
+        stop.cancel()
+        let finished = expectation(description: "cancelled, icon and detailed preview")
+        finished.expectedFulfillmentCount = 3
+        queue.submit(file, request: stop) { _ -> Int? in
+            XCTFail("cancelled request performed I/O")
+            return nil
+        } completion: { result in
+            XCTAssertNil(result)
+            finished.fulfill()
+        }
+        for preview in [false, true] {
+            queue.submit(file) { request -> CGImage? in
+                var reader = CartridgeReader()
+                reader.shouldStop = { request.stopped }
+                let image = preview ? reader.preview(at: file)?.cover : reader.cover(at: file, pixels: 128)
+                XCTAssertLessThanOrEqual(reader.readCount, preview ? 40 : 8)
+                XCTAssertLessThanOrEqual(reader.bytesRead, preview ? 5 << 20 : 1 << 20)
+                return image
+            } completion: { image in
+                XCTAssertNotNil(image)
+                finished.fulfill()
+            }
+        }
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 }

@@ -342,6 +342,199 @@ extension NUPCoreTests {
         return url
     }
 
+    // Re-register the same DLCs with new empty roots. The previous empty
+    // pairs remain in the directory table and file node IDs shift again.
+    private func repeatedDLCFixture(count: Int = 1) throws -> URL {
+        let url = try appendedPackagesFixture(count: count)
+        let base = try ArchiveRepair.correctOnOpen(NUPArchive(url: url, validation: .browsing), context: JobContext())
+        let old = base.toc, dc = base.directories.count
+        let files = 48 + base.packages.count * 64 + dc * 24
+        let children = files + 80 * base.files.count
+        let pool = try integer(old.uint(24, 8))
+        var toc = Data(old.prefix(files)), links = Data(), strings = Data(old.dropFirst(pool))
+        for position in stride(from: children, to: pool, by: 4) {
+            let id = try integer(old.uint(position, 4))
+            links.appendLE(UInt64(id < dc ? id : id + count * 2), width: 4)
+        }
+        for i in 0..<count {
+            let root = dc + i * 2
+            toc.put(UInt64(root), at: 112 + i * 64 + 8, width: 4)
+            toc.put(UInt64(root + 1), at: 112 + i * 64 + 16, width: 4)
+            var pair = Data(count: 48)
+            pair.put(UInt64(links.count / 4), at: 8, width: 4)
+            pair.put(1, at: 12, width: 4)
+            links.appendLE(UInt64(root + 1), width: 4)
+            pair.put(UInt64(strings.count), at: 24, width: 4)
+            pair.put(5, at: 28, width: 4)
+            strings.append(Data("romfs".utf8))
+            pair.put(UInt64(links.count / 4), at: 32, width: 4)
+            toc.append(pair)
+        }
+        toc.append(try old.bytes(files, children - files))
+        toc.append(links)
+        toc.put(UInt64(dc + 2 * count), at: 8, width: 8)
+        toc.put(UInt64(toc.count), at: 24, width: 8)
+        toc.put(UInt64(strings.count), at: 32, width: 8)
+        toc.append(strings)
+        var data = try Data(contentsOf: url)
+        data[128 + 88] ^= 1 // stale base metadata size
+        while data.count % 16 != 0 { data.append(0) }
+        data.put(UInt64(data.count), at: 8, width: 8)
+        data.put(UInt64(toc.count), at: 16, width: 8)
+        data.put(toc.sha256, at: 24)
+        data.append(toc)
+        data.put(UInt64(data.count), at: 64, width: 8)
+        try data.write(to: url)
+        return url
+    }
+
+    func testRepeatedEmptyDLCRepairAndConversionPreserveContent() throws {
+        let url = try repeatedDLCFixture(), before = try Data(contentsOf: url)
+        XCTAssertThrowsError(try NUPArchive(url: url))
+        let report = try ArchiveInspection.inspect(url, deep: true)
+        XCTAssertEqual(report.repairTargets, [.layout])
+        XCTAssertEqual(report.fileCheck?.failed, 0)
+        let source = try XCTUnwrap(report.source)
+        XCTAssertFalse(source.permitsEditing)
+        XCTAssertTrue(try XCTUnwrap(report.layoutPlan).moves.isEmpty)
+        let copy = try source.converted(to: root.appendingPathComponent("copy.nup"),
+                                        options: .init(codec: .raw), context: JobContext())
+        try copy.verify(deep: true, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        let fixed = try ArchiveRepair.apply(report)
+        XCTAssertTrue(fixed.permitsEditing)
+        XCTAssertEqual(fixed.packages.count, 2)
+        XCTAssertEqual(fixed.toc.count, source.toc.count - 57)
+        XCTAssertEqual(fixed.packages.map(\.titleID), copy.packages.map(\.titleID))
+        XCTAssertEqual(fixed.packages.map(\.metadata), source.packages.map(\.metadata))
+        XCTAssertEqual(fixed.files.map(\.hash), source.files.map(\.hash))
+        XCTAssertEqual(try Data(contentsOf: url).dropFirst(Int(source.blobOffset)), before.dropFirst(Int(source.blobOffset)))
+        try fixed.verify(deep: true, context: JobContext())
+        XCTAssertNil(try ArchiveDiagnosis.inspect(url).layoutPlan)
+    }
+
+    func testRepeatedEmptyDLCRepairRecoversAfterInterruption() throws {
+        let url = try repeatedDLCFixture(count: 3), before = try Data(contentsOf: url)
+        for phase in 0...4 {
+            try interruptedLayout(url, phase: phase)
+            let restored = try NUPArchive(url: url, validation: .browsing)
+            XCTAssertTrue(restored.hasAppendedPackageTOC)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+        let fixed = try ArchiveRepair.correctOnOpen(NUPArchive(url: url, validation: .browsing), context: JobContext())
+        XCTAssertEqual(fixed.packages.count, 4)
+        try fixed.verify(deep: true, context: JobContext())
+    }
+
+    func testRepeatedDLCRejectsConflictsAndNonemptyOrphans() throws {
+        let url = try repeatedDLCFixture(), before = try Data(contentsOf: url)
+        let start = try integer(before.uint(8, 8)), dirs = 48 + 2 * 64
+        let dc = try integer(before.uint(128 + 8, 8))
+        let added = start + dirs + dc * 24
+        func rejects(_ change: (inout Data) -> Void) throws {
+            var data = before
+            change(&data)
+            data.put(Data(data.dropFirst(start)).sha256, at: 24)
+            try data.write(to: url)
+            XCTAssertFalse(try ArchiveDiagnosis.inspect(url).canRepair)
+            XCTAssertThrowsError(try NUPArchive(url: url, validation: .browsing))
+            XCTAssertEqual(try Data(contentsOf: url), data)
+        }
+        try rejects { $0[128 + 112] ^= 1 } // DLC identity differs
+        try rejects { $0[added + 48 + 32] ^= 1 } // changed file hash
+        try rejects { $0[added + 36] = 1 } // new romfs contains a child
+        try rejects { $0[added - 24 + 12] = 1 } // old romfs contains a child
+        try rejects { $0[added + 16] = 1 } // unknown reserved field
+        try rejects { $0[$0.count - 1] ^= 1 } // duplicated name differs
+        try rejects { $0.put(UInt64.max, at: start + 8, width: 8) }
+        try rejects { $0.put(UInt64(dc), at: added + 48 + 80, width: 4) } // edge into extra pair
+    }
+
+    // The stale front table has 20 empty DLCs. The active table has only
+    // nine DLCs, each with a file, and fits in the original prefix.
+    private func reducedPackagesFixture() throws -> URL {
+        let old = try appendedPackagesFixture(count: 20)
+        let previous = try NUPArchive(url: old, validation: .browsing)
+        let front = try NUPArchive.normalizedDLCFields(previous.toc)
+        try write("latest/base/romfs/data", Data(repeating: 42, count: 1024))
+        for id in 1...9 {
+            try write("latest/dlc/040000000000300\(id)/0/romfs/addon", Data([UInt8(id)]))
+        }
+        let url = root.appendingPathComponent("reduced.nup")
+        let options = PackOptions(titleID: "0400000000002000", name: "Reduced", codec: .raw)
+        let current = try NUPWriter.packVerified(source: root.appendingPathComponent("latest"),
+            destination: url, options: options, context: JobContext())
+        let blob = try aligned(128 + UInt64(front.count))
+        let shift = try XCTUnwrap(blob > current.blobOffset ? blob - current.blobOffset : nil)
+        var toc = current.toc
+        for package in current.packages where package.metaSize > 0 {
+            toc.put(package.metaOffset + shift, at: 48 + package.id * 64 + 32, width: 8)
+        }
+        let start = 48 + current.packages.count * 64 + current.directories.count * 24
+        for (index, file) in current.files.enumerated() {
+            toc.put(file.offset + shift, at: start + index * 80 + 16, width: 8)
+        }
+        var data = current.header + front
+        while data.count % 16 != 0 { data.append(0) }
+        data.append(try Data(contentsOf: url).dropFirst(Int(current.blobOffset)))
+        while data.count % 16 != 0 { data.append(0) }
+        data.put(UInt64(data.count), at: 8, width: 8)
+        data.put(toc.sha256, at: 24)
+        data.put(blob, at: 56, width: 8)
+        data.append(toc)
+        data.put(UInt64(data.count), at: 64, width: 8)
+        try data.write(to: url)
+        return url
+    }
+
+    func testReducedPackageTablePreservesActiveDLCsAndAllPayloads() throws {
+        let url = try reducedPackagesFixture(), before = try Data(contentsOf: url)
+        let report = try ArchiveInspection.inspect(url, deep: true)
+        XCTAssertEqual(report.repairTargets, [.layout])
+        XCTAssertEqual(report.fileCheck?.checked, 10)
+        XCTAssertEqual(report.fileCheck?.failed, 0)
+        let source = try XCTUnwrap(report.source)
+        XCTAssertTrue(source.hasCanonicalUUID && source.hasAppendedPackageTOC)
+        XCTAssertTrue(try XCTUnwrap(report.layoutPlan).moves.isEmpty)
+        XCTAssertEqual(try LibraryMetadataReader.read(url, context: JobContext()).item.title, "Reduced")
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        let fixed = try ArchiveRepair.correctOnOpen(source, context: JobContext())
+        XCTAssertTrue(fixed.permitsEditing && fixed.hasCanonicalLayout)
+        XCTAssertEqual(fixed.packages.count, 10)
+        XCTAssertEqual(fixed.packages.map(\.titleID), source.packages.map(\.titleID))
+        XCTAssertEqual(fixed.packages.map(\.metadata), source.packages.map(\.metadata))
+        XCTAssertEqual(fixed.toc, source.toc)
+        let boundary = 128 + source.toc.count
+        XCTAssertEqual(try Data(contentsOf: url).dropFirst(boundary), before.dropFirst(boundary))
+        try NUPArchive(url: url).verify(deep: true, context: JobContext())
+    }
+
+    func testReducedPackageTableRecoversInterruptedPrefixWrite() throws {
+        let url = try reducedPackagesFixture(), before = try Data(contentsOf: url)
+        try interruptedLayout(url, phase: 3)
+        XCTAssertTrue(try NUPArchive(url: url, validation: .browsing).hasAppendedPackageTOC)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
+    func testReducedPackageTableRejectsAmbiguousFrontOrActiveTOC() throws {
+        let url = try reducedPackagesFixture(), before = try Data(contentsOf: url)
+        let endTable = try integer(before.uint(8, 8))
+        func rejects(_ change: (inout Data) -> Void) throws {
+            var bytes = before
+            change(&bytes)
+            bytes.put(Data(bytes.dropFirst(endTable)).sha256, at: 24)
+            try bytes.write(to: url)
+            XCTAssertThrowsError(try NUPArchive(url: url, validation: .browsing))
+            XCTAssertFalse(try ArchiveDiagnosis.inspect(url).canRepair)
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+        try rejects { $0[128 + 48 + 20] ^= 1 } // Different base version.
+        try rejects { $0[endTable + 48 + 64 + 24] = 1 } // Update, not a DLC.
+        try rejects { $0.put(UInt64.max, at: 128 + 32, width: 8) }
+        try rejects { $0.put(UInt64(UInt32.max), at: endTable + 4, width: 4) }
+        try rejects { $0.put(2, at: 128 + 16, width: 8) } // Stale child count.
+    }
+
     @MainActor func testAppendedPackageTOCOnlyRepairsOnExplicitOpen() async throws {
         let url = try appendedPackagesFixture(count: 51), before = try Data(contentsOf: url)
         let archive = try NUPArchive(url: url, recoverPendingMetadata: false, validation: .browsing)

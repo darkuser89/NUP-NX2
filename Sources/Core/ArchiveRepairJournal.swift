@@ -188,6 +188,7 @@ struct ArchiveRepairJournal {
         try file.seek(toOffset: 0); try file.write(contentsOf: original ? oldHeader : newHeader); try file.synchronize()
     }
     static func rollback(url: URL, file: FileHandle) throws {
+        try FileRevision(handle: file).requireCurrent(at: url)
         let p = journals(for: url), journal = try read(p.pending)
         _ = try journal.layouts(url: url, file: file)
         try journal.writeRecords(to: file, original: true); try journal.writeHeader(to: file, original: true)

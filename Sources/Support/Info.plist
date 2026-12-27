@@ -53,6 +53,93 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>English</key>
+				<string>Convert NUPs…</string>
+				<key>German</key>
+				<string>NUPs konvertieren …</string>
+				<key>Romanian</key>
+				<string>Convertește fișierele NUP…</string>
+				<key>default</key>
+				<string>NUPs konvertieren …</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>handleNUP</string>
+			<key>NSPortName</key>
+			<string>NUP Studio</string>
+			<key>NSRequiredContext</key>
+			<dict>
+				<key>NSApplicationIdentifier</key>
+				<string>com.apple.finder</string>
+			</dict>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>de.local.nup-container</string>
+			</array>
+			<key>NSUserData</key>
+			<string>convert</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>English</key>
+				<string>Verify NUPs</string>
+				<key>German</key>
+				<string>NUPs vollständig prüfen</string>
+				<key>Romanian</key>
+				<string>Verifică fișierele NUP</string>
+				<key>default</key>
+				<string>NUPs vollständig prüfen</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>handleNUP</string>
+			<key>NSPortName</key>
+			<string>NUP Studio</string>
+			<key>NSRequiredContext</key>
+			<dict>
+				<key>NSApplicationIdentifier</key>
+				<string>com.apple.finder</string>
+			</dict>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>de.local.nup-container</string>
+			</array>
+			<key>NSUserData</key>
+			<string>verify</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>English</key>
+				<string>Extract NUPs…</string>
+				<key>German</key>
+				<string>NUPs entpacken …</string>
+				<key>Romanian</key>
+				<string>Extrage fișierele NUP…</string>
+				<key>default</key>
+				<string>NUPs entpacken …</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>handleNUP</string>
+			<key>NSPortName</key>
+			<string>NUP Studio</string>
+			<key>NSRequiredContext</key>
+			<dict>
+				<key>NSApplicationIdentifier</key>
+				<string>com.apple.finder</string>
+			</dict>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>de.local.nup-container</string>
+			</array>
+			<key>NSUserData</key>
+			<string>extract</string>
+		</dict>
+	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

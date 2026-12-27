@@ -11,9 +11,11 @@ struct CartridgeReader {
     private(set) var readCount = 0
     private var descriptor: Int32 = -1
     private var detailed = false
+    var shouldStop: () -> Bool = { false }
 
     mutating func cover(at url: URL, pixels: Int) -> CGImage? {
-        guard pixels > 0, let size = openFile(url) else { return nil }
+        guard pixels > 0 else { bytesRead = 0; readCount = 0; return nil }
+        guard let size = openFile(url) else { return nil }
         defer { close(descriptor); descriptor = -1 }
         return try? findImage(size: size, pixels: min(576, pixels))
     }
@@ -21,14 +23,14 @@ struct CartridgeReader {
     private mutating func openFile(_ url: URL) -> Int? {
         bytesRead = 0
         readCount = 0
-        guard url.isFileURL else { return nil }
+        guard url.isFileURL, !Task.isCancelled, !shouldStop() else { return nil }
         descriptor = url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return -1 }
             return open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         }
         guard descriptor >= 0 else { return nil }
         var info = stat()
-        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 240 else {
+        guard !shouldStop(), fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 240 else {
             close(descriptor); descriptor = -1
             return nil
         }
@@ -39,7 +41,7 @@ struct CartridgeReader {
     private enum Failure: Error { case unavailable }
 
     private mutating func read(_ offset: Int, _ count: Int) throws -> Data {
-        guard offset >= 0, count > 0, count <= (detailed ? 5 << 20 : Self.byteLimit) - bytesRead,
+        guard !Task.isCancelled, !shouldStop(), offset >= 0, count > 0, count <= (detailed ? 5 << 20 : Self.byteLimit) - bytesRead,
               readCount < (detailed ? 40 : Self.readLimit) else { throw Failure.unavailable }
         readCount += 1
         var data = Data(count: count)
@@ -153,7 +155,8 @@ struct CartridgeReader {
     }
 
     private static func decode(_ data: Data, pixels: Int) -> CGImage? {
-        guard data.starts(with: [255, 216, 255]) || data.starts(with: [137,80,78,71,13,10,26,10]),
+        guard !Task.isCancelled,
+              data.starts(with: [255, 216, 255]) || data.starts(with: [137,80,78,71,13,10,26,10]),
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int, (1...4096).contains(width),
@@ -288,7 +291,8 @@ extension CartridgeReader {
         if info.version == nil && v > 0 { info.version = "\(v >> 16).\((v >> 8) & 255).\(v & 255)" }
         // Only claim a codec mix when the complete file table fits the budget.
         let dirs = table.u64(8), files = table.u64(16)
-        guard dirs <= UInt64(layout.length / 24), files > 0, files <= (3 << 20) / 80 else { return info }
+        guard table.count <= layout.length, dirs <= UInt64((layout.length - table.count) / 24),
+              files > 0, files <= (3 << 20) / 80 else { return info }
         let start = table.count + Int(dirs) * 24, length = Int(files) * 80
         guard start <= layout.length - length,
               let data = try? read(layout.toc + start, length) else { return info }

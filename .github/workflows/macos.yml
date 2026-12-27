@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     name: ARM64 testen und bauen
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Quellcode auschecken
@@ -85,17 +85,15 @@ jobs:
               '',
               `**Neu in ${tag}**`,
               '',
-              '- **Finder** – Markiere eine NUP und drücke die Leertaste. Quick Look zeigt Cover, Titel-ID, Version, Pakete, Updates, DLCs und Größe. Die Kompression erscheint, wenn sich die Dateitabelle innerhalb des Leselimits auswerten lässt. Für die Dateisymbole kannst du optional die rote Spielkarte mit Cover oder nur das Spielicon wählen.',
-              '- **Bibliothek** – Der lokale Cache behält Metadaten und kleine Cover über Neustarts hinweg und nutzt bis zu 64 MiB. Suche und Filter lassen sich nach Kompression und doppelten Titel-IDs kombinieren. Die Scrollposition bleibt beim Zurückwechseln erhalten.',
-              '- **Dateinamen** – Erstelle Vorschläge aus den Metadaten mit einer eigenen Vorlage. Prüfe und bestätige die Namen für einzelne Dateien oder eine ganze Auswahl. Bereits belegte Namen werden übersprungen.',
-              '- **Metadaten** – Prüfe mehrere NUPs gemeinsam und übernimm bestätigte Korrekturen ohne erneutes Packen. NUP Studio liest auch NACP-Dateien und Sprachicons aus weiteren Ordnerstrukturen. Originalicons des Spiels haben Vorrang.',
-              '- **Konvertierung** – Verarbeite mehrere Dateien nacheinander als RAW, Zstandard oder LZ4B. Beim Ziel RAW werden bereits unkomprimierte NUPs übersprungen. Du kannst Aufträge pausieren und gespeicherte Warteschlangen fortsetzen.',
-              '- **Leistung** – Zstandard nutzt auf Wunsch mehrere Kerne. Leistungsprofile, Kompressionsvorschau, Speicherplatzprüfung, Geschwindigkeit, Restzeit und Ruhezustandsschutz helfen bei langen Aufträgen. Bei Verbindungsproblemen mit dem NAS versucht die App es erneut.',
-              '- **Hilfe** – Das durchsuchbare Handbuch ist auf Deutsch, Englisch und Rumänisch offline verfügbar. Öffne es mit ⌘?.',
+              '- **DLC-Reparatur** – NUP Studio erkennt doppelte leere DLC-Verzeichnisse in nachträglich angehängten Pakettabellen. Die Reparatur setzt voraus, dass sich die Einträge eindeutig zuordnen lassen. Bei widersprüchlichen Angaben bleibt die Datei unverändert.',
+              '- **Bibliothek** – Ein Klick auf das gelbe Warnsymbol zeigt die fehlenden Metadaten. Du kannst sie direkt bearbeiten oder aus der NUP ergänzen lassen.',
+              '- **Darstellung** – Ab macOS 26 schaltest du Liquid Glass für Hauptfenster, Seitenleiste und Dialoge gemeinsam ein oder aus.',
+              '- **Finder** – Die automatischen Spielcover für Dateisymbole sind vorübergehend deaktiviert. Die Quick-Look-Vorschau über die Leertaste bleibt verfügbar.',
+              '- **Netzwerk** – Für Zugriffe auf Netzlaufwerke kannst du die Übertragungsrate begrenzen.',
               '',
               '**Hinweis zum Öffnen von NUP-Dateien**',
               '',
-              'NUP Studio kann beim Öffnen einer einzelnen NUP die Titel-IDs, die Paket-UUID und die Sortierung direkt in der Originaldatei korrigieren. Das gilt auch für manuell gesetzte Titel-IDs. Für eine rein lesende Prüfung verwende „Diagnose / Reparatur“. Auch die Bibliothekssuche lässt die Dateien unverändert.',
+              'NUP Studio kann beim Öffnen einer einzelnen NUP den Containeraufbau, die Titel-IDs, die Paket-UUID und die Sortierung direkt in der Originaldatei korrigieren. Das gilt auch für manuell gesetzte Titel-IDs. Für eine rein lesende Prüfung verwende „Diagnose / Reparatur“. Auch die Bibliothekssuche lässt die Dateien unverändert.',
               '',
               '**Funktionen**',
               '',

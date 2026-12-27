@@ -295,14 +295,15 @@ struct MetadataTransaction {
                         L10n.text("Paket-Metadaten stimmen nicht überein."))
             let storedBlock = try readRange(file, offset: transaction.writeOffset, count: transaction.newBlock.count)
             try require(storedBlock == transaction.newBlock, L10n.text("Die gespeicherten Metadaten stimmen nicht mit der Änderung überein."))
-            try require(FileRevision(handle: file) == updated.revision, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
-            try updated.revision.requireCurrent(at: archive.url)
-            try context.check()
+            try TransactionJournal.validateCommit(updated, writer: file, context: context)
             try transaction.markCommitted(url: archive.url)
         } catch {
             let recovered: NUPArchive?
             do {
-                recovered = mutated ? try transaction.restore(url: archive.url, file: file) : nil
+                if mutated {
+                    try FileRevision(handle: file).requireCurrent(at: archive.url)
+                    recovered = try transaction.restore(url: archive.url, file: file)
+                } else { recovered = nil }
                 try FileManager.default.removeItem(at: paths.pending)
                 syncDirectory(archive.url.deletingLastPathComponent())
             } catch {

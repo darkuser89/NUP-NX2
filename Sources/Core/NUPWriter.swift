@@ -2,18 +2,22 @@ import Foundation
 
 enum NUPWriter {
     static func pack(source: URL, destination: URL, options: PackOptions, context: JobContext) throws {
+        _ = try packVerified(source: source, destination: destination, options: options, context: context)
+    }
+
+    static func packVerified(source: URL, destination: URL, options: PackOptions, context: JobContext) throws -> NUPArchive {
         var planned: Plan?
-        try TransferRetry.run(source: source, target: destination, context: context) { _ in
+        return try TransferRetry.run(source: source, target: destination, context: context) { _ in
             try requireNewDestination(destination)
             // Never silently build a different set of packages on retry.
             let layout = try planned ?? plan(source: source, options: options, context: context)
             planned = layout
-            try write(layout, source: source, destination: destination, options: options, context: context)
+            return try write(layout, source: source, destination: destination, options: options, context: context)
         }
     }
 
     private static func write(_ layout: Plan, source: URL, destination: URL,
-                              options: PackOptions, context: JobContext) throws {
+                              options: PackOptions, context: JobContext) throws -> NUPArchive {
         let canonicalSource = source.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         let canonicalDestination = destination.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(destination.lastPathComponent).path
         try require(!canonicalDestination.hasPrefix(canonicalSource), L10n.text("Die NUP-Zieldatei muss außerhalb des Quellordners liegen."))
@@ -50,7 +54,7 @@ enum NUPWriter {
         let total = paths.reduce(0.0) { $0 + Double($1.size) }
         let space = try OutputSpace(prefix: blobOffset, metadata: metadata.reduce(0) { $0 + UInt64($1.count) },
                                     payloads: paths.map { ($0.size, $0.codec == .raw) })
-        let monitor = try space.prepare(target: destination, bytes: total, verification: false, context: context)
+        let monitor = try space.prepare(target: destination, bytes: total, verification: true, context: context)
         try context.check()
         let writer = try NUPOutput(target: destination)
         defer { writer.close() }
@@ -62,7 +66,7 @@ enum NUPWriter {
         for source in paths {
             let path = source.url
             let message = AppMessage.localized("Packe \(String(describing: path.lastPathComponent))")
-            try context.report(0.99 * completed / max(1, total), message)
+            try context.report(0.85 * completed / max(1, total), message)
             let cursor = try output.offset()
             let start = try aligned(cursor)
             try output.write(contentsOf: Data(count: Int(start - cursor)))
@@ -70,7 +74,7 @@ enum NUPWriter {
                 completed += Double(count)
                 context.meter?.record(count)
                 try monitor?.advance(count)
-                try context.report(0.99 * completed / max(1, total), message)
+                try context.report(0.85 * completed / max(1, total), message)
             }
             try require(file.size == source.size, L10n.text("Quelldatei wurde beim Packen verändert."))
             file.name = path.lastPathComponent.precomposedStringWithCanonicalMapping
@@ -86,7 +90,8 @@ enum NUPWriter {
             let data = metadata[index]
             records[index].metaOffset = data.isEmpty ? 0 : try output.offset()
             records[index].metaSize = data.count
-            try output.write(contentsOf: data)
+            try context.check()
+            try context.write(data, to: output)
         }
         let fileSize = try output.offset()
         var toc = Data(count: tocSize)
@@ -137,8 +142,13 @@ enum NUPWriter {
         header.put(UInt64(records.count), at: 72, width: 4)
         header.put(Data(identity.sha256.prefix(16)), at: 80)
         let result = try writer.preview(header: header, toc: toc, context: context)
-        _ = try writer.publish(result, context: context)
+        try require(result.packages.count == records.count && result.files.count == files.count &&
+                    zip(records, result.packages).allSatisfy { $0.metadata == $1.metadata },
+                    L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
+        _ = try ArchiveInspection.verifyFiles(in: result, input: output, context: context, creating: true)
+        let published = try writer.publish(result, context: context)
         try? context.report(1, .localized("Container erstellt."))
+        return published
     }
 
     static func putPackage(_ record: NUPPackage, into toc: inout Data, at position: Int) {

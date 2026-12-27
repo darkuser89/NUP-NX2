@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ArchiveEditBar: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     @State private var confirmDiscard = false
     var body: some View {
@@ -27,8 +28,8 @@ struct ArchiveEditBar: View {
                     .help(language.text("Erstellt eine vollständige neue NUP einschließlich der Spieldaten. Übernehmen bearbeitet die Originaldatei direkt.")).disabled(store.busy || error != nil)
                 Button(language.text("Verwerfen"), role: .destructive) { confirmDiscard = true }.disabled(store.busy)
                 Button(language.text("Übernehmen")) { store.applyEdits() }.buttonStyle(.borderedProminent).disabled(!store.canApplyEdits)
-            }.padding(.horizontal, 20).padding(.vertical, 11)
-                .background(.tint.opacity(0.08))
+            }.padding(.horizontal, glass ? 10 : 20).padding(.vertical, 11)
+                .background(.tint.opacity(glass ? 0 : 0.08))
                 .confirmationDialog(language.text("Vorgemerkte Änderungen verwerfen?"), isPresented: $confirmDiscard) {
                     Button(language.text("Verwerfen"), role: .destructive, action: store.discardEdits)
                 } message: { Text(language.text("Nur der ungespeicherte Entwurf wird zurückgesetzt. Die NUP bleibt unverändert.")) }

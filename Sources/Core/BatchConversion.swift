@@ -33,7 +33,7 @@ struct ConversionSource: Sendable, Identifiable {
     var workBytes: Double { Double(max(1, compression?.unpackedBytes ?? entry.size ?? 1)) }
 
     func destination(options: ArchiveConversionOptions, folder: URL? = nil) -> URL {
-        (folder ?? id.deletingLastPathComponent()).appendingPathComponent(options.outputName(for: id))
+        (folder ?? id.deletingLastPathComponent()).appendingPathComponent(options.outputName(for: id), isDirectory: false)
     }
 
     // A remounted share may assign fresh file identifiers. Only accept
@@ -67,7 +67,7 @@ struct ConversionTask: Sendable {
     // Resolve the parent only. The final component may no longer exist when
     // we update the library after deleting a verified original.
     static func path(_ url: URL) -> String {
-        url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+        url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent, isDirectory: false).path
     }
 
     static func deletedReferences(_ deleted: Set<URL>, among candidates: [String]) -> Set<String> {
@@ -104,6 +104,7 @@ struct ConversionReport: Sendable {
 
     var items: [Item] = []
     var cancelled = false
+    var stoppedForNetwork = false
     var errorCount: Int { items.filter { $0.error != nil }.count }
     var skippedCount: Int { items.filter(\.skipped).count }
     var deleted: Set<URL> { Set(items.filter(\.deleted).map(\.id)) }
@@ -125,6 +126,7 @@ enum BatchConversion {
                     pending: [URL: PendingOutput] = [:],
                     recordOutput: (URL, PendingOutput) throws -> Void = { _, _ in },
                     synchronize: (URL) throws -> Void = MetadataTransaction.requireDirectorySync,
+                    position: ((Int) -> String)? = nil,
                     context: JobContext,
                     checkpoint: (URL) throws -> Void = { _ in }) -> ConversionReport {
         var report = ConversionReport()
@@ -168,7 +170,8 @@ enum BatchConversion {
         var completed = 0.0
         for (index, task) in tasks.enumerated() {
             let url = task.source.id
-            let prefix = "\(index + 1)/\(tasks.count) · \(url.lastPathComponent)"
+            let ordinal = position?(index) ?? "\(index + 1)/\(tasks.count)"
+            let prefix = ordinal + " · " + url.lastPathComponent
             let start = completed, weight = weights[index]
             completed += weight
             let following = tasks.count > 1 ? max(0, total - completed) : nil
@@ -218,6 +221,7 @@ enum BatchConversion {
                     try checkpoint(url)
                 }
             } catch let failure as TransferRetry.Unavailable {
+                report.stoppedForNetwork = true
                 item.error = failure.localizedDescription
                 report.items.append(item)
                 break

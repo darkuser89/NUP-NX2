@@ -209,6 +209,7 @@ func publishDirectory(_ temporary: URL, to destination: URL) throws {
 final class JobContext: @unchecked Sendable {
     let workers: ZstandardWorkers
     let meter: TransferMeter?
+    let network: NetworkBudget?
     let followingBytes: Double?
     let requiresReadback: Bool
     let followingReadbackBytes: Double
@@ -222,7 +223,7 @@ final class JobContext: @unchecked Sendable {
 
     init(parent: JobContext? = nil, followingBytes: Double? = nil,
          requiresReadback: Bool = false, followingReadbackBytes: Double = 0,
-         workers: ZstandardWorkers? = nil, meter: TransferMeter? = nil,
+         workers: ZstandardWorkers? = nil, meter: TransferMeter? = nil, network: NetworkBudget? = nil,
          capacity: OutputSpace.Capacity = OutputSpace.available,
          progress: @escaping @Sendable (Double, AppMessage) -> Void = { _, _ in }) {
         self.parent = parent
@@ -231,6 +232,7 @@ final class JobContext: @unchecked Sendable {
         self.followingReadbackBytes = followingReadbackBytes
         self.workers = parent?.workers ?? workers ?? ZstandardWorkers()
         self.meter = parent?.meter ?? meter
+        self.network = parent?.network ?? network
         self.capacity = parent?.capacity ?? capacity
         callback = progress
     }

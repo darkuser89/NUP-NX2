@@ -2,11 +2,22 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     @ObservedObject private var metadata: LibraryMetadataStore
     @AppStorage("libraryShowsCovers") private var showsCovers = false
+    @AppStorage("libraryShowsDetails") private var showsDetails = false
+    @AppStorage("librarySmartRules.v1") private var savedRules = Data()
+    @State private var editingRule: LibraryRule?
+    @State private var compareFiles = false
     @State private var discardQueue = false
     @State private var search = ""
+    @State private var addingCategory = false
+    @State private var categoryName = ""
+    @State private var categoryTargets = Set<URL>()
+    @State private var removingCategory: String?
+    @State private var categoryRevision = 0
+    @State private var appliedCategoryRevision = 0
     @State private var filter = LibraryFilter()
     @State private var appliedFilter = LibraryFilter()
     @State private var filterText = ""
@@ -15,6 +26,7 @@ struct LibraryView: View {
     @State private var selection = Set<URL>()
     @State private var anchor: URL?
     @State private var visible: [LibraryEntry] = []
+    @State private var available = Set<URL>()
     @State private var viewport = LibraryViewport()
 
     private struct Query: Equatable {
@@ -22,10 +34,17 @@ struct LibraryView: View {
         var text: String
         var filter: LibraryFilter
         var metadataRevision: Int
+        var categoryRevision: Int
+    }
+
+    private var selectionColor: Color {
+        // Keep white row labels legible in either appearance.
+        glass ? Color(nsColor: NSColor(Color.studioAccent).blended(withFraction: 0.52, of: .darkGray) ?? .darkGray) : .studioAccent
     }
 
     private var currentResults: Bool {
-        appliedFilter == filter && appliedText == search && appliedSnapshot == store.library?.id
+        appliedFilter == filter && appliedText == search && appliedSnapshot == store.library?.id &&
+            appliedCategoryRevision == categoryRevision
     }
 
     init(store: WorkspaceStore) {
@@ -36,6 +55,51 @@ struct LibraryView: View {
     }
 
     var body: some View {
+        libraryBody
+            .sheet(isPresented: $store.showingInsights, onDismiss: {
+                compareFiles = false
+                store.drainPendingOpenIfPossible()
+            }) {
+                if let library = store.library {
+                    LibraryInsightsView(entries: library.entries, selection: selection, metadata: metadata,
+                                        store: store, compareFiles: compareFiles)
+                }
+            }
+            .sheet(item: $editingRule) { rule in
+                LibraryRuleEditor(draft: rule, rules: rules, save: saveRule) {
+                    savedRules = (try? JSONEncoder().encode(rules.filter { $0.id != rule.id })) ?? savedRules
+                    if filter.smart?.id == rule.id { filter.smart = nil }
+                }
+            }
+            .alert(language.text("Neue Kategorie"), isPresented: $addingCategory) {
+                TextField(language.text("Name"), text: $categoryName)
+                Button(language.text("Abbrechen"), role: .cancel) {}
+                Button(language.text("Hinzufügen")) {
+                    store.collection.add(categoryName, selecting: categoryTargets)
+                }.disabled(store.collection.validName(categoryName) == nil)
+            } message: {
+                Text(language.text("Wähle einen eindeutigen Namen mit bis zu 64 Zeichen. Die Auswahl wird dieser Kategorie zugeordnet."))
+            }
+            .confirmationDialog(language.text("Kategorie entfernen?"), isPresented: Binding(
+                get: { removingCategory != nil }, set: { if !$0 { removingCategory = nil } }
+            ), titleVisibility: .visible, presenting: removingCategory) { name in
+                Button(language.text("Entfernen"), role: .destructive) {
+                    if filter.category == name { filter.category = nil }
+                    store.collection.remove(name)
+                }
+                Button(language.text("Abbrechen"), role: .cancel) {}
+            } message: { name in
+                Text(name + " · " + language.text("Die Dateien bleiben unverändert."))
+            }
+            .onChange(of: store.collection) { categoryRevision += 1 }
+            .onChange(of: store.libraryFolders) { _, folders in
+                if let folder = filter.folder, folders.count < 2 || !folders.contains(folder) {
+                    filter.folder = nil
+                }
+            }
+    }
+
+    private var libraryBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let batch = store.pendingBatch {
                 HStack {
@@ -54,13 +118,14 @@ struct LibraryView: View {
             }
             if let library = store.library {
                 header(library)
-                Divider()
+                Divider().opacity(glass ? 0 : 1)
                 HStack(spacing: 12) {
                     HStack(spacing: 0) {
                         viewButton(language.text("Liste"), symbol: "list.bullet", covers: false)
                         viewButton(language.text("Coveransicht"), symbol: "square.grid.2x2", covers: true)
                     }
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                    .background(.quaternary.opacity(glass ? 0 : 1), in: RoundedRectangle(cornerRadius: 7))
+                    .studioGlassSurface(glass, radius: 15, clear: true)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(language.text("Ansicht"))
                     Text(selection.isEmpty
@@ -86,14 +151,23 @@ struct LibraryView: View {
                     }
                     Spacer(minLength: 0)
                     filterMenu
-                    WorkspaceSearchField(placeholder: language.text("Spielname oder Pfad suchen"), text: $search)
-                }.padding(.horizontal, 22).padding(.vertical, 12)
-                if visible.isEmpty {
-                    ContentUnavailableView(search.isEmpty && filter == LibraryFilter() ? language.text("Keine NUP-Dateien gefunden.") : language.text("Keine passenden NUP-Dateien."),
-                                           systemImage: search.isEmpty ? "folder" : "magnifyingglass")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if showsCovers { coverGrid.disabled(!currentResults) }
-                else { gameTable.disabled(!currentResults) }
+                    if filter != LibraryFilter() {
+                        Button { filter = LibraryFilter() } label: {
+                            Label(language.text("Filter zurücksetzen"), systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                        }.buttonStyle(.borderless).help(language.text("Filter zurücksetzen"))
+                    }
+                    WorkspaceSearchField(glass: glass, placeholder: language.text("Spielname oder Pfad suchen"), text: $search)
+                    Button { showsDetails.toggle() } label: {
+                        Image(systemName: "sidebar.right").frame(width: 26, height: 26)
+                            .foregroundStyle(showsDetails ? Color.studioAccent : Color.secondary)
+                    }.buttonStyle(.borderless)
+                        .accessibilityLabel(language.text("Details"))
+                        .accessibilityAddTraits(showsDetails ? .isSelected : [])
+                        .help(language.text("Details"))
+                }
+                .tint(glass ? Color.primary : .studioAccent)
+                .padding(.horizontal, 22).padding(.vertical, 12)
+                libraryResults(library)
                 if !library.warnings.isEmpty {
                     DisclosureGroup(language.text("\(String(describing: library.warnings.count)) Hinweise zur Ordnersuche")) {
                         ScrollView { Text(library.warnings.joined(separator: "\n")).font(.caption).textSelection(.enabled) }
@@ -121,15 +195,19 @@ struct LibraryView: View {
                         HStack(spacing: 10) {
                             if store.rememberedLibraryFolder != nil {
                                 Button(language.text("Erneut versuchen"), action: store.refreshLibrary).buttonStyle(.borderedProminent)
-                                Button(language.text("Ordner auswählen …"), action: store.chooseLibrary)
+                                folderMenu
                             } else {
-                                Button(language.text("Ordner auswählen …"), action: store.chooseLibrary).buttonStyle(.borderedProminent)
+                                folderMenu.buttonStyle(.borderedProminent)
                             }
                         }.controlSize(.large).padding(.top, 5)
                     }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(30)
+                }
+                .padding(glass ? 22 : 0)
+                .studioGlassSurface(glass, radius: 22)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).padding(glass ? 8 : 30)
             }
         }
+        .preference(key: LibraryBackdropKey.self, value: glass && store.section == .library ? backdropCover : nil)
         .disabled(store.busy)
         // Capture before AppKit can adjust the hidden table or lazy grid.
         .onReceive(store.$section) { viewport.showLibrary($0 == .library) }
@@ -142,29 +220,101 @@ struct LibraryView: View {
             guard !Task.isCancelled else { return }
             filterText = query
         }
-        .task(id: Query(snapshot: store.library?.id, text: filterText, filter: filter, metadataRevision: filterText.isEmpty && filter == LibraryFilter() ? 0 : metadata.revision)) {
+        .task(id: Query(snapshot: store.library?.id, text: filterText, filter: filter, metadataRevision: filterText.isEmpty && filter == LibraryFilter() ? 0 : metadata.revision, categoryRevision: categoryRevision)) {
             let snapshot = store.library
-            let query = filterText, items = metadata.items, criteria = filter
+            let query = filterText, items = metadata.items, criteria = filter, groups = store.collection
             guard !Task.isCancelled else { return }
             let rows: [LibraryEntry]
             if query.isEmpty && criteria == LibraryFilter() { rows = snapshot?.entries ?? [] }
             else {
-                rows = await Task.detached(priority: .userInitiated) { snapshot.map { criteria.apply(to: $0, search: query, metadata: items) } ?? [] }.value
+                rows = await Task.detached(priority: .userInitiated) { snapshot.map { criteria.apply(to: $0, search: query, metadata: items, collection: groups) } ?? [] }.value
             }
             guard !Task.isCancelled else { return }
             visible = rows
+            available = Set(rows.lazy.filter { !$0.isOffline }.map(\.url))
             appliedFilter = criteria
             appliedText = query
             appliedSnapshot = snapshot?.id
+            appliedCategoryRevision = categoryRevision
             if !selection.isEmpty { selection.formIntersection(rows.lazy.map(\.url)) }
             if let anchor, !selection.contains(anchor) { self.anchor = nil }
         }
     }
 
+    // Only sample the thumbnail cache. Never initiate I/O for decoration.
+    private var backdropCover: NSImage? {
+        if selection.count == 1, let url = selection.first, let cover = metadata.cover(for: url) {
+            return cover
+        }
+        for entry in visible.prefix(8) {
+            if let image = metadata.cover(for: entry.url) { return image }
+        }
+        return nil
+    }
+
+    private func libraryResults(_ library: LibrarySnapshot) -> some View {
+        VStack(spacing: 0) {
+            if !library.offlineFolders.isEmpty {
+                HStack {
+                    Label(language.text("Offline · Gespeicherter Stand"), systemImage: "externaldrive.badge.exclamationmark")
+                    Text(library.offlineFolders.map(\.path).sorted().joined(separator: " · "))
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Toggle(language.text("Nur verfügbare Dateien"), isOn: $filter.onlineOnly)
+                }.font(.callout).padding(.horizontal, 22).padding(.bottom, 8)
+            }
+            HStack(spacing: 0) {
+                if visible.isEmpty {
+                    ContentUnavailableView(search.isEmpty && filter == LibraryFilter() ? language.text("Keine NUP-Dateien gefunden.") : language.text("Keine passenden NUP-Dateien."),
+                                           systemImage: search.isEmpty ? "folder" : "magnifyingglass")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if showsCovers { coverGrid.disabled(!currentResults) }
+                else { gameTable.disabled(!currentResults) }
+                if showsDetails {
+                    Divider()
+                    LibraryInspector(selected: visible.filter { selection.contains($0.url) }, all: library.entries,
+                                     metadata: metadata, collection: store.collection) { compare(selection) }
+                        .disabled(!currentResults)
+                }
+            }
+        }
+    }
+
+    private var rules: [LibraryRule] { LibraryRule.decode(savedRules) }
+
+    private func saveRule(_ rule: LibraryRule) {
+        let values = (rules.filter { $0.id != rule.id } + [rule])
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        guard let data = try? JSONEncoder().encode(values) else { return }
+        savedRules = data
+        filter.smart = rule
+    }
+
+    private var smartCollections: some View {
+        Menu(language.text("Intelligente Sammlungen")) {
+            Picker(language.text("Sammlung"), selection: Binding(
+                get: { filter.smart?.id },
+                set: { id in filter.smart = rules.first { $0.id == id } }
+            )) {
+                Text(language.text("Alle")).tag(UUID?.none)
+                ForEach(rules) { rule in Text(verbatim: rule.name).tag(Optional(rule.id)) }
+            }.pickerStyle(.inline)
+            Divider()
+            Button(language.text("Neue Sammlung …")) { editingRule = LibraryRule() }
+            if let rule = filter.smart {
+                Button(language.text("Sammlung bearbeiten …")) { editingRule = rule }
+            }
+        }
+    }
+
     private var filterMenu: some View {
         let active = filter != LibraryFilter()
-        let name = filter.codec?.shortName ?? language.text("Filter")
+        let fallback = filter.favoritesOnly ? language.text("Favoriten") : language.text("Filter")
+        let group = filter.smart?.name ?? filter.category ?? filter.folder?.lastPathComponent
+        let name = group ?? filter.codec?.shortName ?? fallback
         return Menu {
+            smartCollections
+            Divider()
             Picker(language.text("Kompression"), selection: $filter.codec) {
                 Text(language.text("Alle")).tag(NUPCompressionCodec?.none)
                 ForEach(NUPCompressionCodec.allCases, id: \.self) { codec in
@@ -172,12 +322,26 @@ struct LibraryView: View {
                 }
             }.pickerStyle(.inline)
             Divider()
+            if store.libraryFolders.count > 1 {
+                Picker(language.text("Bibliothek"), selection: $filter.folder) {
+                    Text(language.text("Alle")).tag(URL?.none)
+                    ForEach(store.libraryFolders, id: \.self) { url in Text(verbatim: url.path).tag(Optional(url)) }
+                }
+            }
+            if !store.collection.names.isEmpty {
+                Picker(language.text("Kategorie"), selection: $filter.category) {
+                    Text(language.text("Alle")).tag(String?.none)
+                    ForEach(store.collection.names, id: \.self) { name in Text(verbatim: name).tag(Optional(name)) }
+                }
+            }
+            Toggle(language.text("Nur Favoriten"), isOn: $filter.favoritesOnly)
+            Toggle(language.text("Nur verfügbare Dateien"), isOn: $filter.onlineOnly)
             Toggle(language.text("Nur doppelte Titel-IDs"), isOn: $filter.duplicatesOnly)
             Button(language.text("Filter zurücksetzen")) { filter = LibraryFilter() }.disabled(!active)
         } label: {
             Label(name, systemImage: filter.duplicatesOnly ? "square.on.square.fill" :
                     (active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"))
-        }.fixedSize().help(language.text("Kompression und doppelte Titel-IDs filtern"))
+        }.frame(maxWidth: 155).help(language.text("Filter"))
     }
 
     private func viewButton(_ title: String, symbol: String, covers: Bool) -> some View {
@@ -186,7 +350,7 @@ struct LibraryView: View {
             Label(title, systemImage: symbol).labelStyle(.iconOnly)
                 .foregroundStyle(selected ? Color.white : .primary)
                 .frame(width: 42, height: 30)
-                .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: glass ? 15 : 7))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -205,76 +369,171 @@ struct LibraryView: View {
                 libraryTitle(library)
                 selectionActions
             }
-        }.padding(.horizontal, 22).padding(.vertical, 14)
+        }.studioWindowHeader(glass, vertical: 14)
     }
 
     private func libraryTitle(_ library: LibrarySnapshot) -> some View {
         HStack(spacing: 8) {
-            WorkspaceHeading(title: language.text("NUP-Bibliothek"), symbol: "books.vertical.fill", subtitle: library.folder.path)
+            WorkspaceHeading(title: language.text("NUP-Bibliothek"), symbol: "books.vertical.fill", subtitle: library.folders.map(\.path).joined(separator: " · "))
+                .tint(.studioAccent)
                 .help(language.text("Spielnamen und Cover werden lokal aus den Metadaten nachgeladen. Die Spieldaten werden nicht entpackt."))
-            Button(action: store.chooseLibrary) { Label(language.text("Ordner auswählen …"), systemImage: "folder") }
-                .help(language.text("Ordner auswählen …") + " (⇧⌘O)")
+            folderMenu
             Button(action: store.refreshLibrary) { Label(language.text("Neu einlesen"), systemImage: "arrow.clockwise") }
-                .help(language.text("Neu einlesen") + " (⌘R)")
+                .help(language.text("Neu einlesen"))
         }.labelStyle(.iconOnly)
     }
 
     private var selectionActions: some View {
-        HStack(spacing: 9) {
+        let disabled = !canRead(selection)
+        return HStack(spacing: 9) {
+            Button { store.showingInsights = true } label: {
+                Label(language.text("Statistik und Vergleich"), systemImage: "chart.bar.xaxis").labelStyle(.iconOnly)
+            }.help(language.text("Statistik und Vergleich"))
+            actionsMenu.labelStyle(.iconOnly).help(language.text("Aktionen"))
             Button { checkMetadata(selection) } label: {
                 Label(language.text("Metadaten prüfen"), systemImage: "checkmark.shield")
             }
             .help(language.text("Ausgewählte NUPs prüfen und mögliche Korrekturen anzeigen."))
-            Button { store.prepareNames(selectedEntries(selection)) } label: {
-                Label(language.text("Umbenennen …"), systemImage: "pencil.line")
-            }
-            .help(language.text("Vorschau der Dateinamen"))
-            if selection.count > 1 {
-                if selection.count < visible.count {
-                    Button(language.text("Auswahl aufheben")) { selection.removeAll(); anchor = nil }
-                }
-                Button { convert(selection) } label: {
-                    Label(language.text("Konvertieren …"), systemImage: "arrow.triangle.2.circlepath")
-                }.buttonStyle(.borderedProminent)
+            .disabled(disabled)
+            if selection.count <= 1 {
+                Button(language.text("Cover …")) { editCover(selection) }.disabled(disabled)
+                Button(language.text("Konvertieren …")) { convert(selection) }.disabled(disabled)
+                Button(language.text("Öffnen")) { open(selection) }
+                    .studioPrimaryAction().disabled(disabled)
             } else {
-                Button(language.text("Cover …")) { editCover(selection) }
+                if selection.count == 2 {
+                    Button(language.text("Dateien vergleichen …")) { compare(selection) }.disabled(disabled)
+                }
                 Button(language.text("Konvertieren …")) { convert(selection) }
-                Button(language.text("Öffnen")) { open(selection) }.buttonStyle(.borderedProminent)
+                    .studioPrimaryAction().disabled(disabled)
             }
         }
-        .disabled(!currentResults || selection.isEmpty)
+    }
+
+    private var folderMenu: some View {
+        Menu {
+            Button(language.text("Bibliotheksordner hinzufügen …"), action: store.chooseLibrary)
+            if !store.libraryFolders.isEmpty {
+                Menu(language.text("Aus der Bibliothek entfernen")) {
+                    ForEach(store.libraryFolders, id: \.self) { url in
+                        Button { store.forgetLibraryFolder(url) } label: { Text(verbatim: url.path) }
+                    }
+                }
+            }
+        } label: {
+            Label(language.text("Bibliotheken verwalten"), systemImage: "folder.badge.plus")
+        }.help(language.text("Bibliotheken verwalten"))
+    }
+
+    private func isFavorite(_ entry: LibraryEntry) -> Bool {
+        store.collection.favorites.contains(entry.url.path)
+    }
+
+    private var actionsMenu: some View {
+        Menu {
+            let online = store.library?.entries.filter { !$0.isOffline } ?? []
+            let someOffline = store.library?.offlineFolders.isEmpty == false
+            Button(someOffline ? language.text("Alle verfügbaren Dateien prüfen") : language.text("Gesamte Bibliothek vollständig prüfen")) {
+                store.checkLibraryIntegrity(online)
+            }.disabled(online.isEmpty)
+            Button(language.text("Auswahl vollständig prüfen")) {
+                store.checkLibraryIntegrity(selectedEntries(selection))
+            }.disabled(!canRead(selection))
+            Divider()
+            organize(selection)
+            if !store.renameHistory.batches.isEmpty {
+                Menu(language.text("Umbenennung rückgängig machen")) {
+                    ForEach(store.renameHistory.batches) { batch in
+                        if let first = batch.records.first {
+                            let url = first.folder ? first.after.deletingLastPathComponent() : first.after
+                            Button {
+                                store.prepareNames([], undo: batch)
+                            } label: {
+                                Text(verbatim: "\(batch.date.formatted()) · \(batch.records.count) · \(url.lastPathComponent)")
+                            }.disabled(batch.records.contains { record in
+                                store.library?.offlineFolders.contains { LibrarySnapshot.contains(record.after, in: $0) } == true
+                            })
+                        }
+                    }
+                }
+            }
+            if !store.collection.names.isEmpty {
+                Menu(language.text("Kategorie entfernen")) {
+                    ForEach(store.collection.names, id: \.self) { name in
+                        Button { removingCategory = name } label: { Text(verbatim: name) }
+                    }
+                }
+            }
+        } label: {
+            Label(language.text("Aktionen"), systemImage: "ellipsis.circle")
+        }
+    }
+
+    @ViewBuilder private func organize(_ urls: Set<URL>) -> some View {
+        let favorite = store.collection.containsAll(urls)
+        Group {
+            Button { store.collection.toggle(urls) } label: {
+                Label(favorite ? language.text("Aus Favoriten entfernen") : language.text("Zu Favoriten hinzufügen"),
+                      systemImage: favorite ? "star.slash" : "star")
+            }
+            Menu(language.text("Kategorien")) {
+                Button(language.text("Neue Kategorie …")) {
+                    categoryTargets = urls
+                    categoryName = ""
+                    addingCategory = true
+                }
+                ForEach(store.collection.names, id: \.self) { name in
+                    Toggle(isOn: Binding(get: { store.collection.containsAll(urls, in: name) },
+                                         set: { _ in store.collection.toggle(urls, in: name) })) {
+                        Text(verbatim: name)
+                    }
+                }
+            }
+            Button(language.text("Umbenennen …")) { store.prepareNames(selectedEntries(urls)) }.disabled(!canRead(urls))
+            Button(language.text("Spielordner umbenennen")) { store.prepareNames(selectedEntries(urls), folders: true) }
+                .disabled(!canRead(urls))
+        }
+        .disabled(urls.isEmpty || store.busy || !currentResults)
     }
 
     private var gameTable: some View {
         Table(visible, selection: $selection) {
             TableColumn(language.text("Spiel")) { entry in
                 let selected = selection.contains(entry.url)
-                LibraryGameRow(entry: entry, metadata: metadata, selected: selected, showID: filter.duplicatesOnly) { store.requestLibraryCover(entry.url) }
+                LibraryGameRow(entry: entry, metadata: metadata, selected: selected, showID: filter.duplicatesOnly,
+                               favorite: isFavorite(entry), fullPath: store.libraryFolders.count > 1,
+                               correctMetadata: correctMetadata) { editCover([entry.url]) }
                     .foregroundStyle(selected ? Color.white : .primary)
                     .tint(selected ? Color.white : .studioAccent)
-                    .background(WorkspaceRowHighlight(selected: selected))
+                    .background(WorkspaceRowHighlight(selected: selected, color: selectionColor))
                     .background(LibraryScrollProbe(viewport: viewport))
-            }.width(min: 210, ideal: 320)
+            }.width(min: showsDetails ? 165 : 210, ideal: 320)
             TableColumn(language.text("Kompression")) { entry in
-                LibraryCompressionCell(url: entry.url, metadata: metadata)
+                LibraryCompressionCell(url: entry.url, metadata: metadata, compact: showsDetails)
                     .foregroundStyle(selection.contains(entry.url) ? Color.white : .primary)
                     .tint(selection.contains(entry.url) ? Color.white : .studioAccent)
-            }.width(204)
+            }.width(showsDetails ? 130 : 204)
             TableColumn(language.text("Größe")) { entry in
                 Text(size(entry)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                     .foregroundStyle(selection.contains(entry.url) ? Color.white : .primary)
             }.width(90)
-        }.padding(.horizontal, 14)
+        }
+            .padding(.horizontal, 14)
             .accessibilityLabel(language.text("NUP-Bibliothek"))
             .contextMenu(forSelectionType: URL.self) { selected in
                 actions(selected)
             } primaryAction: { selected in open(selected) }
     }
 
+    private static let artworkSize: CGFloat = 112
+    private static let cardInset: CGFloat = 9
+
     private func coverCard(_ entry: LibraryEntry, item: LibraryItemMetadata?, selected: Bool) -> some View {
         VStack(spacing: 7) {
-            LibraryArtwork(entry: entry, metadata: metadata, size: 112)
+            LibraryArtwork(entry: entry, metadata: metadata, size: Self.artworkSize)
                 .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                .overlay(alignment: .topLeading) { if isFavorite(entry) { LibraryFavoriteIcon() } }
+                .overlay(alignment: .bottomLeading) { if entry.isOffline { LibraryOfflineIcon() } }
                 .overlay(alignment: .topTrailing) {
                     if selected {
                         Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
@@ -290,16 +549,17 @@ struct LibraryView: View {
             Text(size(entry)).font(.callout.monospacedDigit()).foregroundStyle(selected ? Color.white : .secondary)
             LibraryCompressionCell(url: entry.url, metadata: metadata, compact: true).frame(height: 28)
         }
-        .padding(9).frame(maxWidth: .infinity)
+        .padding(Self.cardInset).frame(maxWidth: .infinity)
         .foregroundStyle(selected ? Color.white : .primary)
         .tint(selected ? Color.white : .studioAccent)
-        .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: 14))
+        .background(selected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
     }
 
     private func coverControl(_ entry: LibraryEntry, item: LibraryItemMetadata?, selected: Bool) -> some View {
-        let values: [String?] = [size(entry), item?.compression?.title(in: language), item?.notice, entry.relativePath]
-        let details = values.compactMap { $0 }.joined(separator: ", ")
+        let values: [String?] = [size(entry), item?.compression?.title(in: language), item?.warning(in: language), isFavorite(entry) ? language.text("Favorit") : nil, entry.url.path]
+        var details = values.compactMap { $0 }.joined(separator: ", ")
+        if entry.isOffline { details += ", " + language.text("Offline · Gespeicherter Stand") }
         return Button { selectCover(entry.url, modifiers: NSEvent.modifierFlags) } label: {
             coverCard(entry, item: item, selected: selected)
         }
@@ -323,10 +583,16 @@ struct LibraryView: View {
             guard NSEvent.modifierFlags.intersection([.command, .shift, .control]).isEmpty else { return }
             open([entry.url])
         }
-        let hint = item?.notice.map { entry.relativePath + "\n" + $0 } ?? entry.relativePath
+        let hint = item?.warning(in: language).map { entry.url.path + "\n" + $0 } ?? entry.url.path
         return button.simultaneousGesture(doubleClick)
             .contextMenu { actions(targets) }
             .help(hint)
+            // Keep the warning outside the card's selection and double-click gestures.
+            .overlay(alignment: .top) {
+                LibraryMetadataWarning(entry: entry, item: item, correctMetadata: correctMetadata)
+                    .frame(width: Self.artworkSize, height: Self.artworkSize, alignment: .bottomTrailing)
+                    .padding(.top, Self.cardInset)
+            }
     }
 
     private var coverGrid: some View {
@@ -347,24 +613,47 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func actions(_ selected: Set<URL>) -> some View {
-        Button(language.text("Öffnen")) { open(selected) }.disabled(selected.count != 1 || store.busy)
-        Button(language.text("Metadaten prüfen")) { checkMetadata(selected) }.disabled(selected.isEmpty || store.busy || !currentResults)
-        Button(language.text("Umbenennen …")) { store.prepareNames(selectedEntries(selected)) }.disabled(selected.isEmpty || store.busy || !currentResults)
-        Button(language.text("Konvertieren …")) { convert(selected) }.disabled(selected.isEmpty || store.busy)
-        Button(language.text("Cover hinzufügen / ändern …")) { editCover(selected) }.disabled(selected.count != 1 || store.busy)
+        let disabled = !canRead(selected)
+        Button(language.text("Öffnen")) { open(selected) }.disabled(selected.count != 1 || disabled)
+        Button(language.text("Metadaten prüfen")) { checkMetadata(selected) }.disabled(disabled)
+        organize(selected)
+        Button(language.text("Auswahl vollständig prüfen")) { store.checkLibraryIntegrity(selectedEntries(selected)) }
+            .disabled(disabled)
+        if selected.count == 2 {
+            Button(language.text("Dateien vergleichen …")) { compare(selected) }.disabled(disabled)
+        }
+        Button(language.text("Konvertieren …")) { convert(selected) }.disabled(disabled)
+        Button(language.text("Cover hinzufügen / ändern …")) { editCover(selected) }.disabled(selected.count != 1 || disabled)
         Button(language.text("Diagnostizieren / reparieren …")) {
             if let url = selected.first { store.diagnose(url) }
-        }.disabled(selected.count != 1 || store.busy)
+        }.disabled(selected.count != 1 || disabled)
+    }
+
+    private func canRead(_ selected: Set<URL>) -> Bool {
+        !store.busy && currentResults && !selected.isEmpty && selected.isSubset(of: available)
+    }
+
+    private func compare(_ selected: Set<URL>) {
+        guard canRead(selected), selected.count == 2 else { return }
+        selection = selected
+        compareFiles = true
+        store.showingInsights = true
     }
 
     private func selectedEntries(_ selected: Set<URL>) -> [LibraryEntry] {
-        guard currentResults else { return [] }
+        guard canRead(selected) else { return [] }
         let entries = visible.filter { selected.contains($0.url) }
         return entries.count == selected.count ? entries : []
     }
 
     private func checkMetadata(_ selected: Set<URL>) {
         store.checkLibraryMetadata(selectedEntries(selected))
+    }
+
+    private func correctMetadata(_ url: URL, action: LibraryMetadataAction) {
+        guard canRead([url]), let item = metadata.items[url] else { return }
+        if item.canCorrectMetadata { store.requestLibraryMetadata(url, action: action) }
+        else { store.diagnose(url) }
     }
 
     private func convert(_ selected: Set<URL>) {
@@ -390,11 +679,11 @@ struct LibraryView: View {
     }
 
     private func open(_ selected: Set<URL>) {
-        if selected.count == 1, let url = selected.first { store.open(url) }
+        if canRead(selected), selected.count == 1, let url = selected.first { store.open(url) }
     }
 
     private func editCover(_ selected: Set<URL>) {
-        if selected.count == 1, let url = selected.first { store.requestLibraryCover(url) }
+        if canRead(selected), selected.count == 1, let url = selected.first { store.requestLibraryCover(url) }
     }
 }
 

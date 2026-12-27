@@ -23,7 +23,43 @@ Search for **Needs review**, **NAS** or **LZ4B** in the field on the left. The s
 
 ## Library and selection <!-- library -->
 
-Choose a library folder with **⇧⌘O** or drop it into the library. The app remembers the last folder it loaded successfully.
+### Offline access and change detection
+
+With the library cache enabled, the last known filenames, details and small covers remain visible when a drive is disconnected. Offline entries represent a saved snapshot. Use the available files filter to restrict actions to accessible games. You can refresh manually after reconnecting.
+
+In **Settings → Library and network**, choose a network drive interval from 2 to 60 minutes. The default is 10 minutes. After slow or failed scans the delay increases up to two hours. You can refresh manually at any time. Disabling monitoring still allows the saved library to load at startup. Running jobs take priority.
+
+**Log slow file access** is off by default. To investigate delays, enable it and filter Console on macOS by subsystem de.local.nupstudio and category NAS. It records the operation and duration for accesses taking at least two seconds, including on local drives. File names and paths are omitted.
+
+### Collections, details and storage
+
+Use Filter → Smart Collections → New Collection to combine size in GB, version, compression and missing metadata. Entries must meet every condition. For example, save a collection of uncompressed games of at least 10 GB.
+
+Select a game and open the right inspector to see base packages, updates and DLC. Select two available NUPs to compare individual files. The quick check uses paths, sizes and stored checksums. Full verification also reads the contents.
+
+Open Storage in the statistics panel. Estimate Savings tests samples from available RAW games with Zstandard level 3 on request. Actual output sizes may vary.
+
+Use **⇧⌘O** to add one or more folders. The folder icon with a plus lets you add or remove library locations without deleting files. The app remembers your folders. Reconnect missing drives and press **⌘R** to refresh.
+
+### Favorites and categories
+
+Select games and use **Actions** or the context menu. Choose **Add to favorites** or **Categories → New category…**. A file can belong to multiple categories. Select a checked item again to remove its membership. **Filter** combines location, favorites, category and compression. Memberships are stored locally per file path.
+
+### Statistics and comparison
+
+Select the chart icon next to **Actions**. Choose the full library or the selection. Games are counted by title ID and DLC packages per NUP. Savings compare unpacked files to actual NUP sizes. **Versions** compares copies sharing a title ID. Click the yellow warning triangle in list or grid view to see which metadata is missing or why it could not be read.
+
+**Auto-fill from NUP** reads the game’s application data and original icons. It fills missing title, publisher, display version and cover fields in the draft when available. Existing values are preserved. Review the draft and choose **Apply Changes** to save.
+
+Choose **Edit metadata…** to open the draft for that game. If the display version is missing, the latest update is selected when available. Save with **Apply Changes**. For read errors or a missing title ID as the only issue, use the diagnostic option.
+
+Choose **Matching content → Compare Contents**. Package kinds, internal paths, sizes and stored checksums narrow the candidates. Only possible matches undergo a full SHA-256 check. Outer filenames, covers, NUP metadata and compression may differ. Reading large files on a NAS can take time. No duplicates are deleted.
+
+### Rename game folders and undo changes
+
+**Actions → Rename game folders** suggests the title from the NUP. Review and confirm. Library roots, open or reserved paths and folders with other files are skipped. A Finder .DS_Store file is allowed.
+
+Use **Actions → Undo rename** to review the last ten file and folder rename batches. Select a batch, check the original names and confirm **Undo**. History stores paths and file attributes only. Changed files and occupied destinations are skipped.
 
 ### Find a game
 
@@ -55,15 +91,7 @@ Select a NUP in Finder and press **Space** to see the available title, cover, pu
 
 ### Game covers in Finder
 
-Use **NUP Studio → Settings → Game covers in Finder** to enable or disable the Quick Look extension. In Finder icon view, enable **Show icon preview** in the view options.
-
-With previews enabled, select **Game card** for a red card with cover art or **Game icon only** for the embedded artwork alone. The app remembers your choice when you turn previews off.
-
-If Finder still shows the old style, choose **Clear preview cache …** and reopen the folder. Only after confirmation will macOS clear cached previews for all file types. Rebuilding them may require additional disk reads.
-
-Each request reads at most 1 MiB of the NUP. The extension prefers the base package’s main artwork and can use a localized image. Very small icons, missing artwork or the read limit can leave the standard red NUP card visible.
-
-This option is off on first installation. Turning it off blocks new thumbnail reads of NUP files and unregisters the extension for your macOS account. If macOS registers it again, reads remain blocked. Cached images may remain visible. Library covers in NUP Studio are independent.
+Work in progress. Game covers in Finder are temporarily disabled. You can still press Space to preview a game. Covers in the library remain visible. Finder may still display previously cached thumbnails.
 
 ### Select several games
 
@@ -102,6 +130,16 @@ If the summary shows **89/89** checked, 0 repairable, 0 repaired and 31 needing 
 
 ## Titles, languages and covers <!-- metadata -->
 
+### Language icons and missing covers
+
+In Metadata, open the language icon overview to inspect artwork, languages and resolution. To fill gaps, choose a matching NUP or a dump with main.npdm. The title ID must match unambiguously. Original game icons take priority. Only missing covers are filled. Review the preview, stage your selection, then apply it.
+
+### Transfer metadata and covers
+
+Under **Import and export**, save text fields and localized titles as JSON. Import requires the same title ID, package kind and internal version. Populated fields replace the draft values. Empty fields preserve existing values.
+
+Export the main or a localized cover as a separate image. Import via the image picker for that cover. Review the draft and choose **Apply** to update the NUP.
+
 Choose a package and open **Metadata**. The base game and an update can have different titles, versions and images.
 
 ### Read the game’s own data
@@ -139,6 +177,18 @@ One draft holds pending changes across every package in the open NUP. You can sw
 **Discard** clears pending changes across all packages. Earlier saves remain in effect. Force quitting can lose unsaved edits. If saving is disabled, check the draft message, field formats and write permissions.
 
 ## Verification and repair <!-- verify -->
+
+### Review findings
+
+Before and after shows proposed metadata changes prior to repair. Unverifiable entries include a reason. After full verification you can search file errors by path, package number or message. When creating a NUP, the app automatically verifies every file using SHA-256 before making the output available.
+
+### Verify the library
+
+In **Actions**, choose **Verify entire library** or **Verify selection**. The first includes filtered-out entries in all loaded locations. Connect every drive and refresh first. Verification reads game data and reports problems without making repairs.
+
+After a successful check the app compares file identity, size, timestamps, header and pending recovery journals. For unchanged files it shows the last successful verification date. To detect silent disk damage, use **Recheck All in Full** to read even unchanged files.
+
+Export CSV for a spreadsheet or HTML for a browser. Exports include all completed entries regardless of display filters, with paths, dates and available failure details. Check for personal paths before sharing.
 
 ### Which check should I use?
 
@@ -204,6 +254,12 @@ Files that do not shrink can remain RAW. A mix of RAW and Zstandard or RAW and L
 
 ## Convert one file or a batch <!-- batch -->
 
+### Extend a running batch
+
+Drag additional NUP files from Finder into the running batch. They use the selected compression and go to the end of the queue. For individual destinations, choose a location. Later additions always keep their originals, even if you approved deletion earlier.
+
+The completion action can quit the app or put the Mac to sleep for this run only. The default is no action. At least one conversion must succeed and the entire batch must finish without errors. You can cancel the countdown for 30 seconds.
+
 ### Create a converted copy
 
 Finish any drafts and open **Container → Convert compression…**. Choose a format and an unused destination. Single conversion preserves the original. The suggested name replaces old suffixes, so `Game-RAW-ZSTD.nup` becomes `Game-LZ4B.nup` for LZ4B. The app identifies compression by content.
@@ -222,6 +278,12 @@ Finish any drafts and open **Container → Convert compression…**. Choose a fo
 Skipped and failed items keep their originals. Cancelling cannot undo previous deletions. Keep this option off if you want to compare files yourself.
 
 ## Performance and free space <!-- performance -->
+
+### Charts and NAS limit
+
+Charts show up to 60 seconds. CPU at 100% represents one fully occupied core. Memory is the app’s footprint in MiB. Throughput shows processed data or app I/O when no transfer rate is available. Choose the compact window during long jobs.
+
+Set the NAS limit under Library and network in Settings. The rate applies to combined payload reads and writes in MB/s starting with the next job. Zero disables it. Other apps are unaffected.
 
 Open **Settings → Performance** with **⌘,**. Changes apply to the next job.
 
@@ -283,6 +345,16 @@ After an interrupted repair, leave the NUP and its recovery journal together und
 
 ## Shortcuts and display <!-- shortcuts -->
 
+In Settings → Keyboard Shortcuts you can customize 14 commands. Reserved or duplicate combinations are blocked. The shortcuts below are the defaults.
+
+### Finder services and jobs
+
+Right-click one or more selected NUPs in Finder and open **Services**. **Convert NUPs…** opens batch options. **Verify NUPs** forces a complete check. **Extract NUPs…** asks for a destination and creates one new -Dump subfolder per file. Choose separate destinations for matching names. If a service is missing, check Keyboard → Keyboard Shortcuts → Services in macOS System Settings.
+
+In Settings, control Dock progress, optional menu bar progress and notifications. Click the percentage in the menu bar to bring the job forward. macOS requires permission for notifications.
+
+Under **Updates**, check manually or enable automatic checks. The app queries GitHub on activation at most once a day. Follow the link to the release page to decide whether to download and install it.
+
 ### Navigate
 
 **⌘1 · ⌘2 · ⌘3** switch to Container, Library and Create. **⌘O** opens a NUP. **⇧⌘O** chooses a library. **⌘N** opens Create.
@@ -300,3 +372,5 @@ After an interrupted repair, leave the NUP and its recovery journal together und
 **⌘?** or **Help → NUP Studio Help** opens this guide. The question mark in the metadata check opens the results explanation.
 
 **⌘,** opens Settings. Enable **Larger controls** or choose **App Language**. The offline guide follows the app language and is available in English, German and Romanian.
+
+On macOS 26 or later, the **Liquid Glass** switch under **View** controls the main window, sidebar, popovers and dialogs together. Changes take effect immediately. Choose **Preview** to see a sample popover. The library can show colors from an already loaded cover without reading additional files. Reducing transparency or increasing contrast keeps the standard appearance active.

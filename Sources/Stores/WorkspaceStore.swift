@@ -38,12 +38,17 @@ struct JobResult: Sendable {
     var conversionReport: ConversionReport?
     var namingPlan: LibraryNaming.Plan?
     var namingReport: LibraryNaming.Report?
+    var duplicateFailures = 0
+    var integrityReport: LibraryIntegrity?
     var metadataResult: LibraryMetadataBatch.Result?
     var editDraft: ArchiveEditDraft? = nil
+    var metadataEditorPackage: Int?
     var preferLibrary = false
     var levelEstimate: (snapshot: UUID, result: ZstandardLevelEstimate)?
 
     var outcome: JobOutcome {
+        if duplicateFailures > 0 { return .warning }
+        if let report = integrityReport { return report.outcome }
         if let report = namingReport {
             if report.cancelled { return .cancelled }
             if report.changes.count < report.rows.count { return report.changes.isEmpty ? .failed : .warning }
@@ -72,7 +77,10 @@ final class WorkspaceStore: ObservableObject {
     @Published var section: WorkspaceSection? = .archive
     @Published var archive: NUPArchive? {
         didSet {
-            if archive?.snapshotID != oldValue?.snapshotID { levelEstimate = nil }
+            if archive?.snapshotID != oldValue?.snapshotID {
+                levelEstimate = nil
+                showingArchiveMetadata = false
+            }
         }
     }
     @Published private(set) var levelEstimate: ZstandardLevelEstimate?
@@ -85,11 +93,16 @@ final class WorkspaceStore: ObservableObject {
     @Published var libraryCoverError: String?
     @Published var namingPlan: LibraryNaming.Plan?
     @Published var namingReport: LibraryNaming.Report?
+    @Published var integrityReport: LibraryIntegrity?
+    @Published var showingInsights = false { didSet { coordinateLibraryReads() } }
+    @Published var collection: LibraryCollection { didSet { collection.save(to: defaults) } }
+    @Published private(set) var renameHistory: LibraryNaming.History
     @Published var metadataBatch: LibraryMetadataBatch?
     @Published var repairReport: ArchiveRepairReport?
     @Published var repairError: String?
     @Published var showingConversion = false {
         didSet {
+            coordinateLibraryReads()
             if !showingConversion { batchEntries = []; batchReport = nil; resumedBatch = nil }
         }
     }
@@ -101,11 +114,27 @@ final class WorkspaceStore: ObservableObject {
     @Published var conversionError: String?
     @Published var fileSelection: ArchiveFileSelection?
     @Published var lastInspection: ArchiveRepairReport?
-    @Published private(set) var rememberedLibraryFolder: URL?
+    @Published private(set) var libraryFolders: [URL] = []
+    var rememberedLibraryFolder: URL? { libraryFolders.first }
     @Published private(set) var libraryUnavailableMessage: AppMessage?
     @Published var packageIndex = 0
+    @Published var showingArchiveMetadata = false
     let profile = MetadataProfile.specification
-    @Published var busy = false
+    private var polling = LibraryPolling()
+    private var backgroundScan: JobContext?
+    private var recovering = false
+    private var deferredRecovery: OutputRecovery?
+    private var readingSelection = false
+    @Published var busy = false { didSet { coordinateLibraryReads() } }
+    private func coordinateLibraryReads() {
+        let active = busy || showingConversion || showingInsights || readingDumpMetadata
+        if active { backgroundScan?.cancel() }
+        libraryMetadata.setSuspended(active || recovering)
+        if !active, !recovering, let recovery = deferredRecovery {
+            deferredRecovery = nil
+            Task { await recoverIncompleteOutputs(using: recovery) }
+        }
+    }
     @Published private(set) var paused = false
     @Published var fraction = 0.0
     @Published private(set) var outcome: JobOutcome = .idle
@@ -118,7 +147,7 @@ final class WorkspaceStore: ObservableObject {
     @Published var sourceFolder: URL?
     @Published var options = PackOptions()
     @Published var packLanguages: [LocalizedEntry] = []
-    @Published private(set) var readingDumpMetadata = false
+    @Published private(set) var readingDumpMetadata = false { didSet { coordinateLibraryReads() } }
     @Published private(set) var dumpMetadataNotice: AppMessage?
     private var dumpRead: JobContext?
     @Published var activity: [AppMessage] = []
@@ -129,6 +158,8 @@ final class WorkspaceStore: ObservableObject {
     private var attemptedLibraryRestore = false
     private var restoringLibrary = false
     private var pendingOpenURL: URL?
+    var hasPendingExternalOpen: Bool { pendingOpenURL != nil }
+    var liveBatch: LiveBatch?
 
     init(defaults: UserDefaults = .standard, batchJournal: BatchJournal = .shared) {
         self.batchJournal = batchJournal
@@ -136,13 +167,32 @@ final class WorkspaceStore: ObservableObject {
         self.defaults = defaults
         libraryMetadata = LibraryMetadataStore(defaults: defaults)
         recent = defaults.stringArray(forKey: "recentNUPFiles") ?? []
-        if let path = defaults.string(forKey: "libraryFolderPath"), path.hasPrefix("/"), !path.contains("\0") {
-            rememberedLibraryFolder = URL(fileURLWithPath: path, isDirectory: true)
-        }
+        collection = LibraryCollection.load(defaults)
+        renameHistory = LibraryNaming.History.load(defaults)
+        let paths = defaults.stringArray(forKey: "libraryFolderPaths") ?? [defaults.string(forKey: "libraryFolderPath")].compactMap { $0 }
+        libraryFolders = paths.filter { $0.hasPrefix("/") && !$0.contains("\0") }.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    private func remember(_ folders: [URL]) {
+        libraryFolders = folders
+        defaults.set(folders.map(\.path), forKey: "libraryFolderPaths")
+        defaults.set(folders.first?.path, forKey: "libraryFolderPath")
     }
 
     func recoverIncompleteOutputs(using recovery: OutputRecovery = .shared) async {
-        let removed = await Task.detached(priority: .utility) { recovery.recover() }.value
+        guard !busy, !recovering, !showingConversion, !showingInsights, !readingDumpMetadata else {
+            deferredRecovery = recovery
+            return
+        }
+        recovering = true
+        backgroundScan?.cancel()
+        coordinateLibraryReads()
+        defer { recovering = false; coordinateLibraryReads() }
+        let removed = await Task.detached(priority: .utility) {
+            // Recovery keeps physical paths for safe removal. Match the
+            // scanner's resolved root when refreshing the visible catalog.
+            NASDiagnostics.measure(.recovery) { recovery.recover().map(LibraryScanner.fileURL) }
+        }.value
         guard !removed.isEmpty else { return }
         let message = AppMessage.localized("Unvollständige Ausgaben entfernt: \(String(removed.count))")
         activity = Array(([message] + activity).prefix(20))
@@ -152,7 +202,9 @@ final class WorkspaceStore: ObservableObject {
             let paths = Set(removed.map(\.path))
             let remaining = library.entries.filter { !paths.contains($0.url.path) }
             if remaining.count != library.entries.count {
-                self.library = LibrarySnapshot(folder: library.folder, entries: remaining, warnings: library.warnings)
+                let refreshed = library.replacingEntries(remaining)
+                self.library = refreshed
+                libraryMetadata.load(refreshed)
             }
         }
     }
@@ -160,8 +212,8 @@ final class WorkspaceStore: ObservableObject {
     func restoreLibraryIfNeeded() {
         guard !attemptedLibraryRestore else { return }
         attemptedLibraryRestore = true
-        guard !busy, archive == nil, library == nil, let folder = rememberedLibraryFolder else { return }
-        scanLibrary(folder, restoring: true)
+        guard !busy, archive == nil, library == nil, !libraryFolders.isEmpty, canReceiveFiles else { return }
+        scanFolders(libraryFolders, restoring: true)
     }
 
     func openPanel() {
@@ -169,42 +221,79 @@ final class WorkspaceStore: ObservableObject {
         open(url)
     }
 
-    var canReceiveFiles: Bool { pendingNavigation == nil && repairReport == nil && metadataBatch == nil && namingPlan == nil && !showingConversion && (!busy || restoringLibrary) }
+    var canReceiveFiles: Bool { pendingNavigation == nil && repairReport == nil && metadataBatch == nil && namingPlan == nil && integrityReport == nil && !showingInsights && !showingConversion && (!busy || restoringLibrary) }
+
+    /// Keep synchronous file APIs off the UI thread, including the first
+    /// symlink resolution. Apply the result only after cancellation checks.
+    func readSelection<Value: Sendable>(_ title: AppMessage,
+                                        read: @escaping @Sendable () throws -> Value,
+                                        apply: @escaping (Value) -> Void) {
+        guard !busy else { return }
+        let job = JobContext()
+        context = job
+        readingSelection = true
+        outcome = .idle
+        busy = true
+        fraction = 0
+        status = title
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try job.check(); return try read() }
+            }.value
+            guard context === job else { return }
+            readingSelection = false
+            context = nil
+            busy = false
+            status = .localized("Bereit")
+            do {
+                try job.check()
+                apply(try result.get())
+            } catch is CancellationError {
+                status = .localized("Abgebrochen")
+            } catch { self.error = error.localizedDescription }
+            drainPendingOpenIfPossible()
+        }
+    }
+
+    func loadIcon(_ url: URL, apply: @escaping (Data) -> Void) {
+        readSelection(.localized("Bild auswählen …"), read: {
+            try NASDiagnostics.measure(.image) { try LibraryCoverService.loadImage(url).data }
+        }, apply: apply)
+    }
 
     @discardableResult
     func receiveFileURLs(_ urls: [URL]) -> Bool {
         guard canReceiveFiles, libraryCoverDraft == nil else { return false }
-        do {
-            let url = try FileDropReader.validate(urls)
-            if !busy && section == .pack && DumpDiscovery.isDirectory(url) {
-                selectDump(url)
-            } else {
-                open(url)
-            }
-            return true
-        } catch {
-            self.error = error.localizedDescription
-            return false
-        }
+        return receiveExternalFileURLs(urls, asDump: section == .pack)
     }
 
-    /// Finder events also arrive during startup, jobs and modal previews. Keep
-    /// the latest valid request instead of dropping it through the drag/drop guard.
+    /// Only the latest Finder request is buffered while a sheet or job owns the workspace.
     @discardableResult
-    func receiveExternalFileURLs(_ urls: [URL]) -> Bool {
+    func receiveExternalFileURLs(_ urls: [URL], asDump: Bool = false) -> Bool {
         do {
-            let url = try FileDropReader.validate(urls)
-            if libraryCoverDraft != nil || repairReport != nil || metadataBatch != nil || namingPlan != nil || pendingNavigation != nil || showingConversion {
-                pendingOpenURL = url
-            } else { open(url) }
+            let input = try FileDropReader.input(urls)
+            guard !busy, canReceiveFiles, libraryCoverDraft == nil else {
+                pendingOpenURL = input
+                if restoringLibrary { context?.cancel() }
+                return true
+            }
+            readSelection(.localized("Container öffnen"), read: {
+                try NASDiagnostics.measure(.open) { try FileDropReader.resolve(input) }
+            }) { [weak self] url, directory in
+                guard let self else { return }
+                if directory {
+                    if asDump { self.selectDump(url) }
+                    else { self.scanFolders(self.libraryFolders + [url]) }
+                } else { self.open(url) }
+            }
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
+
     func drainPendingOpenIfPossible() {
-        guard !busy, libraryCoverDraft == nil, repairReport == nil, metadataBatch == nil, namingPlan == nil, pendingNavigation == nil, !showingConversion,
-              let url = pendingOpenURL else { return }
+        guard !busy, canReceiveFiles, libraryCoverDraft == nil, let url = pendingOpenURL else { return }
         pendingOpenURL = nil
-        open(url)
+        receiveExternalFileURLs([url])
     }
 
     func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -222,17 +311,16 @@ final class WorkspaceStore: ObservableObject {
 
     func open(_ url: URL) {
         // An explicit Finder open takes precedence over the automatic startup scan.
-        if busy || metadataBatch != nil || namingPlan != nil {
+        if busy || metadataBatch != nil || namingPlan != nil || integrityReport != nil || showingInsights {
             pendingOpenURL = url
             if restoringLibrary { context?.cancel() }
             return
         }
-        if DumpDiscovery.isDirectory(url) { scanLibrary(url); return }
         if deferNavigation(.open(url)) { return }
         section = .archive
         perform(.localized("Container öffnen")) { context in
             do {
-                let archive = try NUPArchive(url: url, context: context, validation: .browsing)
+                let archive = try NASDiagnostics.measure(.open) { try NUPArchive(url: url, context: context, validation: .browsing) }
                 if !archive.hasCanonicalLayout && !archive.hasAppendedPackageTOC {
                     return JobResult(message: .localized("Nur Lesen · Containeraufbau weicht ab. Inhalte können geprüft und entpackt werden."), archive: archive)
                 }
@@ -291,7 +379,7 @@ final class WorkspaceStore: ObservableObject {
         diagnose(url)
     }
     func diagnose(_ url: URL, uuidOnly: Bool = false) {
-        guard !busy, metadataBatch == nil, namingPlan == nil else { return }
+        guard !busy, metadataBatch == nil, namingPlan == nil, integrityReport == nil, !showingInsights else { return }
         if deferNavigation(uuidOnly ? .diagnoseUUID(url) : .diagnose(url)) { return }
         repairError = nil
         perform(.localized("NUP diagnostizieren")) { context in
@@ -329,18 +417,43 @@ final class WorkspaceStore: ObservableObject {
         }
     }
     func chooseLibrary() {
-        guard !busy else { return }
-        Task {
-            guard let url = await FilePanels.folder(title: L10n.text("Ordner mit NUP-Dateien auswählen")) else { return }
-            scanLibrary(url)
+        guard !busy, canReceiveFiles else { return }
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("Bibliotheksordner hinzufügen …")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.begin { [weak self] response in
+            guard response == .OK, let self, !self.busy else { return }
+            self.scanFolders(self.libraryFolders + panel.urls)
         }
     }
-    func refreshLibrary() {
-        guard let folder = library?.folder ?? rememberedLibraryFolder else { chooseLibrary(); return }
-        scanLibrary(folder)
+
+    func forgetLibraryFolder(_ url: URL) {
+        guard !busy, canReceiveFiles, libraryFolders.contains(url) else { return }
+        let remaining = libraryFolders.filter { $0 != url }
+        libraryMetadata.cancel()
+        library = nil
+        remember(remaining)
+        libraryUnavailableMessage = nil
+        if remaining.isEmpty {
+            libraryMetadata.reset()
+            status = .localized("Bereit")
+        } else { scanFolders(remaining, restoring: true) }
     }
+
+    func refreshLibrary() {
+        let folders = library?.folders ?? libraryFolders
+        guard !folders.isEmpty else { chooseLibrary(); return }
+        scanFolders(folders)
+    }
+
     func scanLibrary(_ url: URL, restoring: Bool = false) {
-        guard !busy, metadataBatch == nil, namingPlan == nil else { return }
+        scanFolders([url], restoring: restoring)
+    }
+
+    func scanFolders(_ urls: [URL], restoring: Bool = false) {
+        guard !busy, canReceiveFiles, libraryCoverDraft == nil, !urls.isEmpty else { return }
         // load(_:) cancels the previous catalog only once a new scan succeeds.
         restoringLibrary = restoring
         libraryUnavailableMessage = nil
@@ -349,7 +462,7 @@ final class WorkspaceStore: ObservableObject {
             self?.libraryUnavailableMessage = .localized("Der gespeicherte Ordner ist momentan nicht verfügbar. Datenträger verbinden und erneut versuchen oder einen anderen Ordner auswählen.")
         } : nil
         perform(.localized("NUP-Ordner durchsuchen"), reportFailure: reportFailure) { context in
-            let snapshot = try LibraryScanner.scan(url, context: context)
+            let snapshot = try LibraryScanner.scanFolders(urls, cache: LibraryDiskCache(), context: context)
             let count = String(snapshot.entries.count)
             let message: AppMessage = snapshot.warnings.isEmpty
                 ? .localized("\(count) NUP-Dateien gefunden")
@@ -357,21 +470,88 @@ final class WorkspaceStore: ObservableObject {
             return JobResult(message: message, library: snapshot)
         }
     }
+    /// A filesystem change must not navigate, close a sheet, discard a draft,
+    /// or replace a newer catalog that arrived during the scan.
+    func refreshFromDisk(_ folders: [URL], only requested: Set<URL>? = nil, interval: Int = 600) async -> Bool {
+        guard !folders.isEmpty, folders == libraryFolders else { return true }
+        guard !busy, canReceiveFiles, libraryCoverDraft == nil, !libraryMetadata.loading,
+              !readingDumpMetadata, !recovering, backgroundScan == nil else { return false }
+        let start = ProcessInfo.processInfo.systemUptime
+        let targets = requested ?? Set(folders)
+        let changed = targets.filter { polling.ready($0, now: start) }
+        guard !changed.isEmpty else { return true }
+        let before = library, context = JobContext()
+        backgroundScan = context
+        defer { backgroundScan = nil }
+        let (current, delayed) = await withTaskCancellationHandler {
+            await Task.detached(priority: .utility) {
+                var slow = Set<URL>()
+                let snapshot: LibrarySnapshot?
+                if let before {
+                    snapshot = try? LibraryScanner.refresh(before, only: changed, cache: LibraryDiskCache(),
+                                                           context: context) { slow.insert($0) }
+                } else {
+                    snapshot = try? LibraryScanner.scanFolders(folders, cache: LibraryDiskCache(),
+                                                               context: context) { slow.insert($0) }
+                }
+                return (snapshot, slow)
+            }.value
+        } onCancel: { context.cancel() }
+        guard !Task.isCancelled, folders == libraryFolders else { return true }
+        guard !busy, canReceiveFiles, libraryCoverDraft == nil, library?.id == before?.id,
+              (try? context.check()) != nil else { return false }
+        let end = ProcessInfo.processInfo.systemUptime
+        for folder in changed {
+            let offline = current == nil || current?.offlineFolders.contains(folder) == true
+            let remote = current?.networkFolders.contains(folder) == true
+            let failed = offline || (remote && current?.warnings.contains(where: { $0.hasPrefix(folder.path + " · ") }) == true)
+            let slow = remote && delayed.contains(folder)
+            polling.record(folder, failed: failed || slow, interval: interval, now: end)
+        }
+        guard let current else {
+            if let before, before.offlineFolders != Set(folders) {
+                library = nil
+                libraryMetadata.reset()
+                libraryUnavailableMessage = .localized("Der gespeicherte Ordner ist momentan nicht verfügbar. Datenträger verbinden und erneut versuchen oder einen anderen Ordner auswählen.")
+            }
+            return true
+        }
+        guard before?.entries != current.entries || before?.warnings != current.warnings ||
+              before?.offlineFolders != current.offlineFolders || before?.networkFolders != current.networkFolders
+        else { return true }
+        libraryUnavailableMessage = nil
+        library = current
+        libraryMetadata.load(current, incremental: true)
+        return true
+    }
+
     func chooseSource() {
         Task {
             if let url = await FilePanels.folder(title: L10n.text("Dump-Quellordner auswählen")) { selectDump(url) }
         }
     }
 
-    func prepareNames(_ entries: [LibraryEntry]) {
-        guard !busy, !entries.isEmpty, let library, namingPlan == nil, metadataBatch == nil,
-              !showingConversion, pendingNavigation == nil, libraryCoverDraft == nil, repairReport == nil else { return }
-        let protected = Set((pendingBatch?.items.flatMap { [$0.source, $0.destination] } ?? []) +
-                            [archive?.url].compactMap { $0 })
+    func prepareNames(_ entries: [LibraryEntry], folders: Bool = false, undo: LibraryNaming.Batch? = nil) {
+        guard !busy, !entries.isEmpty || undo != nil, let library, canReceiveFiles, libraryCoverDraft == nil else { return }
+        let known = Set(library.entries.filter { !$0.isOffline }.map(\.url))
+        guard entries.allSatisfy({ known.contains($0.url) }) else { return }
+        var reservations = pendingBatch?.items.flatMap { [$0.source, $0.destination] } ?? []
+        reservations += editDraft?.additions.map(\.url) ?? []
+        reservations += [archive?.url, sourceFolder].compactMap { $0 }
+        let protected = Set(reservations)
+        let title: AppMessage = undo != nil ? .localized("Umbenennung rückgängig machen") :
+            (folders ? .localized("Spielordner umbenennen") : .localized("Vorschau der Dateinamen"))
         namingReport = nil
         perform(.localized("Dateinamen vorbereiten")) { context in
-            let plan = try LibraryNaming.prepare(entries, catalog: library, protected: protected, context: context)
-            return JobResult(message: .localized("Vorschau der Dateinamen"), namingPlan: plan)
+            let plan: LibraryNaming.Plan
+            if let undo {
+                plan = try LibraryNaming.prepareUndo(undo, catalog: library, protected: protected, context: context)
+            } else if folders {
+                plan = try LibraryNaming.prepareFolders(entries, catalog: library, protected: protected, context: context)
+            } else {
+                plan = try LibraryNaming.prepare(entries, catalog: library, protected: protected, context: context)
+            }
+            return JobResult(message: title, namingPlan: plan)
         }
     }
 
@@ -379,10 +559,11 @@ final class WorkspaceStore: ObservableObject {
         guard !busy, let namingPlan, namingReport == nil else { return }
         let rows = namingPlan.rows(template: template).filter { $0.destination != nil && !excluding.contains($0.id) }
         guard !rows.isEmpty else { return }
-        defaults.set(template, forKey: LibraryNaming.templateKey)
+        if namingPlan.proposed == nil { defaults.set(template, forKey: LibraryNaming.templateKey) }
         perform(.localized("Umbenennen …")) { context in
             let report = LibraryNaming.apply(rows, context: context)
             let message: AppMessage = report.cancelled ? .localized("Umbenennen abgebrochen")
+                : namingPlan.folders ? .localized("Ordner umbenannt: \(String(report.changes.count)) von \(String(rows.count))")
                 : .localized("Dateien umbenannt: \(String(report.changes.count)) von \(String(rows.count))")
             return JobResult(message: message, namingReport: report)
         }
@@ -478,8 +659,9 @@ final class WorkspaceStore: ObservableObject {
         let proposed = defaults.bool(forKey: LibraryNaming.useFolderKey) ? nil : try? fields.filename(template)
         guard let target = FilePanels.save(name: proposed ?? source.lastPathComponent + ".nup", title: L10n.text("NUP-Container erstellen")) else { return }
         perform(.localized("Container erstellen"), transfer: true) { context in
-            try NUPWriter.pack(source: source, destination: target, options: capturedSettings, context: context)
-            return JobResult(message: .localized("Container erstellt; Struktur geprüft."), archive: try NUPArchive(url: target), reveal: target)
+            let archive = try NUPWriter.packVerified(source: source, destination: target, options: capturedSettings, context: context)
+            LibraryIntegrity.recordCreated(archive)
+            return JobResult(message: .localized("Container erstellt und alle Dateien per SHA-256 geprüft."), archive: archive, reveal: target)
         }
     }
     func estimateZstandardLevel() {
@@ -500,6 +682,7 @@ final class WorkspaceStore: ObservableObject {
         repairError = nil
         perform(deep ? .localized("Dateien per SHA-256 prüfen") : .localized("Struktur prüfen")) { context in
             let report = try ArchiveInspection.inspect(url, deep: deep, context: context)
+            if deep { LibraryIntegrity.record(report) }
             let message = report.fileCheck.map {
                 AppMessage.localized("\(String($0.checked)) Dateien geprüft · \(String($0.failed)) Dateifehler · Ergebnis liegt vor.")
             } ?? .localized("Strukturdiagnose abgeschlossen · Ergebnis liegt vor. Dateiinhalte nicht vollständig geprüft.")
@@ -533,8 +716,20 @@ final class WorkspaceStore: ObservableObject {
     }
     func editFiles(directory: Int, adding: [URL] = [], removing: Set<Int> = []) {
         guard !busy, var draft = editDraft, !adding.isEmpty || !removing.isEmpty else { return }
+        if !adding.isEmpty {
+            let package = packageIndex
+            perform(.localized("Dateien zur NUP hinzufügen")) { [draft] context in
+                var staged = draft
+                try NASDiagnostics.measure(.files) {
+                    try staged.stageFiles(package: package, directory: directory, urls: adding, removing: removing)
+                }
+                try context.check()
+                return JobResult(message: staged.summary, editDraft: staged)
+            }
+            return
+        }
         do {
-            try draft.stageFiles(package: packageIndex, directory: directory, urls: adding, removing: removing)
+            try draft.stageFiles(package: packageIndex, directory: directory, urls: [], removing: removing)
             editDraft = draft; status = draft.summary
         } catch { self.error = error.localizedDescription }
     }
@@ -607,7 +802,21 @@ final class WorkspaceStore: ObservableObject {
         context.setPaused(paused)
     }
 
-    func cancel() { paused = false; context?.cancel(); status = .localized("Wird abgebrochen …") }
+    func cancel() {
+        paused = false
+        context?.cancel()
+        if readingSelection {
+            // A late read may finish after an SMB reconnect. Its token will
+            // no longer match. Never detach a job that can modify files.
+            readingSelection = false
+            context = nil
+            busy = false
+            status = .localized("Abgebrochen")
+            drainPendingOpenIfPossible()
+        } else {
+            status = .localized("Wird abgebrochen …")
+        }
+    }
     func reveal() { if let lastOutput { NSWorkspace.shared.activateFileViewerSelecting([lastOutput]) } }
 
     func perform(_ title: AppMessage, transfer: Bool = false, reportFailure: ((String) -> Void)? = nil,
@@ -618,7 +827,8 @@ final class WorkspaceStore: ObservableObject {
         jobID = identifier
         let keepAwake = transfer && (defaults.object(forKey: TransferActivity.preference) as? Bool ?? true)
         let workers = ZstandardWorkers.configured(defaults)
-        let job = JobContext(workers: workers, meter: transfer ? TransferMeter() : nil) { [weak self] progress, message in
+        let network = NetworkBudget(megabytes: defaults.integer(forKey: NetworkBudget.preference))
+        let job = JobContext(workers: workers, meter: transfer ? TransferMeter() : nil, network: network) { [weak self] progress, message in
             Task { @MainActor [weak self] in
                 guard let self, self.busy, self.jobID == identifier else { return }
                 self.fraction = progress; self.status = message
@@ -634,7 +844,10 @@ final class WorkspaceStore: ObservableObject {
                     // Prepare the first immutable tree off the main thread; later view updates reuse it.
                     if let opened = result.archive {
                         _ = opened.browserNodes(package: 0)
-                        result.editDraft = opened.permitsEditing ? ArchiveEditDraft(archive: opened) : nil
+                        if !opened.permitsEditing { result.editDraft = nil }
+                        else if result.editDraft?.archive.snapshotID != opened.snapshotID {
+                            result.editDraft = ArchiveEditDraft(archive: opened)
+                        }
                     }
                     // Resolving paths on a network share can block for seconds.
                     let entry = result.metadataResult == nil ? result.archive.flatMap { catalog?.updatingFile($0) } : nil
@@ -642,16 +855,19 @@ final class WorkspaceStore: ObservableObject {
                     return (result, entry, deleted)
                 }.value
                 if let scanned = result.library {
+                    polling = LibraryPolling()
                     library = scanned; section = .library
-                    rememberedLibraryFolder = scanned.folder
+                    remember(scanned.folders)
                     libraryUnavailableMessage = nil
-                    defaults.set(scanned.folder.path, forKey: "libraryFolderPath")
                     libraryMetadata.load(scanned)
                 }
+                if let report = result.integrityReport { integrityReport = report }
                 if let plan = result.namingPlan { namingPlan = plan }
                 if let report = result.namingReport {
                     namingReport = report
                     if !report.changes.isEmpty, let library {
+                        renameHistory.update(report, undoID: namingPlan?.undoID, defaults: defaults)
+                        collection.move(report.changes)
                         let updated = library.renaming(report.changes)
                         self.library = updated
                         libraryMetadata.load(updated)
@@ -677,6 +893,9 @@ final class WorkspaceStore: ObservableObject {
                 if let report = result.conversionReport {
                     batchReport = report
                     if !deleted.isEmpty {
+                        var moves = [URL: URL]()
+                        for item in report.items where item.deleted { moves[item.id] = item.output }
+                        collection.move(moves)
                         // Snapshot after the transfer so Finder opens received
                         // during a long batch are included. Never resolve aliases
                         // on the UI thread or apply a stale result to a new URL.
@@ -708,8 +927,12 @@ final class WorkspaceStore: ObservableObject {
                         library = updatedEntry.snapshot
                         libraryMetadata.update(opened, in: updatedEntry)
                     }
-                    packageIndex = sameFile ? min(packageIndex, opened.packages.count - 1) : 0
-                    if !result.preferLibrary { section = .archive }
+                    if let index = result.metadataEditorPackage {
+                        showMetadataEditor(package: index)
+                    } else {
+                        packageIndex = sameFile ? min(packageIndex, opened.packages.count - 1) : 0
+                        if !result.preferLibrary { section = .archive }
+                    }
                     recent.removeAll { $0 == opened.url.path }
                     recent.insert(opened.url.path, at: 0)
                     recent = Array(recent.prefix(8))
@@ -752,6 +975,7 @@ final class WorkspaceStore: ObservableObject {
             }
             activity = Array(activity.prefix(20))
             if !batchEntries.isEmpty { pendingBatch = batchJournal.load() }
+            liveBatch = nil
             busy = false; paused = false; context = nil; jobID = nil
             restoringLibrary = false
             if let action = completedNavigation { continueNavigation(action) }

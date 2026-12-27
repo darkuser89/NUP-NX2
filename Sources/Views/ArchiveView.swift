@@ -2,9 +2,9 @@ import SwiftUI
 
 struct ArchiveView: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     let archive: NUPArchive
-    @State private var tab = 0
     @State private var search = ""
     @State private var nodes: [BrowserNode] = []
     @State private var loadedQuery: Query?
@@ -46,19 +46,19 @@ struct ArchiveView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 22).padding(.vertical, 16)
-                .background(LinearGradient(colors: [Color.studioAccent.opacity(0.07), .clear],
+                .studioWindowHeader(glass)
+                .background(LinearGradient(colors: [Color.studioAccent.opacity(glass ? 0 : 0.07), .clear],
                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-            Divider()
+            Divider().opacity(glass ? 0 : 1)
             HStack(spacing: 12) {
-                Picker(language.text("Ansicht"), selection: $tab) {
-                    Text(language.text("Inhalte")).tag(0)
-                    Text(language.text("Metadaten")).tag(1)
+                Picker(language.text("Ansicht"), selection: $store.showingArchiveMetadata) {
+                    Text(language.text("Inhalte")).tag(false)
+                    Text(language.text("Metadaten")).tag(true)
                 }.pickerStyle(.segmented).labelsHidden().frame(minWidth: 192, idealWidth: 224, maxWidth: 260).accessibilityLabel(language.text("Ansicht"))
                 Spacer(minLength: 0)
-                if tab == 0 {
+                if !store.showingArchiveMetadata {
                     fileActions
-                    WorkspaceSearchField(placeholder: language.text("Dateien suchen"), text: $search)
+                    WorkspaceSearchField(glass: glass, placeholder: language.text("Dateien suchen"), text: $search)
                         .disabled(store.fileSelection != nil)
                 } else {
                     Text(archive.permitsEditing
@@ -67,7 +67,7 @@ struct ArchiveView: View {
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 }
             }.padding(.horizontal, 22).padding(.vertical, 11)
-            if tab == 0 { fileBrowser }
+            if !store.showingArchiveMetadata { fileBrowser }
             else {
                 MetadataView(store: store, package: package)
                     .id("\(archive.url.path):\(package.id):\(store.profile.rawValue)")
@@ -77,7 +77,7 @@ struct ArchiveView: View {
             let request = currentQuery, snapshot = archive, draft = store.editDraft
             let index = request.package, query = request.text
             if let focus = store.fileSelection, focus.snapshot == archive.snapshotID, focus.package == index {
-                tab = 0; selection = focus.nodes; loadedQuery = request
+                store.showingArchiveMetadata = false; selection = focus.nodes; loadedQuery = request
                 nodes = focus.nodes.sorted().map { node in
                     let file = snapshot.files[node - snapshot.directories.count]
                     let parent = snapshot.fileLocation(node: node, package: index)!.path

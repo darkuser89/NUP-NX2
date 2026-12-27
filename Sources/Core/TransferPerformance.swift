@@ -95,6 +95,15 @@ final class TransferMeter: @unchecked Sendable {
     private var replayBytes = 0.0
     private var done = 0.0
     private var following: Double?
+    private var queuedAfterGroup = 0.0
+
+    func queueAdditional(bytes: Double) {
+        lock.withLock { queuedAfterGroup = max(0, queuedAfterGroup + bytes) }
+    }
+
+    func startQueuedGroup() {
+        lock.withLock { queuedAfterGroup = 0 }
+    }
     private var outstandingChecks = 0
     private var followingReadbackBytes = 0.0
     private var verifying = false
@@ -179,8 +188,9 @@ final class TransferMeter: @unchecked Sendable {
             let remaining = max(0, total + replayBytes - done) / rate
             let item = remaining + Double(outstandingChecks) * total / checkRate
             result.itemSeconds = item
-            if let following, let encodeRate {
-                result.batchSeconds = item + following / encodeRate + (following + followingReadbackBytes) / checkRate
+            if let encodeRate, following != nil || queuedAfterGroup > 0 {
+                let pending = (following ?? 0) + queuedAfterGroup
+                result.batchSeconds = item + pending / encodeRate + (pending + followingReadbackBytes) / checkRate
             }
             return result
         }

@@ -104,8 +104,8 @@ enum ArchiveRepair {
             try context.report(0.9, .localized("Prüfe reparierte NUP …"), force: true)
             let current = try NUPArchive(url: report.url, context: context, recoverPendingMetadata: false)
             try require(current.header == proposed.header && current.toc == proposed.toc, L10n.text("Reparatur wurde nicht korrekt zurückgelesen."))
-            try FileRevision(handle: file).requireCurrent(at: report.url)
-            try context.check(); try ArchiveRepairJournal.markCommitted(url: report.url)
+            try TransactionJournal.validateCommit(current, writer: file, context: context)
+            try ArchiveRepairJournal.markCommitted(url: report.url)
             committed = true
             try? FileManager.default.removeItem(at: ArchiveRepairJournal.journals(for: report.url).committed)
             MetadataTransaction.syncDirectory(report.url.deletingLastPathComponent())

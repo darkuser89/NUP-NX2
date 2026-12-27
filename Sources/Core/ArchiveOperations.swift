@@ -77,13 +77,13 @@ extension NUPArchive {
                 try FileManager.default.createDirectory(at: target, withIntermediateDirectories: packageRoots.contains(node))
                 completed += 1
             } else {
-                try require(FileManager.default.createFile(atPath: target.path, contents: nil, attributes: [.posixPermissions: 0o600]),
-                            L10n.text("Zieldatei kann nicht angelegt werden."))
-                let output = try FileHandle(forWritingTo: target)
+                let descriptor = Darwin.open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+                try require(descriptor >= 0, L10n.text("Zieldatei kann nicht angelegt werden."))
+                let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
                 defer { try? output.close() }
                 let file = files[node - directories.count]
                 try StreamCodec.consume(file, input: input, context: context) {
-                    try output.write(contentsOf: $0)
+                    try context.write($0, to: output)
                     completed += Double($0.count)
                     if completed < total { try context.report(completed / total, message) }
                 }
@@ -91,8 +91,8 @@ extension NUPArchive {
                 try output.synchronize()
             }
         }
-        try revision.requireCurrent(at: url)
         try context.check()
+        try revision.requireCurrent(at: url)
         try publishDirectory(temporary, to: destination)
         try? context.report(1, .localized("Entpacken abgeschlossen. Alle geschriebenen Dateien wurden per SHA-256 geprüft."))
     }
@@ -140,7 +140,8 @@ extension NUPArchive {
             try context.report(Double(copied) / Double(max(1, dataEnd)), .localized("Kopiere Containerinhalt …"))
             try autoreleasepool {
                 let data = try readExactly(input, Int(min(UInt64(StreamCodec.chunkSize), dataEnd - copied)))
-                try output.write(contentsOf: data); copied += UInt64(data.count)
+                try context.network?.charge(input, count: data.count, context: context)
+                try context.write(data, to: output); copied += UInt64(data.count)
             }
         }
         var newTOC = toc

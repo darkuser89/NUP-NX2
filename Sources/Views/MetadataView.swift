@@ -32,8 +32,8 @@ struct MetadataView: View {
                         }
                         Button(language.text("Bild auswählen …")) {
                             if let url = FilePanels.image() {
-                                do { binding(\.icon, draft.icon).wrappedValue = try FilePanels.imageData(url) }
-                                catch { store.error = error.localizedDescription }
+                                let target = binding(\.icon, draft.icon)
+                                store.loadIcon(url) { target.wrappedValue = $0 }
                             }
                         }
                         Button(language.text("Entfernen")) { binding(\.icon, draft.icon).wrappedValue = nil }.accessibilityLabel(language.text("Cover entfernen")).disabled(draft.icon == nil)
@@ -41,9 +41,11 @@ struct MetadataView: View {
                             coverMenu(packages)
                         }
                     }
+                    PackageArtworkButtons(store: store, draft: draft)
                     LabeledContent(language.text("Anwendungsdaten ergänzen")) {
                         applicationDataMenu(store.editDraft?.packages ?? [])
                     }
+                    MetadataExchangeMenu(store: store, draft: draft)
                     Text(language.text("Leere Textfelder entfernen die jeweilige Angabe. Die Paketidentität bleibt geschützt."))
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -61,7 +63,7 @@ struct MetadataView: View {
                             .help(ArchivePackageDraft.standardLanguageTags.joined(separator: " · "))
                         }
                     }
-                    LocalizationEditor(entries: binding(\.localized, draft.localized))
+                    LocalizationEditor(store: store, entries: binding(\.localized, draft.localized))
                 }
                 Section {
                     DisclosureGroup(language.text("Weitere Metadaten")) {

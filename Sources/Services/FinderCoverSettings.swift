@@ -67,6 +67,7 @@ actor FinderCoverSettings {
     }
 
     func update(to desired: Bool? = nil) throws -> Bool {
+        guard FinderCoverPreference.isAvailable else { return false }
         guard let provider, Bundle(url: provider)?.bundleIdentifier == Self.identifier else {
             throw CocoaError(.fileNoSuchFile)
         }

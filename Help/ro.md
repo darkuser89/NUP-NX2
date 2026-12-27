@@ -23,7 +23,43 @@ Caută **De revizuit**, **NAS** sau **LZ4B** în stânga. Căutarea include titl
 
 ## Bibliotecă și selecție <!-- library -->
 
-Alege dosarul cu **⇧⌘O** sau trage-l în bibliotecă. Aplicația reține ultimul dosar încărcat cu succes.
+### Acces offline și detectarea schimbărilor
+
+Cu memoria cache activată, ultimele nume de fișiere, detalii și coperți mici rămân vizibile după deconectarea unității. Marcajul Offline indică datele salvate. Folosește filtrul pentru fișiere disponibile dacă vrei să lucrezi numai cu jocurile accesibile. Poți reîmprospăta manual după reconectare.
+
+În **Configurări → Bibliotecă și rețea** alege un interval între 2 și 60 de minute pentru unitățile de rețea. Valoarea implicită este de 10 minute. După verificări lente sau eșuate, pauza crește până la două ore. Poți actualiza manual oricând. Chiar dacă dezactivezi monitorizarea, biblioteca salvată se încarcă la pornire. Sarcinile în curs au prioritate.
+
+**Înregistrează accesările lente** este dezactivată implicit. Pentru a investiga întârzierile, activează opțiunea și filtrează în Consolă pe macOS după subsistemul de.local.nupstudio și categoria NAS. Se înregistrează operațiunea și durata pentru accesări de cel puțin două secunde, inclusiv pe unitățile locale. Numele și căile fișierelor sunt omise.
+
+### Colecții, detalii și spațiu
+
+În meniul de filtre creează o colecție inteligentă. Combină dimensiunea în GB, versiunea, compresia și metadatele lipsă. Jocurile trebuie să îndeplinească toate condițiile. De exemplu, poți grupa jocurile necomprimate de cel puțin 10 GB.
+
+Selectează un joc și deschide panoul din dreapta pentru pachetele de bază, actualizări și DLC. Selectează două fișiere NUP disponibile pentru comparație. Verificarea rapidă folosește căile, dimensiunile și sumele de control salvate. Verificarea completă citește și conținutul.
+
+În statistici deschide secțiunea pentru stocare. Estimarea economiei folosește la cerere mostre din jocurile RAW disponibile, cu Zstandard la nivelul 3. Dimensiunea finală poate varia.
+
+Cu **⇧⌘O** adaugi unul sau mai multe dosare. Din meniul pictogramei cu dosar și plus poți adăuga sau elimina locații fără a șterge fișierele. Aplicația reține dosarele. Reconectează unitățile lipsă și apasă **⌘R**.
+
+### Favorite și categorii
+
+Selectează jocuri și deschide **Acțiuni** sau meniul contextual. Alege **Adaugă la favorite** sau **Categorii → Categorie nouă…**. Un fișier poate aparține mai multor categorii. Debifează o categorie pentru a elimina asocierea. Filtrul combină locația, favoritele, categoria și compresia. Asocierile sunt locale, pe baza căii fiecărui fișier.
+
+### Statistici și comparație
+
+Deschide pictograma graficului de lângă **Acțiuni** și alege biblioteca sau selecția. Jocurile sunt numărate după ID, iar pachetele DLC pentru fiecare NUP. Economia compară dimensiunea fișierelor extrase cu cea a NUP-urilor. **Versiuni** compară copii cu același ID. În listă sau în grila de coperți, apasă pe triunghiul galben pentru a vedea ce metadate lipsesc sau de ce nu au putut fi citite.
+
+**Completează automat din NUP** citește datele aplicației și pictogramele originale. Completează în schiță titlul, editorul, versiunea afișată și coperta dacă lipsesc și sunt disponibile în NUP. Valorile existente se păstrează. Verifică schița și salvează cu **Aplică modificările**.
+
+Apasă pe **Corectează metadatele…** pentru a deschide schița jocului. Dacă lipsește versiunea afișată, este selectată cea mai recentă actualizare disponibilă. Salvează cu **Aplică modificările**. Pentru erori de citire sau dacă lipsește doar ID-ul titlului, poți deschide diagnosticul.
+
+Alege **Conținut identic → Compară conținutul**. Tipurile pachetelor, căile interne, dimensiunile și sumele de control identifică posibile potriviri. Doar acestea sunt verificate integral prin SHA-256. Numele fișierelor NUP, copertele, metadatele și compresia pot fi diferite. Pe NAS, citirea poate dura. Aplicația nu șterge duplicate.
+
+### Redenumirea dosarelor și anularea modificărilor
+
+**Acțiuni → Redenumește dosarele jocurilor** propune titlul din NUP. Verifică și confirmă lista. Dosarele principale, căile deschise sau rezervate și dosarele cu alte fișiere sunt omise. Fișierul .DS_Store din Finder este permis.
+
+În **Acțiuni → Anulează redenumirea** poți alege dintre ultimele zece operații pentru fișiere și dosare. Verifică numele originale și confirmă. Istoricul păstrează doar căi și atribute. Fișierele modificate și destinațiile ocupate sunt omise.
 
 ### Găsește un joc
 
@@ -55,15 +91,7 @@ Selectează un NUP în Finder și apasă **Spațiu** pentru detalii despre titlu
 
 ### Coperțile jocurilor în Finder
 
-În **NUP Studio → Configurări → Coperțile jocurilor în Finder** poți activa sau dezactiva extensia Quick Look. Activează previzualizarea pictogramelor în opțiunile de vizualizare din Finder.
-
-Cu previzualizările activate, alege **Card de joc** pentru cardul roșu cu copertă sau **Doar pictograma jocului** pentru imaginea inclusă, fără card. Aplicația reține stilul când dezactivezi previzualizările.
-
-Dacă Finder afișează stilul anterior, alege **Golește cache-ul de previzualizări …** și redeschide dosarul. Numai după confirmare macOS șterge previzualizările din cache pentru toate tipurile de fișiere. Regenerarea lor poate necesita citiri suplimentare de pe disc.
-
-La fiecare solicitare extensia citește cel mult 1 MiB din NUP. Preferă coperta principală a pachetului de bază și poate folosi o copertă localizată. Pentru pictograme foarte mici, imagini lipsă sau depășirea limitei rămâne cardul roșu standard.
-
-Opțiunea este dezactivată la prima instalare. Dezactivarea blochează citirile noi din NUP pentru previzualizări și anulează înregistrarea extensiei pentru contul tău macOS. Citirile rămân blocate chiar dacă macOS înregistrează din nou extensia. Imaginile din cache pot rămâne vizibile. Copertele din biblioteca NUP Studio rămân disponibile separat.
+În lucru. Coperțile jocurilor în Finder sunt dezactivate temporar. Poți folosi în continuare bara de spațiu pentru previzualizare. Coperțile din bibliotecă rămân vizibile. Finder poate afișa în continuare miniaturile din cache.
 
 ### Selectează mai multe jocuri
 
@@ -102,6 +130,16 @@ Dacă vezi **89/89** verificate, 0 reparabile, 0 reparate și 31 de revizuit, ve
 
 ## Titluri, limbi și coperte <!-- metadata -->
 
+### Pictograme pe limbi și coperți lipsă
+
+În Metadate deschide lista pictogramelor pentru a vedea imaginile, limbile și rezoluția. Pentru completare alege un NUP corespunzător sau un dump cu main.npdm. ID-ul titlului trebuie să coincidă fără ambiguități. Pictogramele originale ale jocului au prioritate. Se completează numai coperțile lipsă. Verifică previzualizarea, pregătește selecția și aplică modificările.
+
+### Transferul metadatelor și al copertelor
+
+În **Import și export**, salvează câmpurile text și titlurile localizate ca JSON. Pentru import trebuie să corespundă ID-ul titlului, tipul pachetului și versiunea internă. Valorile completate înlocuiesc datele din schiță. Câmpurile goale păstrează datele existente.
+
+Exportă coperta principală sau localizată ca imagine separată. Pentru import folosește selectorul de imagini al copertei respective. Verifică schița și apasă **Aplică** pentru a actualiza NUP-ul.
+
 Alege pachetul și deschide **Metadate**. Jocul de bază și actualizarea pot avea titluri, versiuni și imagini diferite.
 
 ### Citește datele originale
@@ -139,6 +177,18 @@ Modificările tuturor pachetelor din NUP se păstrează împreună până la sal
 **Elimină** renunță la modificările nesalvate din toate pachetele. Salvările anterioare rămân valabile. Închiderea forțată poate pierde modificările nesalvate. Dacă salvarea este blocată, verifică mesajul, formatul câmpurilor și permisiunile.
 
 ## Verificare și reparare <!-- verify -->
+
+### Verifică rezultatele
+
+Comparația înainte și după arată modificările propuse înainte de reparare. Intrările neverificabile includ motivul. După verificarea completă poți căuta erori după cale, numărul pachetului sau mesaj. La creare, aplicația verifică automat fiecare fișier prin SHA-256 înainte de a publica rezultatul.
+
+### Verificarea bibliotecii
+
+În **Acțiuni**, alege **Verifică întreaga bibliotecă** sau **Verifică selecția**. Prima opțiune include și fișierele ascunse de filtre. Conectează toate unitățile și actualizează lista. Verificarea citește datele și raportează erorile fără reparații automate.
+
+După o verificare reușită, aplicația compară identitatea fișierului, dimensiunea, marcajele de timp, antetul și jurnalele de recuperare. Pentru fișierele neschimbate afișează data ultimei verificări reușite. Pentru a depista erori ascunse ale discului, repetă verificarea completă a tuturor fișierelor.
+
+Exportă CSV pentru foi de calcul sau HTML pentru browser. Raportul include toate rezultatele finalizate, indiferent de filtrele afișării, cu date, căi și detalii despre erori. Verifică informațiile personale înainte de distribuire.
 
 ### Ce verificare alegi?
 
@@ -204,6 +254,12 @@ Fișierele care nu se micșorează pot rămâne RAW. Combinațiile RAW cu Zstand
 
 ## Conversie individuală și în serie <!-- batch -->
 
+### Extinde o serie în curs
+
+Trage alte fișiere NUP din Finder în seria curentă. Folosesc compresia aleasă și intră la finalul cozii. Pentru destinații individuale alege un loc de salvare. Originalele adăugate ulterior se păstrează chiar dacă ai aprobat anterior ștergerea.
+
+La final poți închide aplicația sau pune Mac-ul în repaus doar pentru seria curentă. Implicit nu se execută nicio acțiune. Este necesară cel puțin o conversie reușită și terminarea seriei fără erori. Ai 30 de secunde pentru a anula acțiunea.
+
 ### Creează o copie convertită
 
 Finalizează modificările în așteptare și alege **Container → Convertește compresia…**. Alege formatul și un nume liber. Conversia individuală păstrează originalul. Numele propus înlocuiește sufixele vechi, astfel încât `Joc-RAW-ZSTD.nup` devine `Joc-LZ4B.nup` pentru LZ4B. Aplicația detectează compresia din conținut.
@@ -222,6 +278,12 @@ Finalizează modificările în așteptare și alege **Container → Convertește
 Fișierele omise și cele cu erori își păstrează originalele. Anularea nu recuperează fișierele deja șterse. Lasă opțiunea dezactivată dacă vrei să compari rezultatele personal.
 
 ## Performanță și spațiu liber <!-- performance -->
+
+### Grafice și limită NAS
+
+Graficele arată până la 60 de secunde. 100% CPU reprezintă un nucleu ocupat complet. Memoria aplicației este afișată în MiB. Debitul indică datele procesate sau activitatea de citire și scriere a aplicației. Alege fereastra compactă pentru sarcini lungi.
+
+În Configurări, la Bibliotecă și rețea, alege limita NAS pentru citirea și scrierea cumulată a datelor în MB/s. Zero dezactivează limita. Se aplică de la următoarea sarcină. Celelalte aplicații nu sunt afectate.
 
 Deschide **Configurări → Performanță** cu **⌘,**. Schimbările se aplică următoarei operațiuni.
 
@@ -283,6 +345,16 @@ După o reparație întreruptă, lasă fișierul NUP și jurnalul împreună sub
 
 ## Tastatură și afișare <!-- shortcuts -->
 
+În Configurări poți personaliza scurtăturile pentru 14 comenzi. Combinațiile rezervate sau duplicate sunt blocate. Mai jos sunt combinațiile implicite.
+
+### Servicii Finder și activități
+
+Fă clic dreapta pe unul sau mai multe NUP-uri în Finder și alege **Servicii**. Conversia deschide opțiunile de lot. Verificarea recitește integral selecția. Extragerea solicită destinația și creează câte un subdosar nou cu sufixul -Dump. Pentru nume identice folosește destinații diferite. Dacă lipsește un serviciu, verifică scurtăturile pentru servicii din configurările tastaturii în macOS.
+
+În configurări poți controla progresul în Dock, afișarea opțională în bara de meniu și notificările. Apasă procentajul din bara de meniu pentru a aduce activitatea în față. macOS solicită permisiune pentru notificări.
+
+În **Actualizări**, caută manual sau activează verificarea automată. La activare, aplicația consultă GitHub cel mult o dată pe zi. Deschide pagina versiunii și decide dacă dorești descărcarea și instalarea.
+
 ### Navigare
 
 **⌘1 · ⌘2 · ⌘3** deschid Container, Bibliotecă și Creare. **⌘O** deschide un NUP. **⇧⌘O** alege biblioteca. **⌘N** deschide Creare.
@@ -300,3 +372,5 @@ După o reparație întreruptă, lasă fișierul NUP și jurnalul împreună sub
 **⌘?** sau **Ajutor → Ajutor NUP Studio** deschide ghidul. Semnul întrebării de la verificarea metadatelor deschide explicația rezultatelor.
 
 **⌘,** deschide configurările. Activează **Comenzi mai mari** sau alege **Limba aplicației**. Ghidul funcționează offline și urmează limba aplicației, în română, germană sau engleză.
+
+Începând cu macOS 26, comutatorul **Liquid Glass** din **Vizualizare** controlează simultan fereastra principală, bara laterală, ferestrele pop-up și dialogurile. Modificarea se aplică imediat. Apasă pe **Previzualizare** pentru a vedea un exemplu de fereastră pop-up. În bibliotecă se pot distinge culorile unei coperte deja încărcate, fără citiri suplimentare de fișiere. Aspectul standard rămâne activ când transparența este redusă sau contrastul este mărit.

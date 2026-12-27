@@ -252,6 +252,7 @@ extension NUPCoreTests {
         store.open(libraryURL); try await finish()
         store.packageIndex = 1
         store.editFiles(directory: try XCTUnwrap(store.archive?.packages[1].romfs), adding: [source])
+        try await finish()
         XCTAssertTrue(store.hasPendingEdits)
         XCTAssertFalse(try NUPArchive(url: initial.url).files.contains { $0.name == "store-add.txt" })
         store.applyEdits(); try await finish()

@@ -8,6 +8,18 @@ enum TransactionJournal {
     typealias ExclusiveRename = (URL, URL) throws -> Void
     private static let recordName = "record"
 
+    /// Pausing can leave a verified archive sitting open for hours. Resume
+    /// before checking both the writer and its name against that exact
+    /// snapshot. No progress callback or pause point may follow this check
+    /// until the journal is committed.
+    static func validateCommit(_ verified: NUPArchive, writer: FileHandle, context: JobContext) throws {
+        try context.report(0.98, .localized("Letzte Prüfung vor dem Speichern …"), force: true)
+        try context.check()
+        try require(try FileRevision(handle: writer) == verified.revision,
+                    L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
+        try verified.revision.requireCurrent(at: verified.url)
+    }
+
     static func nativeRename(_ source: URL, _ destination: URL) throws {
         guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

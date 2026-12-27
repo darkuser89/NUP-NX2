@@ -67,9 +67,13 @@ extension NUPCoreTests {
         let second = try libraryBatchFile("b")
         let third = try libraryBatchFile("c")
         let batch = LibraryMetadataBatch.check(try LibraryScanner.scan(root).entries, context: JobContext())
+        let item = try XCTUnwrap(batch.items.first)
+        let approved = try LibraryMetadataBatch.validatedReport(item, context: JobContext())
+        XCTAssertEqual(approved.metadataRepairs.count, 2)
         var fields = first.packages[0].metadata
         fields[5] = Data("Changed externally".utf8)
         let changed = try first.applyEdits(.init(metadata: [0: fields]))
+        XCTAssertThrowsError(try LibraryMetadataBatch.validatedReport(item, context: JobContext()))
         try fm.moveItem(at: second.url, to: root.appendingPathComponent("disconnected"))
         let result = batch.repair(opened: nil, context: JobContext())
         XCTAssertEqual(result.batch.items.map(\.state), [.failed, .failed, .repaired])
@@ -109,6 +113,153 @@ extension NUPCoreTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNil(store.error)
+    }
+
+    @MainActor func testWarningOpensLatestUpdateAndPreservesDraftUntilApply() async throws {
+        let first = try libraryBatchFile("First")
+        let second = try libraryBatchFile("Second")
+        let before = try Data(contentsOf: first.url)
+        let other = try Data(contentsOf: second.url)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.library = try LibraryScanner.scan(root)
+        store.section = .library
+        store.requestLibraryMetadata(first.url)
+        try await finishLibraryJob(store)
+        XCTAssertEqual(store.archive?.url, first.url)
+        XCTAssertEqual(store.section, .archive)
+        XCTAssertTrue(store.showingArchiveMetadata)
+        XCTAssertNil(store.repairReport)
+        XCTAssertEqual(store.packageIndex, 1)
+        store.editDraft?.packages[1].displayVersion = "2.1"
+        store.section = .library
+        store.requestLibraryMetadata(first.url)
+        XCTAssertFalse(store.busy)
+        XCTAssertNil(store.pendingNavigation)
+        XCTAssertEqual(store.editDraft?.packages[1].displayVersion, "2.1")
+        store.section = .library
+        store.requestLibraryMetadata(second.url)
+        XCTAssertNotNil(store.pendingNavigation)
+        XCTAssertEqual(store.archive?.url, first.url)
+        XCTAssertEqual(try Data(contentsOf: first.url), before)
+        store.applyAndContinue()
+        try await finishLibraryJob(store)
+        XCTAssertEqual(store.archive?.url, second.url)
+        XCTAssertTrue(store.showingArchiveMetadata)
+        XCTAssertEqual(try Data(contentsOf: second.url), other)
+        let saved = try NUPArchive(url: first.url)
+        XCTAssertEqual(saved.packages[1].metadata[4], Data("2.1".utf8))
+        XCTAssertEqual(saved.packages[0].metadata, first.packages[0].metadata)
+        XCTAssertEqual(LibraryMetadataReader.editorPackage(in: saved.packages), 0)
+        XCTAssertTrue(LibraryMetadataReader.metadata(from: saved.packages).item.hasDisplayVersion)
+    }
+
+    @MainActor func testAutoFillFromNUPStagesOnlyMissingFieldsAndSavesOnApply() async throws {
+        let game = try libraryBatchFile("Auto")
+        let original = try Data(contentsOf: game.url)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.library = try LibraryScanner.scan(root)
+        store.section = .library
+        store.requestLibraryMetadata(game.url, action: .fillFromArchive)
+        try await finishLibraryJob(store)
+        XCTAssertTrue(store.showingArchiveMetadata)
+        XCTAssertEqual(store.packageIndex, 1)
+        let draft = try XCTUnwrap(store.editDraft)
+        XCTAssertEqual(draft.packages[0].name, "Manual")
+        XCTAssertEqual(draft.packages[0].publisher, "Studio")
+        XCTAssertNotNil(draft.packages[0].icon)
+        XCTAssertTrue(draft.packages[0].displayVersion.isEmpty)
+        XCTAssertEqual(draft.packages[1].displayVersion, "2.0")
+        XCTAssertTrue(store.canApplyEdits)
+        XCTAssertTrue(store.status.text(in: .en).contains("Added to draft"))
+        XCTAssertEqual(try Data(contentsOf: game.url), original)
+        store.applyEdits()
+        try await finishLibraryJob(store)
+        let saved = try NUPArchive(url: game.url)
+        let info = LibraryMetadataReader.metadata(from: saved.packages).item
+        XCTAssertFalse(info.canCorrectMetadata)
+        XCTAssertEqual(saved.packages[0].metadata[501], Data([1, 9, 7]))
+        XCTAssertEqual(saved.uuid, game.uuid)
+        XCTAssertEqual(saved.files.map(\.offset), game.files.map(\.offset))
+        var again = ArchiveEditDraft(archive: saved)
+        XCTAssertNil(try again.fillMissingLibraryMetadata(context: JobContext()).package)
+        XCTAssertFalse(again.hasChanges)
+    }
+
+    @MainActor func testAutoFillPreservesSameDraftAndDefersSwitchToOtherGame() async throws {
+        let game = try libraryBatchFile("First")
+        let other = try libraryBatchFile("Second")
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.library = try LibraryScanner.scan(root)
+        store.requestLibraryMetadata(game.url)
+        try await finishLibraryJob(store)
+        store.editDraft?.packages[0].publisher = "Custom"
+        let icon = try libraryCoverPNG(size: 32)
+        store.editDraft?.packages[0].icon = icon
+        store.section = .library
+        store.requestLibraryMetadata(game.url, action: .fillFromArchive)
+        try await finishLibraryJob(store)
+        XCTAssertEqual(store.editDraft?.packages[0].publisher, "Custom")
+        XCTAssertEqual(store.editDraft?.packages[0].icon, icon)
+        XCTAssertEqual(store.editDraft?.packages[1].displayVersion, "2.0")
+        store.section = .library
+        store.requestLibraryMetadata(other.url, action: .fillFromArchive)
+        XCTAssertNotNil(store.pendingNavigation)
+        store.discardAndContinue()
+        try await finishLibraryJob(store)
+        XCTAssertEqual(store.archive?.url, other.url)
+        XCTAssertEqual(store.editDraft?.packages[0].publisher, "Studio")
+        try game.revision.requireCurrent(at: game.url)
+        try other.revision.requireCurrent(at: other.url)
+    }
+
+    func testAutoFillDoesNotGuessWhenSourcesAreMissingOrStale() throws {
+        let game = try libraryBatchFile("None", controls: false)
+        var draft = ArchiveEditDraft(archive: game)
+        XCTAssertNil(try draft.fillMissingLibraryMetadata(context: JobContext()).package)
+        XCTAssertFalse(draft.hasChanges)
+        let cancelled = JobContext()
+        cancelled.cancel()
+        XCTAssertThrowsError(try draft.fillMissingLibraryMetadata(context: cancelled))
+        try Data([1, 2, 3]).write(to: game.url, options: .atomic)
+        XCTAssertThrowsError(try draft.fillMissingLibraryMetadata(context: JobContext()))
+        XCTAssertFalse(draft.hasChanges)
+    }
+
+    @MainActor func testWarningRejectsOfflineAndUnknownEntries() throws {
+        let game = try libraryBatchFile("Offline")
+        var entry = LibraryEntry(url: game.url, relativePath: game.url.lastPathComponent, revision: game.revision)
+        entry.isOffline = true
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults)
+        store.library = LibrarySnapshot(folder: root, entries: [entry], warnings: [])
+        store.requestLibraryMetadata(game.url)
+        store.requestLibraryMetadata(root.appendingPathComponent("unknown.nup"))
+        XCTAssertFalse(store.busy)
+        XCTAssertNil(store.archive)
+    }
+
+    func testWarningOnlyOffersEditingForEditableFields() {
+        var item = LibraryItemMetadata(title: "Game", hasCover: true)
+        item.includesGame = true
+        item.hasDisplayVersion = true
+        item.hasPublisher = true
+        XCTAssertTrue(item.missingMetadata)
+        XCTAssertFalse(item.canCorrectMetadata)
+        item.hasPublisher = false
+        XCTAssertTrue(item.canCorrectMetadata)
+        item.notice = "Read error"
+        XCTAssertFalse(item.canCorrectMetadata)
     }
 
     @MainActor func testLibraryBatchScrollPositionSurvivesOpeningArchive() async throws {

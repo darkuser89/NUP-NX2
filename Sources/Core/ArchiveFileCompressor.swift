@@ -27,10 +27,10 @@ enum ArchiveFileCompressor {
         let digest: Data
         switch usedCodec {
         case .raw:
-            digest = try read { try output.write(contentsOf: $0) }
+            digest = try read { try context.write($0, to: output) }
         case .zstandard:
             digest = try encodeZstandard(size: size, level: level, context: context, read: read) {
-                try output.write(contentsOf: $0)
+                try context.write($0, to: output)
             }
         case .lz4b:
             let encoder = try LZ4BlockEncoder(size: size, output: output, context: context)
@@ -42,7 +42,7 @@ enum ArchiveFileCompressor {
             try output.truncate(atOffset: start); try output.seek(toOffset: start)
             context.meter?.beginRawReplay(size: size)
             let rawDigest = try read { data in
-                try output.write(contentsOf: data)
+                try context.write(data, to: output)
                 context.meter?.record(data.count)
             }
             try require(rawDigest == digest, L10n.text("Quelldatei wurde beim Packen verändert."))
@@ -165,6 +165,8 @@ private final class LZ4BlockEncoder {
     private var writtenOffsets: UInt64 = 0
     private var offsets = Data()
     private var pending = Data()
+    private var payload = Data()
+    private var nextOffset: UInt64
     private var block = LZ4BlockCompressor()
 
     init(size: UInt64, output: FileHandle, context: JobContext) throws {
@@ -173,10 +175,11 @@ private final class LZ4BlockEncoder {
         blocks = (size - 1) / 65536 + 1
         try require(blocks <= UInt64(UInt32.max), L10n.text("Datei überschreitet das LZ4B-Blocklimit."))
         let tableEnd = 16 + (blocks + 1) * 8
+        nextOffset = tableEnd
         try bounded(start, tableEnd, by: UInt64(Int64.max))
         var header = Data("LZ4B".utf8)
         header.appendLE(16, width: 4); header.appendLE(blocks, width: 4); header.appendLE(0, width: 4)
-        try output.write(contentsOf: header)
+        try context.write(header, to: output)
         try output.seek(toOffset: start + tableEnd)
         offsets.appendLE(tableEnd, width: 8)
     }
@@ -193,16 +196,26 @@ private final class LZ4BlockEncoder {
 
     private func writeBlock(_ data: Data) throws {
         try context.check()
-        try output.write(contentsOf: block.encode(data))
+        let encoded = block.encode(data)
+        payload.append(encoded)
+        nextOffset += UInt64(encoded.count)
         writtenBlocks += 1
-        offsets.appendLE(try output.offset() - start, width: 8)
+        offsets.appendLE(nextOffset, width: 8)
+        if payload.count >= StreamCodec.chunkSize { try flushData() }
         if offsets.count >= 65536 { try flushOffsets() }
     }
 
+    private func flushData() throws {
+        guard !payload.isEmpty else { return }
+        try context.write(payload, to: output)
+        payload.removeAll(keepingCapacity: true)
+    }
+
     private func flushOffsets() throws {
+        try flushData()
         let end = try output.offset()
         try output.seek(toOffset: start + 16 + writtenOffsets * 8)
-        try output.write(contentsOf: offsets)
+        try context.write(offsets, to: output)
         writtenOffsets += UInt64(offsets.count / 8)
         offsets.removeAll(keepingCapacity: true)
         try output.seek(toOffset: end)

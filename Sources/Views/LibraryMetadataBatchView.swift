@@ -6,6 +6,7 @@ struct LibraryMetadataBatchView: View {
     @Environment(StudioHelpNavigation.self) private var helpNavigation
     @ObservedObject var store: WorkspaceStore
     @State private var hideCurrent = false
+    @State private var comparing: LibraryMetadataBatch.Item?
 
     var body: some View {
         if let batch = store.metadataBatch {
@@ -61,13 +62,17 @@ struct LibraryMetadataBatchView: View {
                         Spacer()
                         if batch.readyCount > 0 {
                             Button(language.text("Alle reparieren (\(String(batch.readyCount)))"), action: store.repairLibraryMetadata)
-                                .buttonStyle(.borderedProminent).disabled(store.hasPendingEdits)
+                                .studioPrimaryAction().disabled(store.hasPendingEdits)
                         }
                     }
                 }
+                .studioDialogActions()
             }
             .padding(24).frame(width: 674, height: 510, alignment: .topLeading)
             .interactiveDismissDisabled(store.busy)
+            .sheet(item: $comparing) { item in
+                BatchMetadataComparison(item: item)
+            }
         }
     }
 
@@ -82,16 +87,20 @@ struct LibraryMetadataBatchView: View {
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: label.1).foregroundStyle(label.2).frame(width: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.entry.relativePath).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                Text(store.libraryFolders.count > 1 ? item.id.path : item.entry.relativePath).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
                     .help(item.id.path).textSelection(.enabled)
                 if !item.detail.isEmpty {
                     Text(item.detail).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if item.state == .ready {
+                    Button(language.text("Vorher und nachher")) { comparing = item }
+                        .buttonStyle(.link).disabled(store.busy)
                 }
             }
             Spacer(minLength: 8)
             Text(label.0).font(.callout.weight(.semibold)).fixedSize()
         }
         .padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }

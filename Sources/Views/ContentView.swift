@@ -6,30 +6,36 @@ struct ContentView: View {
     @ObservedObject var store: WorkspaceStore
     let applicationDelegate: WorkspaceApplicationDelegate
     @Environment(\.openWindow) private var openWindow
+    private var glassPreference = StudioGlass()
+    @State private var libraryArt: NSImage?
     @State private var targeted = false
 
     var body: some View {
+        let glass = glassPreference.active
         NavigationSplitView {
             VStack(spacing: 0) {
                 List {
                     Section(language.text("Arbeitsbereich")) {
                         ForEach(WorkspaceSection.allCases) { section in
                             let selected = store.section == section
+                            let filled = selected && !glass
                             Button { store.section = section } label: {
                                 Label {
                                     Text(section.title(in: language))
                                         .fontWeight(selected ? .semibold : .regular)
-                                        .foregroundStyle(selected ? Color.white : .primary)
+                                        .foregroundStyle(filled ? Color.white : .primary)
+                                        .lineLimit(1).padding(.trailing, selected ? 18 : 0)
                                 } icon: {
                                     Image(systemName: section.symbol)
-                                        .foregroundStyle(selected ? Color.white : .studioAccent)
+                                        .foregroundStyle(filled ? Color.white : (glass && !selected ? .primary : .studioAccent))
                                 }
                                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                                 .overlay(alignment: .trailing) {
-                                    if selected { Image(systemName: "checkmark").font(.callout.bold()).foregroundStyle(.white).accessibilityHidden(true) }
+                                    if selected { Image(systemName: "checkmark").font(.callout.bold()).foregroundStyle(filled ? Color.white : .primary).accessibilityHidden(true) }
                                 }
                                 .padding(.horizontal, 6)
-                                .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                .background(selected ? (glass ? Color.primary.opacity(0.13) : .studioAccent) : .clear,
+                                            in: RoundedRectangle(cornerRadius: glass ? 18 : 8))
                                 .contentShape(Rectangle())
                                 .padding(.horizontal, -6)
                             }
@@ -41,9 +47,9 @@ struct ContentView: View {
                     if !store.recent.isEmpty {
                         Section(language.text("Zuletzt geöffnet")) {
                             ForEach(store.recent, id: \.self) { path in
-                                Button { store.open(URL(fileURLWithPath: path)) } label: {
+                                Button { store.open(URL(fileURLWithPath: path, isDirectory: false)) } label: {
                                     Label {
-                                        Text(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
+                                        Text(URL(fileURLWithPath: path, isDirectory: false).deletingPathExtension().lastPathComponent)
                                     } icon: {
                                         NUPDocumentIcon(size: 24)
                                     }
@@ -57,6 +63,8 @@ struct ContentView: View {
                         }
                     }
                 }.listStyle(.sidebar)
+                .scrollContentBackground(glass ? .hidden : .automatic)
+                .padding(.top, glass ? 6 : 0)
                 .onKeyPress(keys: [.upArrow, .downArrow]) { key in
                     let sections = WorkspaceSection.allCases
                     guard let current = store.section, let index = sections.firstIndex(of: current) else { return .ignored }
@@ -65,7 +73,7 @@ struct ContentView: View {
                     store.section = sections[next]
                     return .handled
                 }
-                Divider().padding(.horizontal, 12)
+                Divider().padding(.horizontal, 12).opacity(glass ? 0 : 1)
                 HStack(spacing: 8) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
                         .accessibilityHidden(true)
@@ -78,16 +86,53 @@ struct ContentView: View {
                     Spacer()
                     SettingsLink {
                         Label(language.text("NUP Studio-Einstellungen"), systemImage: "gearshape").frame(width: 30, height: 30)
-                    }.labelStyle(.iconOnly).buttonStyle(.borderless).help(language.text("NUP Studio-Einstellungen"))
-                }.padding(.horizontal, 15).padding(.vertical, 12)
-            }.navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 280)
+                    }.labelStyle(.iconOnly).buttonStyle(.borderless)
+                        .tint(glass ? Color.primary : .studioAccent)
+                        .help(language.text("NUP Studio-Einstellungen"))
+                }
+                .padding(.horizontal, glass ? 8 : 15).padding(.vertical, glass ? 5 : 12)
+                .padding(glass ? 7 : 0)
+            }
+            .studioGlassSurface(glass, radius: 20, clear: true)
+            .padding(glass ? 6 : 0)
+            .background {
+                if glass, let libraryArt {
+                    StudioCoverLight(image: libraryArt).opacity(0.19)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 280)
         } detail: {
             VStack(spacing: 0) {
                 WorkspaceDetail(store: store)
-                Divider()
-                ArchiveEditBar(store: store)
-                StatusBar(store: store)
+                Divider().opacity(glass ? 0 : 1)
+                VStack(spacing: 0) {
+                    ArchiveEditBar(store: store)
+                    StatusBar(store: store)
+                }
+                .studioGlassSurface(glass, radius: 20, clear: true)
+                .padding(.horizontal, glass ? 10 : 0)
+                .padding(.vertical, glass ? 5 : 0)
             }
+            .background(alignment: .top) {
+                if glass {
+                    // Restrict desktop blending to the controls. A table
+                    // needs consistent contrast even over a bright desktop.
+                    StudioWindowBackdrop(material: .underWindowBackground)
+                        .overlay {
+                            if let libraryArt {
+                                StudioCoverLight(image: libraryArt).opacity(0.24)
+                            }
+                        }
+                        .overlay {
+                            LinearGradient(colors: [Color(nsColor: .windowBackgroundColor).opacity(0.36), Color(nsColor: .windowBackgroundColor)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                        .frame(height: 230)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onPreferenceChange(LibraryBackdropKey.self) { libraryArt = $0 }
+            .environment(\.studioWindowGlass, glass)
         }
         .onAppear {
             let action = openWindow
@@ -144,6 +189,7 @@ struct ContentView: View {
             }
         }
         .background(WorkspaceWindowGuard(store: store))
+        .modifier(LibraryObservation(store: store))
         .onDrop(of: [UTType.fileURL], isTargeted: $targeted, perform: store.receiveDrop)
         .alert(language.text("Vorgang fehlgeschlagen"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button(language.text("OK")) { store.error = nil }
@@ -158,6 +204,9 @@ struct ContentView: View {
             store.drainPendingOpenIfPossible()
         }) { plan in
             LibraryNamingView(store: store, plan: plan)
+        }
+        .sheet(item: $store.integrityReport, onDismiss: store.drainPendingOpenIfPossible) { report in
+            LibraryIntegrityView(store: store, report: report)
         }
         .sheet(item: $store.libraryCoverDraft) { draft in
             LibraryCoverEditor(store: store, draft: draft)
@@ -190,7 +239,7 @@ struct WorkspaceDetail: View {
             // document is open. Only a different library resets this state.
             if showingLibrary || store.library != nil {
                 LibraryView(store: store)
-                    .id(store.library?.folder)
+                    .id(store.library?.folders)
                     .opacity(showingLibrary ? 1 : 0)
                     .disabled(!showingLibrary)
                     .allowsHitTesting(showingLibrary)
@@ -207,8 +256,10 @@ struct WorkspaceDetail: View {
 
 private struct StatusBar: View {
     @Environment(\.appLanguage) private var language
+    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     @State private var showActivity = false
+    @AppStorage(TaskMonitor.enabledKey) private var charts = true
     var body: some View {
         HStack(spacing: 12) {
             if store.busy {
@@ -231,13 +282,18 @@ private struct StatusBar: View {
                 if store.busy, !store.showingConversion, let meter = store.context?.meter {
                     TransferReadout(meter: meter)
                 }
+                if charts && store.busy && !store.showingConversion && store.workspaceWindow?.attachedSheet == nil {
+                    TaskCharts()
+                }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8).frame(maxWidth: glass && !store.busy ? 12 : nil)
             if store.busy, !store.showingConversion, store.context?.meter != nil { PauseControl(store: store) }
+            if store.busy, !store.showingConversion { CompactJobButton(store: store) }
             if store.busy { Button(language.text("Abbrechen"), action: store.cancel) }
             else if store.lastOutput != nil { Button(language.text("Im Finder"), action: store.reveal) }
             Button { showActivity.toggle() } label: { Label(language.text("Sitzungsprotokoll"), systemImage: "list.bullet.rectangle").labelStyle(.iconOnly).frame(width: 30, height: 28) }
-                .buttonStyle(.borderless).help(language.text("Sitzungsprotokoll"))
+                .buttonStyle(.borderless).tint(glass ? Color.primary : .studioAccent)
+                .help(language.text("Sitzungsprotokoll"))
                 .popover(isPresented: $showActivity) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(language.text("Diese Sitzung")).font(.headline)
@@ -253,15 +309,19 @@ private struct StatusBar: View {
                             }.frame(maxHeight: 320)
                         }
                     }.padding(20).frame(width: 420)
+                        .studioPopover()
                 }
-        }.padding(.horizontal, 18).padding(.vertical, 10)
+        }.padding(.horizontal, glass ? 8 : 18).padding(.vertical, glass ? 5 : 10)
     }
 }
 
 private struct WelcomeView: View {
+    @AppStorage(StudioShortcuts.key) private var shortcutData = Data()
     @Environment(\.appLanguage) private var language
+    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     var body: some View {
+        let shortcuts = StudioShortcuts(shortcutData)
         VStack(spacing: 24) {
             VStack(spacing: 8) {
                 NUPDocumentIcon(size: 112)
@@ -270,14 +330,19 @@ private struct WelcomeView: View {
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             VStack(spacing: 0) {
-                action(language.text("NUP öffnen …"), symbol: "folder", shortcut: "⌘O", perform: store.openPanel)
+                action(language.text("NUP öffnen …"), symbol: "folder", shortcut: shortcuts[.open].label, perform: store.openPanel)
                 Divider().padding(.leading, 54)
-                action(language.text("NUP-Ordner auswählen …"), symbol: "books.vertical", shortcut: "⇧⌘O", perform: store.chooseLibrary)
+                action(language.text("NUP-Ordner auswählen …"), symbol: "books.vertical", shortcut: shortcuts[.folders].label, perform: store.chooseLibrary)
                 Divider().padding(.leading, 54)
-                action(language.text("Container erstellen"), symbol: "plus.square", shortcut: "⌘N") { store.section = .pack }
+                action(language.text("Container erstellen"), symbol: "plus.square", shortcut: shortcuts[.pack].label) { store.section = .pack }
             }
-            .background(.background, in: RoundedRectangle(cornerRadius: 15))
-            .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.separator).allowsHitTesting(false) }
+            .background {
+                if !glass { RoundedRectangle(cornerRadius: 15).fill(.background) }
+            }
+            .overlay {
+                if !glass { RoundedRectangle(cornerRadius: 15).strokeBorder(.separator).allowsHitTesting(false) }
+            }
+            .studioGlassSurface(glass, radius: 15)
             .frame(maxWidth: 440)
         }
         .padding(32).disabled(store.busy)

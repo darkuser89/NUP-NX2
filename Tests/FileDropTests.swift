@@ -83,10 +83,11 @@ final class FileDropTests: XCTestCase {
         XCTAssertNil(store.error)
     }
 
-    @MainActor func testFolderDropInCreateSelectsSourceWithoutScanningOrWriting() throws {
+    @MainActor func testFolderDropInCreateSelectsSourceWithoutScanningOrWriting() async throws {
         let store = WorkspaceStore(defaults: preferences)
         store.section = .pack
         XCTAssertTrue(store.receiveFileURLs([root]))
+        try await completed(store)
         XCTAssertEqual(store.sourceFolder?.path, root.path)
         XCTAssertEqual(store.section, .pack)
         XCTAssertFalse(store.busy)
@@ -95,11 +96,16 @@ final class FileDropTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
-    @MainActor func testUnsupportedAndMultipleFilesAreRejectedWithoutOpeningFirst() throws {
+    @MainActor func testUnsupportedAndMultipleFilesAreRejectedWithoutOpeningFirst() async throws {
         let file = try container(), other = root.appendingPathComponent("Not a NUP.txt")
         try Data([1]).write(to: other)
         let store = WorkspaceStore(defaults: preferences)
-        for urls in [[], [file, other], [other], [URL(string: "https://example.invalid/game.nup")!]] {
+        // Checking a file's type can require a round trip to a network share.
+        XCTAssertTrue(store.receiveFileURLs([other]))
+        try await completed(store)
+        XCTAssertNotNil(store.error)
+        XCTAssertNil(store.archive)
+        for urls in [[], [file, other], [URL(string: "https://example.invalid/game.nup")!]] {
             store.error = nil
             XCTAssertFalse(store.receiveFileURLs(urls))
             XCTAssertNotNil(store.error)

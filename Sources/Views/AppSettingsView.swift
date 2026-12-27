@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 struct AppSettingsView: View {
     @Environment(\.appLanguage) private var language
@@ -10,11 +11,23 @@ struct AppSettingsView: View {
     @AppStorage(TransferActivity.preference) private var keepAwake = true
     @AppStorage(PerformanceProfile.energyKey) private var followEnergy = true
     @Binding var choice: AppLanguage
+    @ObservedObject var updates: StudioUpdates
+    let refreshJobs: () -> Void
 
     var body: some View {
         Form {
             Section(language.text("Darstellung")) {
-                FinderCoverControls()
+                StudioGlassSettings()
+                if FinderCoverPreference.isAvailable {
+                    FinderCoverControls()
+                } else {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Toggle(language.text("Spielcover im Finder"), isOn: .constant(false))
+                            .disabled(true)
+                        Text(language.text("In Arbeit. Die Spielcover im Finder sind vorübergehend deaktiviert. Die Vorschau mit der Leertaste bleibt verfügbar."))
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 Toggle(language.text("Größere Bedienelemente"), isOn: $largerControls)
                 Text(language.text("Vergrößert Schaltflächen, Eingabefelder und Listentext im Hauptfenster."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -25,6 +38,8 @@ struct AppSettingsView: View {
                 }
             }
             LabeledContent(language.text("Aktive Sprache"), value: language.name(in: language))
+            StudioIntegrationControls(updates: updates, refreshJobs: refreshJobs)
+            LibraryAndNetworkSettings(language: language)
             Section(language.text("Bibliothekscache")) {
                 Toggle(language.text("Metadaten und kleine Cover lokal speichern"), isOn: Binding(
                     get: { !cacheDisabled }, set: { cacheDisabled = !$0; cacheNotice = "" }
@@ -68,17 +83,118 @@ struct AppSettingsView: View {
                 Text(language.text("Gilt für die Dauer des Auftrags. Der Bildschirm darf sich ausschalten."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Section(language.text("Tastaturkurzbefehle")) {
-                LabeledContent(language.text("Container") + " · " + language.text("Bibliothek") + " · " + language.text("Erstellen"), value: "⌘1 · ⌘2 · ⌘3")
-                LabeledContent(language.text("Suchen"), value: "⌘F")
-                LabeledContent(language.text("Neu einlesen"), value: "⌘R")
-                LabeledContent(language.text("Übernehmen"), value: "⌘S")
-                LabeledContent(language.text("Abbrechen"), value: "⌘.")
-            }
+            ShortcutSettings()
         }
         .formStyle(.grouped)
-        .frame(width: 550, height: 690)
+        .frame(width: 550)
+        .frame(minHeight: 420, idealHeight: 620, maxHeight: 900)
         .background(SettingsWindowTitle(title: language.text("NUP Studio-Einstellungen")))
+    }
+}
+
+struct StudioGlassSettings: View {
+    @Environment(\.appLanguage) private var language
+    private var glass = StudioGlass()
+    @State private var preview = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Toggle(language.text("Liquid Glass"), isOn: glass.$requested)
+                    .disabled(!StudioGlass.supported)
+                Spacer()
+                Button(language.text("Vorschau")) { preview = true }
+                    .popover(isPresented: $preview) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label(language.text("Darstellung"), systemImage: "paintpalette")
+                                .font(.headline)
+                            Text(glass.active ? language.text("Liquid Glass ist aktiv.") :
+                                    language.text("Die Standarddarstellung ist aktiv."))
+                            HStack {
+                                Spacer()
+                                Button(language.text("Schließen")) { preview = false }
+                                    .keyboardShortcut(.cancelAction)
+                            }
+                        }
+                        .padding(16).frame(width: 290)
+                        .studioPopover()
+                    }
+            }
+            Text(hint)
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var hint: String {
+        if !StudioGlass.supported { return language.text("Liquid Glass benötigt macOS 26 oder neuer.") }
+        if glass.requested && !glass.active {
+            return language.text("Bei reduzierter Transparenz oder erhöhtem Kontrast bleibt die Standarddarstellung aktiv.")
+        }
+        return language.text("Gilt für Hauptfenster, Seitenleiste, Pop-ups und Dialoge.")
+    }
+}
+
+private struct StudioIntegrationControls: View {
+    @Environment(\.appLanguage) private var language
+    @ObservedObject var updates: StudioUpdates
+    let refreshJobs: () -> Void
+    @AppStorage(StudioPreferences.dock) private var dock = true
+    @AppStorage(StudioPreferences.menu) private var menu = false
+    @AppStorage(TaskMonitor.enabledKey) private var charts = true
+    @AppStorage(StudioPreferences.notifications) private var notifications = false
+    @AppStorage(StudioPreferences.updates) private var automatic = false
+    @State private var requesting = false
+    @State private var denied = false
+
+    var body: some View {
+        Section(language.text("Aufträge unter macOS")) {
+            Toggle(language.text("Live-Diagramme für CPU, RAM und Durchsatz"), isOn: $charts)
+                .onChange(of: charts) { refreshJobs() }
+            Toggle(language.text("Fortschritt im Dock anzeigen"), isOn: $dock)
+                .onChange(of: dock) { refreshJobs() }
+            Toggle(language.text("Laufenden Auftrag in der Menüleiste anzeigen"), isOn: $menu)
+                .onChange(of: menu) { refreshJobs() }
+            Toggle(language.text("Nach Aufträgen benachrichtigen"), isOn: Binding(
+                get: { notifications }, set: changeNotifications
+            ))
+            .disabled(requesting)
+            .onChange(of: notifications) { refreshJobs() }
+            if denied {
+                Text(language.text("Erlaube NUP Studio Mitteilungen in den Systemeinstellungen."))
+                    .font(.callout).foregroundStyle(.orange)
+            }
+        }
+        Section(language.text("Updates")) {
+            Toggle(language.text("Automatisch auf GitHub nach Updates suchen"), isOn: $automatic)
+                .onChange(of: automatic) { updates.checkIfEnabled() }
+            Text(language.text("Beim Aktivieren der App höchstens einmal täglich. Nur ein Hinweis, keine automatische Installation."))
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Button(language.text("Jetzt suchen"), action: updates.checkNow)
+                    .disabled(updates.state == .checking)
+                Spacer()
+                switch updates.state {
+                case .idle: EmptyView()
+                case .checking: ProgressView().controlSize(.small)
+                case .current: Text(language.text("NUP Studio ist aktuell."))
+                case .failed: Text(language.text("Update-Suche fehlgeschlagen.")).foregroundStyle(.orange)
+                case let .available(release):
+                    Link(language.text("NUP Studio \(release.tag) ist verfügbar."), destination: release.page)
+                }
+            }
+        }
+    }
+
+    private func changeNotifications(_ enabled: Bool) {
+        denied = false
+        guard enabled else { notifications = false; return }
+        requesting = true
+        Task {
+            let authorized = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+            notifications = authorized == true
+            denied = !notifications
+            requesting = false
+        }
     }
 }
 

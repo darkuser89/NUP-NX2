@@ -24,14 +24,18 @@ enum FileDropReader {
         return url.standardizedFileURL
     }
 
-    static func validate(_ urls: [URL]) throws -> URL {
+    static func input(_ urls: [URL]) throws -> URL {
         try require(urls.count == 1, L10n.text("Bitte eine NUP-Datei oder einen Ordner auf einmal ablegen."))
         let input = urls[0]
         try require(input.isFileURL && !input.path.contains("\0"), L10n.text("Bitte eine lokale Datei oder einen lokalen Ordner ablegen."))
+        return input
+    }
+
+    static func resolve(_ input: URL) throws -> (URL, Bool) {
         let url = input.standardizedFileURL.resolvingSymlinksInPath()
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
         try require(values.isDirectory == true || (values.isRegularFile == true && url.pathExtension.lowercased() == "nup"),
                     L10n.text("Hier können NUP-Dateien und Ordner abgelegt werden."))
-        return url
+        return (url, values.isDirectory == true)
     }
 }

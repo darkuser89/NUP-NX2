@@ -24,15 +24,21 @@ struct ArchiveConversionView: View {
                         .monospacedDigit().help(language.text("Aktuelle Größe"))
                 }
                 Divider()
-                ConversionSettings(options: $options).disabled(store.busy)
-            }.padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 10) {
-                Label(language.text("Die App speichert eine neue NUP. Die Originaldatei bleibt erhalten. Pakete, Metadaten und Inhalte werden übernommen und per SHA-256 geprüft."), systemImage: "checkmark.shield")
-                if options.codec != .raw {
-                    Label(language.text("Programmdateien in ExeFS bleiben unkomprimiert. Andere Dateien werden nur komprimiert gespeichert, wenn sie kleiner werden; dadurch können gemischte Inhalte entstehen."), systemImage: "shippingbox")
-                    Label(language.text("Für die neue NUP wird zusätzlicher freier Speicherplatz benötigt. Die Platzersparnis hängt von den Inhalten ab. Es wird kein vollständig entpackter Spielordner angelegt."), systemImage: "internaldrive")
+                if store.busy {
+                    LabeledContent(language.text("Zielkompression"), value: options.codec.name(in: language))
+                } else {
+                    ConversionSettings(options: $options)
                 }
-            }.font(.callout).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            }.padding(16).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+            if !store.busy {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(language.text("Die App speichert eine neue NUP. Die Originaldatei bleibt erhalten. Pakete, Metadaten und Inhalte werden übernommen und per SHA-256 geprüft."), systemImage: "checkmark.shield")
+                    if options.codec != .raw {
+                        Label(language.text("Programmdateien in ExeFS bleiben unkomprimiert. Andere Dateien werden nur komprimiert gespeichert, wenn sie kleiner werden; dadurch können gemischte Inhalte entstehen."), systemImage: "shippingbox")
+                        Label(language.text("Für die neue NUP wird zusätzlicher freier Speicherplatz benötigt. Die Platzersparnis hängt von den Inhalten ab. Es wird kein vollständig entpackter Spielordner angelegt."), systemImage: "internaldrive")
+                    }
+                }.font(.callout).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             if store.hasPendingEdits {
                 Text(language.text("Vor der Konvertierung Änderungen übernehmen oder verwerfen.")).foregroundStyle(.orange)
@@ -48,9 +54,10 @@ struct ArchiveConversionView: View {
                 if store.busy { Button(language.text("Abbrechen"), action: store.cancel) }
                 else {
                     Button(language.text("Konvertierte NUP speichern …")) { store.convert(options: options) }
-                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(store.hasPendingEdits)
+                        .studioPrimaryAction().keyboardShortcut(.defaultAction).disabled(store.hasPendingEdits)
                 }
             }
+            .studioDialogActions()
         }.padding(24).frame(width: 650).interactiveDismissDisabled(store.busy)
     }
 }
@@ -197,6 +204,7 @@ private struct PreviewResult: View {
             }
         }
         .padding(18).frame(width: 320)
+        .studioPopover()
         .task {
             let job = JobContext(), input = source
             do {

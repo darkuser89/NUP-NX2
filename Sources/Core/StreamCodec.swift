@@ -14,8 +14,9 @@ enum StreamCodec {
         while true {
             try context.check()
             let data = try input.read(upToCount: chunkSize) ?? Data()
+            try context.network?.charge(input, count: data.count, context: context)
             if data.isEmpty { break }
-            try output.write(contentsOf: data)
+            try context.write(data, to: output)
         }
     }
 
@@ -38,6 +39,7 @@ enum StreamCodec {
             while true {
                 try context.check()
                 let data = try input.read(upToCount: chunkSize) ?? Data()
+                try context.network?.charge(input, count: data.count, context: context)
                 if data.isEmpty { break }
                 size += UInt64(data.count)
                 try require(size <= expected, L10n.text("Quelldatei wurde beim Packen verändert."))
@@ -71,6 +73,7 @@ enum StreamCodec {
             while remaining > 0 {
                 try context.check()
                 let data = try readExactly(input, Int(min(UInt64(chunkSize), remaining)))
+                try context.network?.charge(input, count: data.count, context: context)
                 remaining -= UInt64(data.count)
                 try accept(data)
             }
@@ -85,12 +88,14 @@ enum StreamCodec {
             while remaining > 0 {
                 try context.check()
                 let data = try readExactly(input, Int(min(UInt64(chunkSize), remaining)))
+                try context.network?.charge(input, count: data.count, context: context)
                 remaining -= UInt64(data.count)
                 try data.withUnsafeBytes { source in
                     var inBuffer = ZSTD_inBuffer(src: source.baseAddress, size: source.count, pos: 0)
                     var outputFilled = false
                     repeat {
                         try context.check()
+                        let before = inBuffer.pos
                         var count = 0
                         try buffer.withUnsafeMutableBytes { target in
                             var outBuffer = ZSTD_outBuffer(dst: target.baseAddress, size: target.count, pos: 0)
@@ -104,7 +109,10 @@ enum StreamCodec {
                                         L10n.text("Zusätzliche Daten hinter dem Zstandard-Frame."))
                             break
                         }
-                        try require(count > 0 || inBuffer.pos > 0, L10n.text("Zstandard-Decoder macht keinen Fortschritt."))
+                        // A full output buffer can require a final empty-input
+                        // drain. The decoder may then request the next chunk.
+                        if before == inBuffer.size && count == 0 && remaining > 0 { break }
+                        try require(count > 0 || inBuffer.pos > before, L10n.text("Zstandard-Decoder macht keinen Fortschritt."))
                     } while inBuffer.pos < inBuffer.size || outputFilled
                 }
             }
@@ -123,6 +131,7 @@ enum StreamCodec {
         try context.check()
         try require(file.size > 0 && file.storedSize >= 16, L10n.text("Ungültiger LZ4B-Header."))
         let header = try readExactly(input, 16)
+        try context.network?.charge(input, count: header.count, context: context)
         let shift = try header.uint(4, 4)
         let count = try header.uint(8, 4)
         try require(try header.bytes(0, 4) == Data("LZ4B".utf8) && (12...16).contains(shift) &&
@@ -142,6 +151,7 @@ enum StreamCodec {
             let pageCount = min(count - block, 8192)
             let offsets = try readRange(input, offset: file.offset + 16 + block * 8,
                                         count: Int(pageCount + 1) * 8)
+            try context.network?.charge(input, count: offsets.count, context: context)
             let first = try offsets.uint(0, 8)
             try require(first == previousEnd, L10n.text("Ungültige LZ4B-Offsettabelle."))
             try input.seek(toOffset: file.offset + first)
@@ -153,6 +163,7 @@ enum StreamCodec {
                 try require(start >= tableEnd && start < end && end <= file.storedSize &&
                             end - start <= UInt64(rawSize), L10n.text("Ungültiger LZ4B-Blockbereich."))
                 let data = try readExactly(input, Int(end - start))
+                try context.network?.charge(input, count: data.count, context: context)
                 if data.count == rawSize {
                     try sink(data)
                 } else {

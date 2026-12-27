@@ -53,7 +53,8 @@ struct ArchiveRepairView: View {
                             Text(language.text("Containeraufbau korrigieren")).font(.headline)
                             Text(language.text("Das Inhaltsverzeichnis wird an den Dateianfang gesetzt. Größenangaben und Datenverweise werden korrigiert; vorhandene Inhalte bleiben erhalten."))
                             LabeledContent(language.text("Zu verschiebende Daten"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: plan.moves.reduce(UInt64(0)) { $0 + $1.source.count }), countStyle: .file))
-                            LabeledContent(language.text("Zusätzlicher Platz für Daten"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: ((try? plan.header.uint(64, 8)) ?? source.fileSize) - source.fileSize), countStyle: .file))
+                            let finalSize = (try? plan.header.uint(64, 8)) ?? source.fileSize
+                            LabeledContent(language.text("Zusätzlicher Platz für Daten"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: max(source.fileSize, finalSize) - source.fileSize), countStyle: .file))
                             LabeledContent(language.text("Temporäres Rücknahmeprotokoll"), value: ByteCountFormatter.string(fromByteCount: Int64(clamping: 208 + plan.prefixSize + UInt64(source.toc.count + plan.toc.count)), countStyle: .file))
                         }.font(.callout)
                     }
@@ -144,10 +145,11 @@ struct ArchiveRepairView: View {
                     Button(report.deepInspection ? language.text("Erneut vollständig prüfen") : language.text("Vollständig prüfen")) { store.inspect(report.url, deep: true) }
                     Spacer()
                     Button(report.layoutPlan != nil || report.uuidOnly ? repairTitle : language.text("Auswahl reparieren (\(String(describing: selection.count)))")) { store.repair(report, selection: selection) }
-                        .buttonStyle(.borderedProminent)
+                        .studioPrimaryAction()
                         .disabled(!report.canRepair || selection.isEmpty || validatedSelection != selection || store.hasPendingEdits)
                 }
             }
+            .studioDialogActions()
         }.padding(24).frame(width: 810).interactiveDismissDisabled(store.busy)
             .task(id: selection) {
                 validatedSelection = nil; selectionError = nil
@@ -190,19 +192,11 @@ struct ArchiveRepairView: View {
             Text(language.text("Die Feldnummern weichen von der Spezifikation ab. Die Reparatur ordnet Anwendungsdaten, Cover und Sprachdaten richtig zu."))
                 .font(.callout).foregroundStyle(.secondary)
         }
-        if let name = LibraryMetadataReader.readableText(fields[5]) {
-            LabeledContent(language.text("Titel"), value: name)
-        }
-        if let publisher = LibraryMetadataReader.readableText(fields[6]) {
-            LabeledContent(language.text("Publisher"), value: publisher)
-        }
-        if let version = LibraryMetadataReader.readableText(fields[4]) {
-            LabeledContent(language.text("Angezeigte Version"), value: version)
+        if let source = report.source {
+            ArchiveMetadataComparison(before: source.packages[finding.id].metadata, after: fields)
+                .id(report.id)
         }
         if let changes = finding.applicationChanges {
-            if let size = changes.newCover {
-                field(language.text("Cover"), before: changes.oldCover?.label ?? "–", after: size.label)
-            }
             if changes.titlesAdded > 0 || changes.iconsChanged > 0 {
                 Text(language.text("Neue Sprachtitel: \(String(changes.titlesAdded)) · Aktualisierte Sprach-Cover: \(String(changes.iconsChanged))"))
             }

@@ -13,6 +13,27 @@ final class LibraryMetadataStore: ObservableObject {
     private var snapshot: LibrarySnapshot?
     private var task: Task<Void, Never>?
     private var context = JobContext()
+    private var suspended = false
+    private var waiting = [CheckedContinuation<Void, Never>]()
+
+    // Suspend between files without tying up an executor thread or holding
+    // a file descriptor open for the duration of a foreground job.
+    func setSuspended(_ value: Bool) {
+        suspended = value
+        if !value { resumeWaiters() }
+    }
+
+    private func resumeWaiters() {
+        let pending = waiting
+        waiting.removeAll()
+        for waiter in pending { waiter.resume() }
+    }
+
+    private func waitForAccess(_ job: JobContext) async {
+        while suspended && job === context && !Task.isCancelled && (try? job.check()) != nil {
+            await withCheckedContinuation { waiting.append($0) }
+        }
+    }
     private var artworkRequests = Set<URL>()
     private var entryRevisions: [URL: UUID] = [:]
 
@@ -26,26 +47,56 @@ final class LibraryMetadataStore: ObservableObject {
     func cancel() {
         context.cancel()
         task?.cancel()
+        resumeWaiters()
         loading = false
     }
 
-    func load(_ snapshot: LibrarySnapshot) {
+    func reset() {
         cancel()
+        generation = UUID()
+        snapshot = nil
+        items.removeAll()
+        covers.removeAllObjects()
+        artworkRequests.removeAll()
+        entryRevisions.removeAll()
+        completed = 0
+        revision += 1
+    }
+
+    func load(_ snapshot: LibrarySnapshot, incremental: Bool = false) {
+        cancel()
+        let previous = incremental ? self.snapshot : nil
         self.snapshot = snapshot
         generation = UUID()
         let identifier = generation
         context = JobContext()
         let job = context
-        items.removeAll(keepingCapacity: true)
-        covers.removeAllObjects()
+        var pending = snapshot.entries
+        if let previous {
+            let old = Dictionary(previous.entries.map { ($0.url, $0) }, uniquingKeysWith: { a, _ in a })
+            let retained = Set(snapshot.entries.compactMap { entry -> URL? in
+                guard old[entry.url] == entry, entry.modified != nil,
+                      let item = items[entry.url], item.notice == nil else { return nil }
+                return entry.url
+            })
+            for url in items.keys where !retained.contains(url) { covers.removeObject(forKey: url as NSURL) }
+            items = items.filter { retained.contains($0.key) }
+            pending.removeAll { retained.contains($0.url) }
+        } else {
+            items.removeAll(keepingCapacity: true)
+            covers.removeAllObjects()
+        }
         artworkRequests.removeAll()
         entryRevisions.removeAll()
-        completed = 0; loading = !snapshot.entries.isEmpty; revision += 1
+        completed = items.count; loading = !pending.isEmpty; revision += 1
         task = Task { [weak self, loader] in
             var processed = 0, unpublished = false
             let clock = ContinuousClock()
             var lastPublication = clock.now
-            for entry in snapshot.entries {
+            guard !Task.isCancelled else { return }
+            await loader.remember(snapshot)
+            for entry in pending {
+                await self?.waitForAccess(job)
                 guard !Task.isCancelled else { break }
                 let entryRevision = self?.entryRevisions[entry.url]
                 let result: LibraryMetadataResult
@@ -81,6 +132,7 @@ final class LibraryMetadataStore: ObservableObject {
               artworkRequests.insert(entry.url).inserted else { return }
         let identifier = generation, job = context, entryRevision = entryRevisions[entry.url]
         Task { [weak self, loader] in
+            await self?.waitForAccess(job)
             let result = try? await loader.read(entry, context: job)
             guard let self, self.generation == identifier else { return }
             self.artworkRequests.remove(entry.url)
@@ -90,6 +142,7 @@ final class LibraryMetadataStore: ObservableObject {
 
     func update(_ changes: [URL: LibraryMetadataResult], in catalog: LibrarySnapshot) {
         snapshot = catalog
+        Task { [loader] in await loader.remember(catalog) }
         for entry in catalog.entries {
             guard let result = changes[entry.url] else { continue }
             entryRevisions[entry.url] = UUID()
@@ -101,7 +154,13 @@ final class LibraryMetadataStore: ObservableObject {
     }
 
     func update(_ archive: NUPArchive, in catalog: (snapshot: LibrarySnapshot, url: URL)? = nil) {
-        if let catalog { snapshot = catalog.snapshot }
+        if let catalog {
+            let previous = snapshot?.entries.first { $0.url == catalog.url }
+            snapshot = catalog.snapshot
+            if previous != catalog.snapshot.entries.first(where: { $0.url == catalog.url }) {
+                Task { [loader] in await loader.remember(catalog.snapshot) }
+            }
+        }
         let url = catalog?.url ?? archive.url
         guard snapshot?.entries.contains(where: { $0.url == url }) == true else { return }
         // Keep edits fresh without rebuilding the whole catalog or decoding images on the main thread.
@@ -115,8 +174,8 @@ final class LibraryMetadataStore: ObservableObject {
             result.item.archiveHeader = archive.header
             guard let self, self.generation == identifier, self.entryRevisions[url] == token else { return }
             self.apply(result, to: url)
-            await self.loader.save(result, at: url)
             self.completed = self.items.count
+            await self.loader.save(result, at: url)
         }
     }
 

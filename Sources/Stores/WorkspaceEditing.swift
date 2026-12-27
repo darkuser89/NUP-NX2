@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum EditorNavigation {
-    case open(URL), diagnose(URL), diagnoseUUID(URL), cover(URL), create, close(Int), quit
+    case open(URL), diagnose(URL), diagnoseUUID(URL), cover(URL), metadata(URL, LibraryMetadataAction), create, close(Int), quit
 }
 
 extension WorkspaceStore {
@@ -75,6 +75,7 @@ extension WorkspaceStore {
         case .diagnose(let url): diagnose(url)
         case .diagnoseUUID(let url): diagnose(url, uuidOnly: true)
         case .cover(let url): requestLibraryCover(url)
+        case .metadata(let url, let action): requestLibraryMetadata(url, action: action)
         case .create: pack()
         case .close(let number): NSApp.windows.first { $0.windowNumber == number }?.performClose(nil)
         case .quit: NSApp.terminate(nil)

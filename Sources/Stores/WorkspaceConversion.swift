@@ -2,13 +2,14 @@ import Foundation
 
 extension WorkspaceStore {
     func showConversion() {
-        guard !busy, !showingConversion, metadataBatch == nil, namingPlan == nil, archive != nil, repairReport == nil, libraryCoverDraft == nil else { return }
+        guard !busy, !showingConversion, metadataBatch == nil, namingPlan == nil, integrityReport == nil, !showingInsights, archive != nil, repairReport == nil, libraryCoverDraft == nil else { return }
         conversionError = nil; showingConversion = true
     }
 
+    // Finder services can supply a batch before a library is loaded.
     func showBatchConversion(_ entries: [LibraryEntry]) {
-        guard !busy, !showingConversion, metadataBatch == nil, namingPlan == nil, !entries.isEmpty, library != nil,
-              pendingNavigation == nil, repairReport == nil, libraryCoverDraft == nil else { return }
+        guard !busy, !showingConversion, metadataBatch == nil, namingPlan == nil, integrityReport == nil, !showingInsights, !entries.isEmpty,
+              !entries.contains(where: \.isOffline), pendingNavigation == nil, repairReport == nil, libraryCoverDraft == nil else { return }
         batchEntries = entries
         conversionError = nil
         showingConversion = true
@@ -43,21 +44,22 @@ extension WorkspaceStore {
     }
 
     func convertBatch(_ tasks: [ConversionTask], options: ArchiveConversionOptions, deleteOriginals: Bool) {
-        guard !busy, showingConversion, batchReport == nil, !tasks.isEmpty, library != nil || resumedBatch != nil,
+        guard !busy, showingConversion, batchReport == nil, !tasks.isEmpty,
               tasks.map(\.source.id) == batchEntries.map(\.url) else { return }
         guard !hasPendingEdits else {
             conversionError = L10n.text("Vor der Konvertierung Änderungen übernehmen oder verwerfen.")
             return
         }
         conversionError = nil
-        let library = library, journal = batchJournal, saved = resumedBatch
+        let library = library, journal = batchJournal, saved = resumedBatch, live = LiveBatch()
+        liveBatch = live
         perform(.localized("NUP-Kompression konvertieren"), transfer: true,
                 reportFailure: { [weak self] in self?.conversionError = $0 }) { context in
             let report = try journal.run(tasks, options: options, resuming: saved,
-                                         deleteOriginals: deleteOriginals, context: context)
+                                         deleteOriginals: deleteOriginals, live: live, context: context)
             let last = report.items.last(where: { $0.output != nil })?.output
             return JobResult(message: report.summary, reveal: last, library: library?.applying(report),
-                             conversionReport: report, preferLibrary: true)
+                             conversionReport: report, preferLibrary: library != nil)
         }
     }
 

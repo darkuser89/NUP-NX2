@@ -6,6 +6,16 @@ struct ArchiveFileFailuresView: View {
     let report: ArchiveRepairReport
     let check: ArchiveFileCheck
     @State private var selection = Set<Int>()
+    @State private var search = ""
+
+    private var filtered: [ArchiveFileFailure] {
+        let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return check.failures }
+        return check.failures.filter {
+            $0.path.localizedStandardContains(text) || $0.message.localizedStandardContains(text) ||
+                String($0.package + 1) == text
+        }
+    }
 
     private var singlePackage: Bool {
         Set(check.failures.filter { selection.contains($0.id) }.map(\.package)).count == 1
@@ -15,7 +25,11 @@ struct ArchiveFileFailuresView: View {
             Label(language.text("\(String(describing: check.failed)) Dateifehler"), systemImage: "exclamationmark.doc").font(.headline).foregroundStyle(.red)
             Text(language.text("Beschädigte Inhalte lassen sich ohne intakte Quelldatei nicht automatisch wiederherstellen. Wähle Befunde aus, um die Dateien in der Inhaltsliste zu markieren. Dabei wird nichts gelöscht."))
                 .font(.callout).foregroundStyle(.secondary)
-            Table(check.failures, selection: $selection) {
+            let visible = filtered
+            TextField(language.text("Dateipfad oder Fehler suchen"), text: $search)
+                .textFieldStyle(.roundedBorder)
+                .onChange(of: search) { selection.formIntersection(filtered.map(\.id)) }
+            Table(visible, selection: $selection) {
                 TableColumn("") { failure in
                     Toggle(language.text("Paket \(String(describing: failure.package + 1)): \(String(describing: failure.path)) auswählen"), isOn: Binding(
                         get: { selection.contains(failure.id) },
@@ -28,9 +42,10 @@ struct ArchiveFileFailuresView: View {
                 TableColumn(language.text("Fehler")) { failure in Text(failure.message).foregroundStyle(selection.contains(failure.id) ? Color.white : .primary).lineLimit(3).help(failure.message) }
             }.frame(height: 210).accessibilityLabel(language.text("Prüfbefunde"))
             HStack {
-                Button(language.text("Alle auswählen")) { selection = Set(check.failures.map(\.id)) }
+                Button(language.text("Alle auswählen")) { selection = Set(visible.map(\.id)) }
                 Button(language.text("Keine")) { selection.removeAll() }
                 Spacer()
+                Text(verbatim: "\(visible.count) / \(check.failures.count)").monospacedDigit()
                 Button(language.text("In Dateiliste auswählen")) { store.selectFailedFiles(report, files: selection) }
                     .disabled(selection.isEmpty || !singlePackage || !store.canSelectFailedFiles(report))
             }.disabled(store.busy)

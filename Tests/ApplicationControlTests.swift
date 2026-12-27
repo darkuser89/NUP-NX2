@@ -105,6 +105,34 @@ extension NUPCoreTests {
         return try archive.applyEdits(.init(metadata: [0: fields]))
     }
 
+    func testAutoFillPreservesCustomArtworkTranslationsAndOpaqueRecords() throws {
+        let custom = try libraryCoverPNG()
+        let archive = try incompleteApplication("auto", codec: .zstandard, original: controlIcon(), old: custom)
+        var draft = ArchiveEditDraft(archive: archive)
+        XCTAssertEqual(try draft.fillMissingLibraryMetadata(context: JobContext()).package, 0)
+        let fields = try draft.packages[0].metadata()
+        for (key, value) in archive.packages[0].metadata { XCTAssertEqual(fields[key], value) }
+        XCTAssertEqual(fields[4], Data("2.0.1a".utf8))
+        XCTAssertNotNil(fields[6])
+        XCTAssertNil(fields[2])
+        try archive.revision.requireCurrent(at: archive.url)
+    }
+
+    func testAutoFillReadsEmbeddedControlAndDoesNotBorrowBaseVersion() throws {
+        try write("auto-base/base/romfs/file", Data([1]))
+        try write("auto-base/updates/1/romfs/file", Data([2]))
+        let url = root.appendingPathComponent("auto-base.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("auto-base"), destination: url,
+                           options: .init(), context: JobContext())
+        let archive = try NUPArchive(url: url).applyEdits(.init(metadata: [0: [2: controlData()], 1: [:]]))
+        var draft = ArchiveEditDraft(archive: archive)
+        XCTAssertEqual(try draft.fillMissingLibraryMetadata(context: JobContext()).package, 0)
+        XCTAssertFalse(draft.packages[0].name.isEmpty)
+        XCTAssertFalse(draft.packages[0].publisher.isEmpty)
+        XCTAssertTrue(draft.packages[1].displayVersion.isEmpty)
+        XCTAssertFalse(draft.packages[1].hasChanges)
+    }
+
     func testGameIconsOverrideLargerEqualAndSmallerCoversWithoutRepacking() throws {
         let existing = try libraryCoverPNG()
         for (size, codec) in zip([384, 256, 96], NUPCompressionCodec.allCases) {
@@ -695,7 +723,7 @@ extension NUPCoreTests {
         store.options.codec = .lz4b
         func waitUntilLoaded() async throws {
             let deadline = Date().addingTimeInterval(5)
-            while store.readingDumpMetadata {
+            while store.busy || store.readingDumpMetadata {
                 if Date() > deadline { throw NUPError("Timed out loading dump metadata") }
                 try await Task.sleep(for: .milliseconds(5))
             }

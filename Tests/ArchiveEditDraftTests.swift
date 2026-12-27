@@ -164,7 +164,7 @@ extension NUPCoreTests {
         }
     }
 
-    @MainActor func testRestoreRejectsConflictingReplacementWithoutBreakingDraft() throws {
+    @MainActor func testRestoreRejectsConflictingReplacementWithoutBreakingDraft() async throws {
         let archive = try packed()
         let file = try write("incoming/raw.bin", Data("replacement".utf8))
         let index = try XCTUnwrap(archive.files.firstIndex { $0.name == "raw.bin" })
@@ -176,6 +176,8 @@ extension NUPCoreTests {
         store.archive = archive
         store.editDraft = ArchiveEditDraft(archive: archive)
         store.editFiles(directory: directory, adding: [file], removing: [index])
+        for _ in 0..<500 where store.busy { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(store.busy)
         let revision = store.editDraft?.fileRevision
         store.restoreStagedFiles([index])
         XCTAssertNotNil(store.error)

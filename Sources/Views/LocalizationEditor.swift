@@ -2,8 +2,8 @@ import SwiftUI
 
 struct LocalizationEditor: View {
     @Environment(\.appLanguage) private var language
+    @ObservedObject var store: WorkspaceStore
     @Binding var entries: [LocalizedEntry]
-    @State private var error: String?
     @State private var expanded = Set<UUID>()
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -40,7 +40,6 @@ struct LocalizationEditor: View {
                 entries.append(new)
                 expanded.insert(new.id)
             } label: { Label(language.text("Sprache hinzufügen"), systemImage: "plus") }
-            if let error { Label(error, systemImage: "exclamationmark.triangle").font(.callout) }
         }
     }
 
@@ -80,8 +79,10 @@ struct LocalizationEditor: View {
                 }
                 Button {
                     if let url = FilePanels.image() {
-                        do { binding.wrappedValue.icon = try FilePanels.imageData(url) }
-                        catch { self.error = error.localizedDescription }
+                        let id = entry.id
+                        store.loadIcon(url) { data in
+                            if let index = entries.firstIndex(where: { $0.id == id }) { entries[index].icon = data }
+                        }
                     }
                 } label: {
                     Label(language.text("Sprach-Cover auswählen …"), systemImage: "photo")

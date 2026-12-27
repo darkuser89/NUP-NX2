@@ -119,24 +119,9 @@ struct BatchJournal: Sendable {
 
     func run(_ tasks: [ConversionTask], options: ArchiveConversionOptions, resuming saved: SavedBatch? = nil,
              deleteOriginals: Bool, publication: ConversionPublication? = nil,
-             context: JobContext) throws -> ConversionReport {
-        var remaining = SavedBatch(tasks: tasks, options: options, resuming: saved)
-        try save(remaining)
-        var pending: [URL: PendingOutput] = [:]
-        for item in remaining.items { pending[item.source] = item.pendingOutput }
-        return BatchConversion.run(tasks, options: options, deleteOriginals: deleteOriginals,
-            publication: publication, pending: pending, recordOutput: { url, output in
-                guard let index = remaining.items.firstIndex(where: { $0.source == url }) else {
-                    throw NUPError(L10n.text("Warteschlange konnte nicht gespeichert werden."))
-                }
-                remaining.items[index].pendingOutput = output
-                try save(remaining)
-            }, context: context) { url in
-                var next = remaining
-                next.items.removeAll { $0.source == url }
-                try save(next)
-                remaining = next
-            }
+             live: LiveBatch = LiveBatch(), context: JobContext) throws -> ConversionReport {
+        try live.run(tasks, options: options, resuming: saved, journal: self, deleteOriginals: deleteOriginals,
+                     publication: publication, context: context)
     }
 
     func load() -> SavedBatch? {

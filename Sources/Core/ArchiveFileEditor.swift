@@ -57,7 +57,8 @@ extension ArchiveFilePlan {
                 try context.check()
                 let data = try readRange(source, offset: offset + position,
                                          count: Int(min(UInt64(StreamCodec.chunkSize), count - position)))
-                hash.update(data: data); try output.write(contentsOf: data); position += UInt64(data.count)
+                try context.network?.charge(source, count: data.count, context: context)
+                hash.update(data: data); try context.write(data, to: output); position += UInt64(data.count)
             }
             return Data(hash.finalize())
         }
@@ -71,7 +72,7 @@ extension ArchiveFilePlan {
             _ = try copy(stage, offset: 0, count: stageSize, destination: stageOffset)
         }
         for block in metadataWrites {
-            try context.check(); try output.seek(toOffset: block.offset); try output.write(contentsOf: block.data)
+            try context.check(); try output.seek(toOffset: block.offset); try context.write(block.data, to: output)
         }
         try output.truncate(atOffset: header.uint(64, 8)); try output.synchronize()
         return copied
@@ -90,6 +91,7 @@ extension ArchiveFilePlan {
                 try context.check()
                 let data = try readRange(input, offset: extent.offset + position,
                     count: Int(min(UInt64(StreamCodec.chunkSize), extent.count - position)))
+                try context.network?.charge(input, count: data.count, context: context)
                 hash.update(data: data); position += UInt64(data.count)
             }
             try require(Data(hash.finalize()) == extent.digest, L10n.text("Ein verschobener Datenblock stimmt nicht überein."))
@@ -133,8 +135,8 @@ extension NUPArchive {
             let updated = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
             try require(updated.header == plan.header && updated.toc == plan.toc, L10n.text("Gespeichertes Inhaltsverzeichnis stimmt nicht überein."))
             try plan.verifyCopies(copied, input: input, context: context)
-            try FileRevision(handle: output).requireCurrent(at: url)
-            try context.check(); try ArchiveContentJournal.markCommitted(url: url)
+            try TransactionJournal.validateCommit(updated, writer: output, context: context)
+            try ArchiveContentJournal.markCommitted(url: url)
             committed = true
             try? FileManager.default.removeItem(at: ArchiveContentJournal.journals(for: url).committed)
             MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
@@ -238,8 +240,8 @@ extension NUPArchive {
                 try require(try readRange(input, offset: block.offset, count: block.data.count) == block.data, L10n.text("Gespeicherte Metadaten stimmen nicht überein."))
             }
             for (index, values) in metadata { try require(updated.packages[index].metadata == values, L10n.text("Paket-Metadaten stimmen nicht überein.")) }
-            try FileRevision(handle: output).requireCurrent(at: url)
-            try context.check(); try ArchiveContentJournal.markCommitted(url: url)
+            try TransactionJournal.validateCommit(updated, writer: output, context: context)
+            try ArchiveContentJournal.markCommitted(url: url)
             committed = true
             try? FileManager.default.removeItem(at: paths.committed)
             MetadataTransaction.syncDirectory(url.deletingLastPathComponent())

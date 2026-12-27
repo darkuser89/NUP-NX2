@@ -13,6 +13,9 @@ struct NUPArchive: Sendable {
     let uuid: Data
     let header: Data
     let toc: Data
+    // Keep the exact on-disk TOC for revision checks and rollback. The parsed
+    // tree and all canonical outputs use the same validated layout instead.
+    let layoutTOC: Data
     let revision: FileRevision
     let hasCanonicalUUID: Bool
     let hasCanonicalLayout: Bool
@@ -75,13 +78,13 @@ struct NUPArchive: Sendable {
         let fileStart = trailingTOC && !appended ? headerSize : blobOffset
         let metadataStart = trailingTOC ? fileStart : tocOffset + tocSize
         try context.check()
-        toc = try repairLayout?.toc ?? readRange(input, offset: tocOffset, count: integer(tocSize))
-        try require(UInt64(toc.count) == tocSize, L10n.text("TOC-Größe stimmt nicht überein."))
-        try require(try toc.sha256 == header.bytes(24, 32), L10n.text("TOC-SHA-256 stimmt nicht überein."))
-        try require(try toc.bytes(0, 4) == Data([84, 79, 67, 1]), L10n.text("Ungültiges Inhaltsverzeichnis."))
-        if appended {
-            try Self.validatePreviousTOC(readRange(input, offset: 128, count: 112), blob: blobOffset, active: toc)
-        }
+        let raw = try repairLayout?.toc ?? readRange(input, offset: tocOffset, count: integer(tocSize))
+        try require(UInt64(raw.count) == tocSize, L10n.text("TOC-Größe stimmt nicht überein."))
+        try require(try raw.sha256 == header.bytes(24, 32), L10n.text("TOC-SHA-256 stimmt nicht überein."))
+        try require(try raw.bytes(0, 4) == Data([84, 79, 67, 1]), L10n.text("Ungültiges Inhaltsverzeichnis."))
+        self.toc = raw
+        let toc = try appended ? Self.appendedLayout(input, offset: 128, blob: blobOffset, active: raw, context: context) : raw
+        layoutTOC = toc
         let packageCount = try integer(toc.uint(4, 4))
         try require(try packageCount >= 1 && UInt64(packageCount) == header.uint(72, 4), L10n.text("Ungültige Paketanzahl."))
         let dirCount = try integer(toc.uint(8, 8))
@@ -98,10 +101,9 @@ struct NUPArchive: Sendable {
                     (poolOffset - nodesEnd) % 4 == 0, L10n.text("Ungültiger Stringpool oder Kindknotenbereich."))
         try require(try toc.uint(40, 8) == 0, L10n.text("Reserviertes TOC-Feld ist nicht null."))
         let pool = try toc.bytes(poolOffset, poolSize)
-        let table = try appended ? Self.normalizedDLCFields(toc) : toc
         func name(at position: Int) throws -> String {
-            let offset = try integer(table.uint(position, 4))
-            let length = try integer(table.uint(position + 4, 4))
+            let offset = try integer(toc.uint(position, 4))
+            let length = try integer(toc.uint(position + 4, 4))
             guard let name = String(data: try pool.bytes(offset, length), encoding: .utf8) else {
                 throw NUPError(L10n.text("Dateiname ist kein gültiges UTF-8."))
             }
@@ -166,7 +168,7 @@ struct NUPArchive: Sendable {
                 usedSlots[slot] = true
             }
             usedSlotCount += count
-            try require(try table.uint(position + 16, 8) == 0, L10n.text("Reserviertes Verzeichnisfeld ist nicht null."))
+            try require(try toc.uint(position + 16, 8) == 0, L10n.text("Reserviertes Verzeichnisfeld ist nicht null."))
             parsedDirectories.append(NUPDirectory(name: try name(at: position), children: Array(children[first..<(first + count)])))
             position += 24
         }
@@ -221,13 +223,20 @@ struct NUPArchive: Sendable {
     /// A second TOC is only accepted when the old table accounts for exactly
     /// the space before the payloads and belongs to the same base game.
     /// Only the header-selected, hash-checked table supplies offsets and names.
-    static func validatePreviousTOC(_ front: Data, blob: UInt64, active: Data) throws {
-        try require(front.count == 112 && active.count >= 112, L10n.text("Ungültiger TOC-Offset."))
+    static func appendedLayout(_ input: FileHandle, offset: UInt64, blob: UInt64, active: Data,
+                               context: JobContext = JobContext()) throws -> Data {
+        let front = try readRange(input, offset: offset, count: 112)
+        try require(front.count == 112 && active.count >= 112 && blob >= 240 && blob % 16 == 0,
+                    L10n.text("Ungültiger TOC-Offset."))
         let packages = try front.uint(4, 4), dirs = try front.uint(8, 8), files = try front.uint(16, 8)
         let pool = try front.uint(24, 8), length = try front.uint(32, 8)
-        let limit = UInt64(active.count)
+        // The old TOC has its own extent. Replacing empty DLC placeholders
+        // with fewer populated packages can make the active TOC smaller.
+        let current = try active.uint(4, 4)
+        let limit = packages > current ? min(blob - 128, 256 * 1024 * 1024) : UInt64(active.count)
         try require(try front.bytes(0, 4) == Data([84, 79, 67, 1]) && front.isZero(40, 8) &&
-                    packages > 0 && packages < active.uint(4, 4) && packages <= limit / 64 &&
+                    packages > 0 && packages <= limit / 64 &&
+                    current > 1 && current <= UInt64((active.count - 48) / 64) &&
                     dirs >= packages && dirs <= limit / 24 && files <= limit / 80 &&
                     pool <= limit && length <= limit - pool && aligned(128 + pool + length) == blob &&
                     front.uint(48, 8) == active.uint(48, 8) && front[72] == 0 && active[72] == 0,
@@ -235,6 +244,84 @@ struct NUPArchive: Sendable {
         let nodes = 48 + packages * 64 + dirs * 24 + files * 80
         try require(pool >= nodes && (pool - nodes) / 4 == dirs + files - packages && (pool - nodes) % 4 == 0,
                     L10n.text("Ungültiger Kindknotenbereich."))
+        if packages == current {
+            let compact = try compactRepeatedDLCs(front: front, active: active, context: context)
+            // Only the active base metadata location/length may have changed.
+            try require(compact.prefix(80) == front.prefix(80), L10n.text("Ungültiger TOC-Offset."))
+            var position = 92
+            while position < compact.count {
+                try context.check()
+                let count = min(StreamCodec.chunkSize, compact.count - position)
+                let bytes = try readRange(input, offset: offset + UInt64(position), count: count)
+                try require(bytes == compact[position..<(position + count)], L10n.text("Ungültiger TOC-Offset."))
+                position += count
+            }
+            return compact
+        }
+        if packages > current {
+            // A removed placeholder accounts for a root and an empty romfs.
+            // Require an unchanged base record (except metadata), actual new
+            // files and only DLCs after the base. Use the same proof on rollback.
+            let removedDirs = 2 * (packages - current)
+            try require(try dirs >= removedDirs && dirs - removedDirs == active.uint(8, 8) &&
+                        files < active.uint(16, 8) && front.bytes(48, 32) == active.bytes(48, 32) &&
+                        (1..<Int(current)).allSatisfy({ active[48 + $0 * 64 + 24] == 2 }),
+                        L10n.text("Ungültiger TOC-Offset."))
+        }
+        return try normalizedDLCFields(active)
+    }
+
+    /// A producer may append fresh empty DLC roots while leaving the original
+    /// empty pairs orphaned. Accept only the exact inverse of this expansion.
+    /// No offsets, identities or file records are recovered from the stale TOC.
+    private static func compactRepeatedDLCs(front: Data, active: Data, context: JobContext) throws -> Data {
+        let error = L10n.text("Ungültiger TOC-Offset.")
+        let pc = try integer(front.uint(4, 4)), dc = try integer(front.uint(8, 8))
+        let fc = try integer(front.uint(16, 8)), pool = try integer(front.uint(24, 8))
+        let size = try integer(front.uint(32, 8)), copies = pc - 1
+        let dirs = 48 + 64 * pc, files = dirs + 24 * dc, children = files + 80 * fc
+        let extraDirs = 2 * copies, newPool = pool + 52 * copies
+        try require(try dc > extraDirs && active.uint(8, 8) == UInt64(dc + extraDirs) &&
+                    active.uint(16, 8) == UInt64(fc) && active.uint(24, 8) == UInt64(newPool) &&
+                    active.uint(32, 8) == UInt64(size + 5 * copies) &&
+                    active.count == newPool + size + 5 * copies, error)
+        let table = try normalizedDLCFields(active)
+        var result = Data(table.prefix(files))
+        result.put(UInt64(dc), at: 8, width: 8)
+        result.put(UInt64(pool), at: 24, width: 8)
+        result.put(UInt64(size), at: 32, width: 8)
+        result.append(try table.bytes(files + 48 * copies, 80 * fc))
+        // Only file IDs moved when the extra directories were inserted.
+        for position in stride(from: children, to: pool, by: 4) {
+            if position % 16384 == 0 { try context.check() }
+            let node = try integer(table.uint(position + 48 * copies, 4))
+            try require(node < dc || node >= dc + extraDirs, error)
+            result.appendLE(UInt64(node < dc ? node : node - extraDirs), width: 4)
+        }
+        result.append(try table.bytes(newPool, size))
+        for i in 0..<copies {
+            try context.check()
+            let package = 112 + i * 64, root = dc + 2 * i, original = root - extraDirs
+            let old = dirs + original * 24, added = dirs + root * 24
+            let slot = (pool - children) / 4 + i
+            let name = try integer(table.uint(old + 24, 4))
+            try require(try table[package + 24] == 2 && table.uint(package + 12, 4) == UInt32.max &&
+                        table.uint(package + 8, 4) == UInt64(root) && table.uint(package + 16, 4) == UInt64(root + 1) &&
+                        table.uint(old + 4, 4) == 0 && table.uint(old + 12, 4) == 1 &&
+                        table.uint(old + 28, 4) == 5 && table.uint(old + 36, 4) == 0 &&
+                        name + 5 <= size && table.bytes(newPool + name, 5) == Data("romfs".utf8), error)
+            let oldSlot = try integer(table.uint(old + 8, 4))
+            try require(try oldSlot < (pool - children) / 4 &&
+                        result.uint(children + oldSlot * 4, 4) == UInt64(original + 1) &&
+                        table.uint(added, 8) == 0 && table.uint(added + 8, 4) == UInt64(slot) &&
+                        table.uint(added + 12, 4) == 1 && table.uint(added + 24, 4) == UInt64(size + 5 * i) &&
+                        table.uint(added + 28, 4) == 5 && table.uint(added + 32, 4) == UInt64(slot + 1) &&
+                        table.uint(added + 36, 4) == 0 && table.uint(pool + 48 * copies + 4 * i, 4) == UInt64(root + 1) &&
+                        table.bytes(newPool + size + 5 * i, 5) == Data("romfs".utf8), error)
+            result.put(UInt64(original), at: package + 8, width: 4)
+            result.put(UInt64(original + 1), at: package + 16, width: 4)
+        }
+        return result
     }
 
     /// Some appended DLC tables store parent IDs in the reserved slot of
@@ -354,7 +441,7 @@ struct NUPArchive: Sendable {
 
     /// Patch only existing child slots. Preserve padding, pool spellings and all offsets.
     func orderedTOC(context: JobContext) throws -> Data {
-        var result = try hasAppendedPackageTOC ? Self.normalizedDLCFields(toc) : toc
+        var result = layoutTOC
         let directoryStart = 48 + packages.count * 64
         let childStart = directoryStart + directories.count * 24 + files.count * 80
         for id in orderRepairs {
@@ -449,7 +536,10 @@ struct NUPArchive: Sendable {
     }
 
     func verify(deep: Bool, context: JobContext) throws {
-        let current = try NUPArchive(url: url, context: context,
+        // A read-only verification (also used by Finder extraction) must
+        // never apply or discard a pending edit on the user's original.
+        try ArchiveContentJournal.requireNoPendingChanges(at: url)
+        let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false,
                                     validation: hasCanonicalUUID && hasCanonicalLayout && orderRepairs.isEmpty ? .strict : .browsing)
         try require(current.header == header && current.toc == toc, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
         guard deep else { return }

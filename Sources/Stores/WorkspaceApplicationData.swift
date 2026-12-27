@@ -1,6 +1,45 @@
 import Foundation
 
 extension WorkspaceStore {
+    func requestLibraryMetadata(_ url: URL, action: LibraryMetadataAction = .edit) {
+        guard !busy, canReceiveFiles, libraryCoverDraft == nil,
+              library?.entries.contains(where: { $0.url == url && !$0.isOffline }) == true else { return }
+        let existing = hasPendingEdits && editDraft?.archive.url == url ? editDraft : nil
+        if let existing, action == .edit {
+            showMetadataEditor(package: LibraryMetadataReader.editorPackage(in: existing.archive.packages))
+            return
+        }
+        if existing == nil && deferNavigation(.metadata(url, action)) { return }
+        perform(action == .fillFromArchive ? .localized("Anwendungsdaten lesen") : .localized("Metadaten korrigieren …")) { context in
+            // Opening the editor must not run the automatic repairs of a normal open.
+            try ArchiveContentJournal.requireNoPendingChanges(at: url)
+            let current = try existing?.archive ?? NASDiagnostics.measure(.open) {
+                try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+            }
+            guard current.permitsEditing, !current.packages.contains(where: ArchiveMetadataEvidence.isCandidate) else {
+                let report = try ArchiveDiagnosis.inspect(url, context: context)
+                return JobResult(message: .localized("Diagnose abgeschlossen · Datei unverändert."), repairReport: report)
+            }
+            try context.check()
+            let index = LibraryMetadataReader.editorPackage(in: current.packages)
+            if action == .fillFromArchive {
+                var draft = existing ?? ArchiveEditDraft(archive: current)
+                let result = try draft.fillMissingLibraryMetadata(context: context)
+                return JobResult(message: result.message, archive: current, editDraft: draft,
+                                 metadataEditorPackage: result.package ?? index)
+            }
+            return JobResult(message: .localized("Änderungen werden vorgemerkt und erst mit Übernehmen gespeichert."),
+                             archive: current, metadataEditorPackage: index)
+        }
+    }
+
+    func showMetadataEditor(package: Int) {
+        fileSelection = nil
+        packageIndex = package
+        showingArchiveMetadata = true
+        section = .archive
+    }
+
     func checkLibraryMetadata(_ entries: [LibraryEntry]) {
         guard !busy, let library, !entries.isEmpty, metadataBatch == nil, namingPlan == nil, !showingConversion,
               libraryCoverDraft == nil, pendingNavigation == nil, repairReport == nil else { return }
@@ -16,8 +55,11 @@ extension WorkspaceStore {
     func repairLibraryMetadata() {
         guard !busy, !hasPendingEdits, let batch = metadataBatch, batch.readyCount > 0,
               let library else { return }
-        let urls = Set(library.entries.map(\.url))
-        guard batch.items.allSatisfy({ urls.contains($0.id) }) else { return }
+        let urls = Set(library.entries.lazy.filter { !$0.isOffline }.map(\.url))
+        guard batch.items.allSatisfy({ $0.state != .ready || urls.contains($0.id) }) else {
+            status = .localized("Bibliothek offline. Verbinde das Laufwerk und lies die Bibliothek erneut ein.")
+            return
+        }
         let opened = archive
         perform(.localized("Metadaten reparieren")) { context in
             let result = batch.repair(opened: opened, context: context)

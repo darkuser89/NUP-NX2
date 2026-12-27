@@ -53,8 +53,9 @@ struct LibraryCoverEditor: View {
                 Button(language.text("Cover vormerken")) {
                     guard let chosen else { return }
                     store.saveLibraryCover(draft, package: packageIndex, cover: chosen.data)
-                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(chosen == nil || store.busy || imageLoading)
+                }.studioPrimaryAction().keyboardShortcut(.defaultAction).disabled(chosen == nil || store.busy || imageLoading)
             }
+            .studioDialogActions()
         }
         .padding(24).frame(width: 610)
         .interactiveDismissDisabled(store.busy || imageLoading)
@@ -68,14 +69,14 @@ struct LibraryCoverEditor: View {
 
     private func loadImage(_ url: URL) {
         imageLoading = true; imageError = nil
-        let access = url.startAccessingSecurityScopedResource()
         Task {
-            defer {
-                if access { url.stopAccessingSecurityScopedResource() }
-                imageLoading = false
-            }
+            defer { imageLoading = false }
             do {
-                let image = try await Task.detached(priority: .userInitiated) { try LibraryCoverService.loadImage(url) }.value
+                let image = try await Task.detached(priority: .userInitiated) {
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    return try NASDiagnostics.measure(.image) { try LibraryCoverService.loadImage(url) }
+                }.value
                 chosen = image; preview = NSImage(data: image.thumbnail)
             } catch { imageError = error.localizedDescription }
         }

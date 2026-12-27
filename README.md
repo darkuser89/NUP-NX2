@@ -8,6 +8,13 @@ Fertige, von GitHub Actions gebaute App: **[Releases herunterladen](https://gith
 
 Die durchsuchbare Offline-Hilfe öffnest du über **Hilfe → NUP Studio-Hilfe** oder **⌘?**. Das Fragezeichen in der Metadatenprüfung erklärt die Ergebnisse direkt. Das Handbuch gibt es auch als Datei auf [Deutsch](Help/de.md), [Englisch](Help/en.md) und [Rumänisch](Help/ro.md).
 
+## Neu in v1.5.13
+
+- Beim Öffnen repariert NUP Studio eindeutig nachgewiesene doppelte leere DLC-Verzeichnisse in nachträglich angehängten Inhaltsverzeichnissen. Dabei wird die Originaldatei geändert. Für eine rein lesende Prüfung wähle **Diagnose / Reparatur**.
+- Klicke in der Bibliothek auf das gelbe Warnsymbol, um fehlende Metadaten zu sehen, sie zu bearbeiten oder direkt aus der NUP zu ergänzen.
+- Unter **Einstellungen → Darstellung** schaltest du Liquid Glass ab macOS 26 für Hauptfenster, Seitenleiste und Dialoge gemeinsam ein oder aus.
+- Automatische Spielcover für Finder-Symbole sind vorübergehend deaktiviert. Die Quick-Look-Vorschau per Leertaste bleibt verfügbar.
+
 ## Automatische GitHub-Builds und Releases
 
 GitHub Actions führt bei Pushes nach `main`, Pull Requests und Versions-Tags die Tests aus und baut danach die Release-App auf einem ARM64-Mac-Runner. ZIP und SHA-256-Datei sind anschließend sieben Tage als Workflow-Artefakt verfügbar. Nur erfolgreiche Versions-Tag-Builds veröffentlichen zusätzlich ein dauerhaftes GitHub-Release. Der Release-Job lädt ausschließlich das im selben Workflow gebaute Artefakt und prüft dessen SHA-256; lokale Apps werden nicht hochgeladen. Für die Automation reicht GitHubs eingebautes `GITHUB_TOKEN`, ohne eigene Zugangsdaten im Repository.
@@ -42,7 +49,7 @@ Bei schreibgeschützten Dateien zeigt NUP Studio einen Hinweis im Container und 
 2. Scheme **NUPStudio**, Ziel **My Mac** auswählen.
 3. Mit **⌘R** bauen und starten.
 
-Benötigt macOS 14 oder neuer, einen Apple-Silicon-Mac und Xcode 15 oder neuer. Das Projekt ist auf `arm64` eingestellt und verwendet für lokale Builds Ad-hoc-Signierung ohne Entwicklerteam. Für die Weitergabe außerhalb des eigenen Macs eigene Signierung und Notarisierung einrichten.
+Benötigt macOS 14 oder neuer, einen Apple-Silicon-Mac und Xcode 15 oder neuer. Für Liquid Glass ist beim Bauen Xcode 26 oder neuer erforderlich. Das Projekt ist auf `arm64` eingestellt und verwendet für lokale Builds Ad-hoc-Signierung ohne Entwicklerteam. Für die Weitergabe außerhalb des eigenen Macs eigene Signierung und Notarisierung einrichten.
 
 Der komplette Quellcode einschließlich Zstandard ist enthalten. Kein Python, Homebrew oder Paketdownload zum Bauen oder Ausführen erforderlich. XcodeGen ist nur nötig, wenn `project.yml` geändert und das Projekt neu generiert werden soll. Das fertige Xcode-Projekt ist bereits enthalten.
 
@@ -67,7 +74,7 @@ Unter **NUP Studio → Einstellungen** (`⌘,`) wählst du **Systemsprache**, **
 - Beim Zurückwechseln zur **Bibliothek** bleiben Scrollposition, Auswahl, Suche und Filter in derselben Bibliothek erhalten.
 - Der **Bibliothekscache** speichert Metadaten und kleine Cover auf dem Mac über Neustarts hinweg. Die Datenbank nutzt bis zu 64 MiB. Unter **Einstellungen → Bibliothekscache** kannst du den Cache abschalten und leeren. Die App prüft beim Einlesen weiterhin, welche Dateien sich geändert haben.
 - Mit **Umbenennen …** erhältst du für die ausgewählten NUPs eine Vorschau. Die Standardvorlage ist `{title} [{id}] [{version}]-{codec}`. Unter **Einstellungen → Namensvorlage** kannst du sie anpassen und auch `{dlc}` für die Anzahl der DLCs verwenden. Erst die Bestätigung ändert Dateinamen. Beim Erstellen bleibt der Vorschlag im Speicherdialog editierbar.
-- Markiere eine NUP im **Finder** und drücke die **Leertaste** für Cover, Titel, Publisher, Version, Titel-ID, Pakete, Updates, DLCs, Kompression und Größe. Quick Look liest dafür bis zu 5 MiB. Bei zu großen Dateitabellen bleibt die Kompression offen. Unter **Einstellungen → Darstellung → Spielcover im Finder** kannst du unabhängig davon Spielkarten mit Cover oder reine Spielicons als Symbolvorschau aktivieren.
+- Markiere eine NUP im **Finder** und drücke die **Leertaste** für Cover, Titel, Publisher, Version, Titel-ID, Pakete, Updates, DLCs, Kompression und Größe. Quick Look liest dafür bis zu 5 MiB. Bei zu großen Dateitabellen bleibt die Kompression offen. Die automatischen Spielcover im Finder sind vorübergehend deaktiviert und unter **Einstellungen → Darstellung** als „In Arbeit“ gekennzeichnet.
 - **Metadaten prüfen** prüft die ausgewählten NUPs nacheinander und zeigt pro Datei die möglichen Änderungen. **Alle reparieren** schreibt die bestätigten Metadaten direkt in die betreffenden NUPs. Vorhandene Texte und die Spieldaten bleiben erhalten. Die App überspringt Dateien, die sich seit der Vorschau geändert haben oder zuerst eine Containerreparatur benötigen. Bei Abbruch bleiben bereits abgeschlossene Reparaturen erhalten.
 - **Prüfen**: vollständige SHA-256-Prüfung aller Dateien. Das Aktionsmenü bietet zusätzlich eine reine Strukturprüfung.
 - **Diagnose / Reparatur**: Über die Werkzeugleiste, **Container → NUP diagnostizieren / reparieren …** (⇧⌘D) oder das Kontextmenü einer Bibliothekszeile aufrufen. Scheitert das Öffnen, erscheint die Diagnose automatisch. Die Vorschau zeigt alte und vorgeschlagene Titel-IDs, Paketarten, interne NCM-Versionen und Standalone-Flags samt Belegdateien. Für eindeutig wiederherstellbare leere RomFS-Einträge zeigt sie außerdem **/romfs wieder verbinden**, die korrigierte Eintragszahl und vorhandene Namen. Mit **Auswahl reparieren** speicherst du die markierten Korrekturen. Bei einer separaten UUID- oder Strukturreparatur heißt die Schaltfläche **UUID reparieren** oder **Containeraufbau reparieren**.

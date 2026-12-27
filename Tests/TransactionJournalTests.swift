@@ -245,3 +245,60 @@ extension NUPCoreTests {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path).sorted(), ["order.nup", "test.nup"])
     }
 }
+
+extension NUPCoreTests {
+    private func changeRevisionDuringCommitPause(_ url: URL) -> JobContext {
+        final class Box: @unchecked Sendable { weak var job: JobContext? }
+        let box = Box()
+        let context = JobContext { fraction, _ in
+            guard fraction == 0.98, let job = box.job else { return }
+            job.setPaused(true)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) {
+                defer { job.setPaused(false) }
+                do {
+                    let before = try FileRevision(at: url)
+                    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
+                                                          ofItemAtPath: url.path)
+                    XCTAssertNotEqual(try FileRevision(at: url), before)
+                } catch { XCTFail(error.localizedDescription) }
+            }
+        }
+        box.job = context
+        return context
+    }
+
+    func testFinalTransactionPauseRechecksVerifiedRevisionAndRollsBackEachJournalType() throws {
+        let changed = L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen.")
+        let original = try packed()
+        let bytes = try Data(contentsOf: original.url)
+        var metadata = original.packages[0].metadata
+        metadata[5] = Data("Changed name".utf8)
+        XCTAssertThrowsError(try MetadataTransaction.update(archive: original, package: 0, metadata: metadata,
+                                                             context: changeRevisionDuringCommitPause(original.url))) {
+            XCTAssertEqual($0.localizedDescription, changed)
+        }
+        XCTAssertEqual(try Data(contentsOf: original.url), bytes)
+        try ArchiveContentJournal.requireNoPendingChanges(at: original.url)
+
+        let updated = try NUPArchive(url: original.url)
+        let folder = try XCTUnwrap(updated.packages[0].romfs)
+        let newFile = try write("staging/newfile")
+        XCTAssertThrowsError(try updated.editFiles(package: 0, directory: folder, adding: [newFile],
+                                                    context: changeRevisionDuringCommitPause(updated.url))) {
+            XCTAssertEqual($0.localizedDescription, changed)
+        }
+        XCTAssertEqual(try Data(contentsOf: updated.url), bytes)
+        try ArchiveContentJournal.requireNoPendingChanges(at: updated.url)
+
+        var wrong = bytes
+        wrong[80] ^= 1
+        let broken = try write("broken-uuid.nup", wrong)
+        let report = try ArchiveDiagnosis.inspectUUID(broken)
+        XCTAssertTrue(report.canRepair)
+        XCTAssertThrowsError(try ArchiveRepair.apply(report, context: changeRevisionDuringCommitPause(broken))) {
+            XCTAssertEqual($0.localizedDescription, changed)
+        }
+        XCTAssertEqual(try Data(contentsOf: broken), wrong)
+        try ArchiveRepairJournal.requireNoPendingChanges(at: broken)
+    }
+}

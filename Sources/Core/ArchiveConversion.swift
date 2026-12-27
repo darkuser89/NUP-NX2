@@ -60,8 +60,8 @@ extension NUPArchive {
         let input = try regularFile(url); defer { try? input.close() }
         try require(FileRevision(handle: input) == revision, L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst."))
         try context.check()
-        let blob = try aligned(128 + UInt64(toc.count))
         var newTOC = try orderedTOC(context: context)
+        let blob = try aligned(128 + UInt64(newTOC.count))
         let fileStart = 48 + packages.count * 64 + directories.count * 24
         let rawProgramFiles = try programFiles(for: options.codec, context: context)
         func targetCodec(_ index: Int) -> NUPCompressionCodec {
@@ -116,13 +116,22 @@ extension NUPArchive {
             try context.check()
             let offset = package.metaSize == 0 ? 0 : try output.offset()
             if package.metaSize > 0 {
-                try output.write(contentsOf: readRange(input, offset: package.metaOffset, count: package.metaSize))
+                try input.seek(toOffset: package.metaOffset)
+                var remaining = package.metaSize
+                while remaining > 0 {
+                    try context.check()
+                    let data = try readExactly(input, min(remaining, StreamCodec.chunkSize))
+                    try context.network?.charge(input, count: data.count, context: context)
+                    try context.write(data, to: output)
+                    remaining -= data.count
+                }
             }
             newTOC.put(offset, at: 48 + package.id * 64 + 32, width: 8)
         }
         var newHeader = header
         newHeader.put(128, at: 4, width: 2); newHeader.put(1, at: 6, width: 2)
         newHeader.put(128, at: 8, width: 8)
+        newHeader.put(UInt64(newTOC.count), at: 16, width: 8)
         newHeader.put(newTOC.sha256, at: 24)
         newHeader.put(blob, at: 56, width: 8)
         newHeader.put(try output.offset(), at: 64, width: 8)
