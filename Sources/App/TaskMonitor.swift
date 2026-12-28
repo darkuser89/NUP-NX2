@@ -212,6 +212,6 @@ private struct CompactJobView: View {
                 Button(language.text("Abbrechen"), action: store.cancel).disabled(!store.busy)
             }
         }
-        .padding(16).studioGlassPanel().frame(width: 540).fixedSize(horizontal: false, vertical: true)
+        .padding(16).frame(width: 540).fixedSize(horizontal: false, vertical: true)
     }
 }

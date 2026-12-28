@@ -94,6 +94,8 @@ final class TransferMeter: @unchecked Sendable {
     private var total = 0.0
     private var replayBytes = 0.0
     private var done = 0.0
+    private var cumulative = 0.0
+    var transferred: Double { lock.withLock { cumulative } }
     private var following: Double?
     private var queuedAfterGroup = 0.0
 
@@ -161,6 +163,7 @@ final class TransferMeter: @unchecked Sendable {
 
     func record(_ bytes: Int, now: Double = ProcessInfo.processInfo.systemUptime) {
         lock.withLock {
+            cumulative += Double(bytes)
             done += Double(bytes)
             let elapsed = now - lastSample
             guard elapsed >= 0.5, done > lastBytes else { return }

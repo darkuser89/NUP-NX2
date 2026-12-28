@@ -15,20 +15,33 @@ extension WorkspaceStore {
         showingConversion = true
     }
 
-    func saveBatch(_ tasks: [ConversionTask], options: ArchiveConversionOptions) {
+    func saveBatch(_ tasks: [ConversionTask], options: ArchiveConversionOptions, start: Date? = nil) {
         guard !busy, showingConversion, batchReport == nil, !tasks.isEmpty,
               tasks.map(\.source.id) == batchEntries.map(\.url) else { return }
-        let pending = SavedBatch(tasks: tasks, options: options, resuming: resumedBatch)
+        var pending = SavedBatch(tasks: tasks, options: options, resuming: resumedBatch)
+        if let start {
+            guard start > Date() else {
+                conversionError = L10n.text("Wähle eine Startzeit in der Zukunft.")
+                return
+            }
+            pending.scheduledAt = start
+        }
         guard !pending.items.isEmpty else { return }
         do {
             try batchJournal.save(pending)
             pendingBatch = pending
             showingConversion = false
-            status = .localized("Warteschlange gespeichert.")
+            if let start {
+                status = .localized("Geplanter Start am \(start.formatted(date: .abbreviated, time: .shortened))")
+            } else { status = .localized("Warteschlange gespeichert.") }
         } catch { conversionError = error.localizedDescription }
     }
 
     func resumeBatch() {
+        if pendingBatch?.items.contains(where: { $0.held == true }) == true {
+            showJobs()
+            return
+        }
         guard !busy, !showingConversion, let pendingBatch, pendingNavigation == nil,
               repairReport == nil, libraryCoverDraft == nil else { return }
         resumedBatch = pendingBatch

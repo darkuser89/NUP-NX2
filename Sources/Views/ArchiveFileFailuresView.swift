@@ -23,7 +23,7 @@ struct ArchiveFileFailuresView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(language.text("\(String(describing: check.failed)) Dateifehler"), systemImage: "exclamationmark.doc").font(.headline).foregroundStyle(.red)
-            Text(language.text("Beschädigte Inhalte lassen sich ohne intakte Quelldatei nicht automatisch wiederherstellen. Wähle Befunde aus, um die Dateien in der Inhaltsliste zu markieren. Dabei wird nichts gelöscht."))
+            Text(language.text("Die Auswahl markiert Dateien in der Inhaltsliste. Die Reparatur prüft immer alle Dateifehler."))
                 .font(.callout).foregroundStyle(.secondary)
             let visible = filtered
             TextField(language.text("Dateipfad oder Fehler suchen"), text: $search)
@@ -40,6 +40,16 @@ struct ArchiveFileFailuresView: View {
                 TableColumn(language.text("Paket")) { failure in Text(String(failure.package + 1)).foregroundStyle(selection.contains(failure.id) ? Color.white : .primary) }.width(65)
                 TableColumn(language.text("Pfad")) { failure in Text(failure.path).foregroundStyle(selection.contains(failure.id) ? Color.white : .primary).lineLimit(2).help(failure.path) }.width(min: 180, ideal: 250)
                 TableColumn(language.text("Fehler")) { failure in Text(failure.message).foregroundStyle(selection.contains(failure.id) ? Color.white : .primary).lineLimit(3).help(failure.message) }
+                TableColumn(language.text("Zweite NUP")) { failure in
+                    if let plan = store.sourceRepair {
+                        if let issue = plan.issues[failure.id] {
+                            Text(issue.title(in: language)).foregroundStyle(.orange)
+                                .lineLimit(3).help(issue.title(in: language))
+                        } else {
+                            Label(language.text("Passend"), systemImage: "checkmark.circle").foregroundStyle(.green)
+                        }
+                    } else { Text("—").foregroundStyle(.secondary) }
+                }.width(min: 110, ideal: 160)
             }.frame(height: 210).accessibilityLabel(language.text("Prüfbefunde"))
             HStack {
                 Button(language.text("Alle auswählen")) { selection = Set(visible.map(\.id)) }

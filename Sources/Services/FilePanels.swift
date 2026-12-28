@@ -13,6 +13,15 @@ enum FilePanels {
         panel.allowedContentTypes = [UTType(filenameExtension: "nup") ?? .data]
         return panel.runModal() == .OK ? panel.url : nil
     }
+    static func repairSource() -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("Zweite NUP wählen …")
+        panel.message = L10n.text("Wähle eine intakte NUP mit den passenden Dateien. Beide NUPs bleiben unverändert.")
+        panel.prompt = L10n.text("Prüfen")
+        panel.allowedContentTypes = [UTType(filenameExtension: "nup") ?? .data]
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     static func folder(title: String) async -> URL? {
         let panel = NSOpenPanel()
         panel.title = title; panel.canChooseFiles = false; panel.canChooseDirectories = true

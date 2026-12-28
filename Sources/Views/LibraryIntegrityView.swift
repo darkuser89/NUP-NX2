@@ -76,7 +76,6 @@ struct LibraryIntegrityView: View {
                     store.repeatLibraryIntegrity()
                 }
             }.disabled(exporting || store.busy)
-            .studioDialogActions()
         }
     }
 
@@ -103,6 +102,12 @@ struct LibraryIntegrityView: View {
                 }
                 if !item.details.isEmpty {
                     Text(item.details.joined(separator: "\n")).font(.callout).textSelection(.enabled)
+                }
+                if item.failed > 0 {
+                    Button(language.text("Erneut prüfen und mit zweiter NUP reparieren …")) {
+                        store.nextIntegrityInspection = item.id
+                        store.integrityReport = nil
+                    }.disabled(exporting || store.busy || store.hasPendingEdits)
                 }
                 if !item.failures.isEmpty {
                     DisclosureGroup(language.text("Beschädigte Dateien (\(String(item.failures.count)))")) {

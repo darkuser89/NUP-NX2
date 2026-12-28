@@ -15,7 +15,11 @@ Eine `.nup` ist ein Container. Darin können das Basisspiel, mehrere Updates und
 
 **Nur ansehen und prüfen** · Wähle vor dem Öffnen **Container → NUP diagnostizieren / reparieren …** mit **⇧⌘D**. Die Diagnose zeigt eine Vorschau. Schließe sie, wenn du keine Änderung möchtest.
 
-**Beim normalen Öffnen** kann NUP Studio eine abweichende Paket-UUID, eine eindeutig erkennbare Fehlsortierung und durch `main.npdm` belegte Titel-IDs direkt korrigieren. Die Metadatenreparatur hat eine eigene Bestätigung.
+Unter **Einstellungen → NUP-Dateien öffnen** ist **Vor Reparaturen nachfragen** voreingestellt. Prüfe den Vorschlag und bestätige die Reparatur oder schließe die Vorschau. Auch die Wiederherstellung einer unterbrochenen Änderung erfordert eine Bestätigung.
+
+**Nur DLC-Verweise automatisch reparieren** korrigiert beim Öffnen das Inhaltsverzeichnis der Originaldatei. Das gilt für jedes Spiel, wenn eine zweite Tabelle zusätzliche Dateien im Basisspiel aufführt und alle geänderten Einträge eindeutig zu einem vorhandenen DLC gehören. Die App vergleicht dafür die internen Pfade und Dateieinträge beider Tabellen. Für andere Reparaturen fragt sie nach. Ein Bibliotheksscan ändert die Datei nicht.
+
+**Nur lesen** sperrt die Bearbeitung beim nächsten Öffnen. Eine lesbare NUP kannst du weiterhin prüfen und entpacken. Separate Bibliotheksaktionen bleiben verfügbar. **Automatisch reparieren** erlaubt beim Öffnen die Wiederherstellung sowie eindeutige Korrekturen an Aufbau, Paket-UUID, Sortierung und durch `main.npdm` belegten Titel-IDs im Original. Metadatenänderungen bestätigst du gesondert.
 
 **Übernehmen** speichert deinen Entwurf im Original. **Speichern unter …** erstellt eine neue NUP. Bei einer Stapelkonvertierung kannst du das endgültige Löschen der Originale gesondert aktivieren.
 
@@ -28,6 +32,8 @@ Gib links einen Begriff wie **Nicht prüfbar**, **NAS** oder **LZ4B** ein. Die S
 ### Offline arbeiten und Änderungen erkennen
 
 Bei aktivem Bibliothekscache bleiben die zuletzt erfassten Dateinamen, Informationen und kleinen Cover auch nach dem Trennen eines Laufwerks sichtbar. **Offline** kennzeichnet den gespeicherten Stand. Mit **Filter → Nur verfügbare Dateien** begrenzt du deine Auswahl auf erreichbare NUPs. Nach dem Wiederverbinden kannst du den Ordner bei Bedarf manuell neu einlesen.
+
+Beim Start erscheinen gespeicherte Einträge zuerst als offline. Die Ordner werden unabhängig voneinander abgeglichen. Im Ordnermenü siehst du den letzten erfolgreichen Abgleich. **Nur manuell** überspringt automatische Abgleiche auch nach dem Aufwachen und gilt für verschachtelte Bibliotheken gemeinsam. Mit **Jetzt aktualisieren** liest du den Ordner bei Bedarf ein. Die Statistik aktualisiert sich, während Metadaten eintreffen.
 
 Unter **Einstellungen → Bibliothek und Netzwerk** wählst du für Netzlaufwerke ein Intervall zwischen 2 und 60 Minuten. Voreingestellt sind 10 Minuten. Nach langsamen oder fehlgeschlagenen Abgleichen verlängert sich die Pause auf bis zu zwei Stunden. Du kannst jederzeit manuell aktualisieren. Die automatische Überwachung lässt sich abschalten. Beim Start lädt die App weiterhin die gespeicherte Bibliothek. Laufende Aufträge haben Vorrang.
 
@@ -63,11 +69,29 @@ Wähle **Gleiche Inhalte → Inhalte vergleichen**. Die App vergleicht Paketarte
 
 Unter **Aktionen → Umbenennung rückgängig machen** findest du die letzten zehn Umbenennungsvorgänge für Dateien und Ordner. Wähle einen Vorgang, prüfe die ursprünglichen Namen und bestätige **Rückgängig**. Die App speichert nur Pfade und Dateimerkmale. Sie überspringt geänderte Dateien und belegte Ziele.
 
+### Bibliotheksübersicht und Abgleich
+
+Klicke links neben Liste und Coveransicht auf **Bibliotheksübersicht**. Die Übersicht zählt Spiele einmal pro Titel-ID und zeigt die Größe aller NUPs. Die Ersparnis bezieht sich auf die NUPs mit bekannter entpackter Größe. Klicke auf einen Zustand, **Mehrfache Titel-IDs** oder einen Ordner, um die zugehörigen Dateien zu sehen. Das ersetzt die bisherige Suche, Filter und Auswahl. **Reparatur möglich** verlangt eine abgeschlossene Prüfung mit Korrekturvorschlag und ohne Dateifehler für den geladenen Dateistand.
+
+Füge über das Ordnersymbol zwei getrennte Bibliotheksordner hinzu. Öffne **Bibliotheken abgleichen …** in der Übersicht oder unter **Aktionen**. Wähle Quelle und Ziel. Der Doppelpfeil vertauscht die Richtung. Die Vorschau nutzt den geladenen Stand. Klappe eine Zeile für Pfade und Paketangaben auf. Auch unterschiedliche DLC-IDs oder DLC-Versionen bei gleicher Anzahl werden erkannt. Gleiche Paketstände sind kein Nachweis identischer Dateiinhalte.
+
+Wähle fehlende Titel einzeln oder gemeinsam aus. **Auswahl kopieren …** zeigt den Platzbedarf und den Zielordner vor der Bestätigung. Die Kopien liegen direkt im Zielordner mit ihrem bisherigen Dateinamen. Mehrdeutige Titel, Namenskonflikte und vorhandene Versionen werden ausgelassen. Bei Offline-Ordnern oder unvollständigem Zielbestand ist das Kopieren gesperrt. Lies die Ordner bei Änderungen mit **⌘R** erneut ein.
+
+Vor dem Schreiben prüft NUP Studio den Zielbestand und den verfügbaren Platz, falls das Laufwerk ihn meldet. Es vergleicht die SHA-256-Prüfsummen der Quelle und der zurückgelesenen Kopie und prüft die entpackten Inhalte, bevor es die Kopie freigibt. Die vollständige Prüfung kann bei großen NUPs auf dem NAS länger dauern. Ein Abbruch lässt abgeschlossene Kopien stehen. Originale und vorhandene Zieldateien bleiben unverändert.
+
+**Zuletzt hinzugefügt** im Sortiermenü und die Spalte **Hinzugefügt** zeigen, wann der lokale Bibliothekscache einen Pfad erstmals erfasst hat. Alte Einträge ohne Datum stehen am Ende. Umbenennen oder erneutes Hinzufügen nach dem Entfernen kann ein neues Datum ergeben. Das Leeren des Caches entfernt auch diese Angaben.
+
 ### Ein Spiel finden
 
 Zuerst erscheinen Dateinamen und Größen. Titel, Cover und Kompression folgen im Hintergrund. Ein Strich kann bedeuten, dass die Angaben noch geladen werden. Warte bei einem Netzlaufwerk kurz, bevor du filterst.
 
-**⌘F** setzt den Cursor ins Suchfeld. Suche nach einem Spielnamen, Dateinamen oder Teil des Pfads. Wechsle zwischen Liste und Coveransicht. Mit **⌘R** liest du nach Änderungen im Finder den Ordner neu ein.
+Mit **⌘F** suchst du nach Spielname, Dateiname, relativem Pfad, Publisher, Version oder Titel-ID. Mehrere Wörter müssen gemeinsam passen. Zum Beispiel findet `Rennen 1.10` auch einen Titel mit „Rennen“ im Namen und „1.10“ im Versionsfeld. Für die Haupt-ID reichen vier zusammenhängende Hexadezimalstellen. Eine vollständige ID findet auch Updates und DLCs in den geladenen Paketinformationen.
+
+Über das **Pfeilsymbol neben dem Filter** sortierst du Liste und Cover nach Pfad, Spielname, Größe, Änderungsdatum, Version, DLC-Anzahl oder Publisher. Wähle die Richtung im selben Menü. Unter **Spalten** kannst du in der Liste weitere Angaben einblenden. **Spalten zurücksetzen** stellt die Ausgangsansicht wieder her.
+
+**Filter → Zustand** zeigt zum Beispiel Spiele ohne Cover, NUPs mit Dateifehlern oder Offline-Einträge. Das Diagrammsymbol öffnet die Statistik. Klicke unter **Zustand der Bibliothek** auf eine belegte Zeile, um genau diese Dateien zu sehen. Die Aktion ersetzt die bisherige Suche, Filter und Auswahl. Für eine Teilauswahl siehst du nur die Zahlen.
+
+Der Prüfstatus stammt aus dem lokalen Verlauf. **Vollständig geprüft** gilt für einen zum geladenen Dateistand passenden erfolgreichen Prüfeintrag. Bei neuen oder geänderten Dateien kann **Prüfung ausstehend** erscheinen. **Mit Dateifehlern** setzt eine abgeschlossene Prüfung mit Dateifehlern voraus. Fehlende Metadaten und nicht erreichbare Laufwerke werden getrennt angezeigt. Mit **⌘R** aktualisierst du die Bibliothek nach Änderungen im Finder.
 
 **Filter** lässt sich mit der Suche kombinieren. RAW zeigt vollständig unkomprimierte NUPs. Zstandard und LZ4B zeigen auch gemischte NUPs mit dem jeweiligen Verfahren.
 
@@ -130,7 +154,8 @@ Mit einem Doppelklick öffnest du ein einzelnes Spiel. Über **Zur Bibliothek** 
 1. Wähle die NUPs in der **Bibliothek** und klicke auf **Metadaten prüfen**. Die Prüfung selbst schreibt nichts.
 2. Blende bei Bedarf mit **Einträge ohne Änderungen ausblenden** die grünen Zeilen aus. Der Filter ändert nur die Anzeige.
 3. Prüfe die Vorschläge. Bei 0 reparierbaren Dateien erscheint keine Schaltfläche für die Reparatur. Schließe einen offenen Entwurf zuerst mit **Übernehmen** oder **Verwerfen** ab und prüfe erneut.
-4. **Alle reparieren** schreibt die angezeigten, belegten Korrekturen direkt in die reparierbaren Originale. Die Zahl in Klammern zählt NUPs. Die Spieldaten bleiben an ihrem Platz. Bei Abbruch bleiben bereits abgeschlossene Reparaturen bestehen.
+4. Wähle die NUPs und die gewünschten Felder. **Nur Fehlendes ergänzen** behält vorhandene Texte und eigene Cover bei. **Ergänzen** schreibt die Vorschläge direkt in die ausgewählten Originale.
+5. **Vollständig reparieren** kann auch Feldzuordnungen berichtigen und eigene Cover ersetzen. Prüfe die Vorschau und bestätige die Änderung. Die Zahl in Klammern zählt NUPs. Bei Abbruch bleiben abgeschlossene Änderungen erhalten.
 
 ## Titel, Sprachen und Cover <!-- metadata -->
 
@@ -204,11 +229,19 @@ Bei früherem Erfolg prüft die App zunächst Dateikennung, Größe, Zeitstempel
 
 **Metadaten prüfen** in der Bibliothek vergleicht Angaben wie Titel und Cover. Auch bei 0 Dateifehlern kann eine Metadatenkorrektur sinnvoll sein.
 
+### Beschädigte Dateien aus einer zweiten NUP wiederherstellen
+
+1. Öffne die beschädigte NUP und wähle **Vollständig prüfen (⇧⌘R)**. Im Bibliotheksbericht führt **Erneut prüfen und mit zweiter NUP reparieren …** zur gleichen Prüfung.
+2. Klicke bei Dateifehlern auf **Zweite NUP wählen …** und wähle eine intakte Kopie. Die Tabelle zeigt pro Datei, ob Titel-ID, Paketart, interne Version, Pfad, Größe und SHA-256 passen. NUP Studio liest die Ersatzdaten zur Kontrolle. Die Kompression darf abweichen.
+3. Sobald alle beschädigten Dateien passenden Ersatz haben, wähle **Reparierte Kopie sichern …**. Nimm einen freien Namen und plane Platz für die ganze NUP ein. Beide Eingaben bleiben unverändert. Die neue NUP behält Metadaten und Cover des Originals. NUP Studio prüft alle Dateien der Kopie vor dem Abschluss.
+
+Die Reparatur braucht ein lesbares, geprüftes Inhaltsverzeichnis mit den ursprünglichen Prüfsummen. Fehlen diese Angaben, lässt sich der richtige Inhalt nicht sicher bestimmen.
+
 ### Einen Befund bearbeiten
 
 1. Öffne **Container → NUP diagnostizieren / reparieren …** mit **⇧⌘D** und wähle die NUP. Das geht auch, wenn sie sich normal nicht öffnen lässt.
 2. Vergleiche Paket, Pfad und Vorschlag. `exefs/main.npdm` kann die Programm-ID belegen. `meta/*.cnmt` kann Paketart und interne Version belegen. Der Dateiname allein reicht dafür nicht.
-3. Beende offene Entwürfe und prüfe erneut. **Auswahl reparieren** schreibt die bestätigten Korrekturen ins Original. Für einzelne Befunde gibt es **UUID reparieren** oder **Containeraufbau reparieren**. Die Reparatur stellt fehlende oder beschädigte Spielinhalte nicht wieder her.
+3. Beende offene Entwürfe und prüfe erneut. **Auswahl reparieren** schreibt die bestätigten Korrekturen ins Original. Für einzelne Befunde gibt es **UUID reparieren** oder **Containeraufbau reparieren**. Für beschädigte Dateiinhalte gibt es die separate Reparatur mit einer zweiten NUP.
 4. Kontrolliere danach mit **⇧⌘R** die Dateien. **Prüfergebnis** zeigt den letzten Bericht. Mit **In Dateiliste auswählen** findest du betroffene Pfade, ohne Dateien zu löschen.
 
 ### Was ist mit UUID und RomFS?
@@ -220,6 +253,12 @@ Bei **Unbenutzte Kindknotenplätze** kann **/romfs wieder verbinden** vorhandene
 ## Eine NUP entpacken <!-- extract -->
 
 **Gesamte NUP entpacken … (⇧⌘E)** schreibt alle Pakete in einen neuen Dump-Ordner. Wähle ein Ziel mit ausreichend Platz für die entpackten Daten. Die App prüft die Dateien beim Entpacken per SHA-256.
+
+Vor dem Entpacken, beim Speichern einer Kopie und beim Export prüft NUP Studio das Ziel und den verfügbaren Platz, sofern das Laufwerk ihn meldet. Auf SMB kann die App den Zielnamen kurz reservieren. Ändere ihn währenddessen auch auf anderen Geräten nicht.
+
+### Auswahl entpacken
+
+Markiere Dateien oder Ordner im aktiven Paket. Mit **Auswahl entpacken …** in der Werkzeugleiste, im Kontextmenü oder unter **…** speicherst du sie mit ihren ursprünglichen Pfaden in einem neuen Ordner. Ein ausgewählter Ordner enthält auch bei aktiver Suche alle Unterordner und Dateien. Überlappende Auswahlen werden nur einmal geschrieben. Die App verwendet den gespeicherten Stand. Neu vorgemerkte Dateien müssen zuerst übernommen werden.
 
 ### Warum ist der Ordner so klein?
 
@@ -331,6 +370,22 @@ Mit **Pause** hältst du das Packen oder Konvertieren am nächsten geeigneten Pu
 
 **Verwerfen** bei der Warteschlange entfernt die gespeicherte Aufgabenliste. Abgeschlossene Ausgaben bleiben bestehen.
 
+### Aufträge und Verlauf
+
+Über das Kalendersymbol im Konvertierungsfenster kannst du direkt eine Startzeit wählen. Öffne das Listensymbol unten rechts. Mit **Für später speichern** im Konvertierungsfenster bereitest du eine Warteschlange vor. Verschiebe Einträge mit den Pfeilen. **Überspringen** entfernt einen Auftrag und lässt die Quelldatei unangetastet. **Für später pausieren** stellt ihn zurück. Ein laufender Auftrag hält am nächsten sicheren Punkt an und beginnt später gegebenenfalls von vorn. Eine bereits geschriebene Ausgabe bleibt zur Prüfung vorgemerkt. Aktiviere pausierte Aufträge mit dem Wiedergabesymbol.
+
+**Start planen** gilt einmalig für die aktiven Einträge. Der Mac muss wach und das Hauptfenster geöffnet sein. Bei offenen Änderungen oder einem anderen Auftrag wartet der Start. Ist die Zeit bereits verstrichen, beginnt die Arbeit bei der nächsten Gelegenheit. **Jetzt starten**, **Nur Fehler wiederholen** und der Zeitplan behalten alle Originale. Ein manueller Start hebt den Termin auf.
+
+Der **Auftragsverlauf** zeigt Startzeit, Dauer und bei Datenübertragungen den mittleren Durchsatz einschließlich Wartezeit und Prüfdurchläufen. Nach erfolglosen Verbindungsversuchen werden betroffene Aufträge für später gespeichert. Unabhängige Aufgaben laufen weiter.
+
+### Frühere Metadaten wiederherstellen
+
+Öffne **Änderungsverlauf** im Kontextmenü eines Spiels oder im Container. Der Verlauf gilt für diesen Dateipfad ab Version 1.6.2. Er zeigt Bearbeitungen, Reparaturen und erfolgreiche Vollprüfungen. Über **Vorheriges Cover** siehst du eine Vorschau des früheren Bildes, sofern verfügbar.
+
+Mit **Rückgängig machen …** stellst du die zuletzt gesicherten Metadaten aller betroffenen Pakete einschließlich Cover wieder her. Prüfe vor der Bestätigung den Pfad. Die App kontrolliert beim Schreiben erneut die Datei und lehnt veraltete Stände ab. Speichere offene Entwürfe vorher. Änderungen an Spieldaten und Strukturreparaturen lassen sich hier nicht rückgängig machen.
+
+Die App speichert lokal bis zu 1.000 Ereignisse beider Verläufe mit Dateipfaden. Für frühere Metadaten sind bis zu 32 MiB pro Änderung und insgesamt 128 MiB vorgesehen. Ältere Sicherungen werden automatisch entfernt. **Verlauf löschen …** entfernt beide Verläufe einschließlich dieser Sicherungen. NUPs und offene Aufträge bleiben erhalten.
+
 ### Verbindung zum NAS verloren
 
 Bei erkannten Verbindungsfehlern wartet die App vor bis zu fünf neuen Versuchen. Binde die Freigabe im Finder unter demselben Pfad wieder ein. Die App speichert keine NAS-Zugangsdaten.
@@ -338,6 +393,8 @@ Bei erkannten Verbindungsfehlern wartet die App vor bis zu fünf neuen Versuchen
 Auf SMB-Laufwerken kann die Ausgabedatei schon während des Schreibens sichtbar sein. Warte auf das Ergebnis der Prüfung, bevor du die Datei öffnest oder verschiebst.
 
 Bei einem regulären Abbruch räumt die App eigene unfertige Ausgaben auf. Nach einem Absturz prüft sie beim nächsten Start, beim Einbinden eines Laufwerks und nach dem Aufwachen vorgemerkte Pfade. Sie entfernt nur eindeutig zuordenbare, unvollständige Ausgaben. Lass die Dateien bis dahin am ursprünglichen Ort.
+
+**Bereinigung ausstehend …** weist auf vorgemerkte Ausgaben hin. Verbinde das Laufwerk und klicke auf den Hinweis, um die Prüfung erneut zu starten. Dieser bestätigte Versuch schließt manuelle Ordner ein.
 
 ## Fehler beheben <!-- troubleshooting -->
 
@@ -396,5 +453,3 @@ Unter **Updates** kannst du manuell nach neuen Versionen suchen oder die automat
 **⌘?** öffnet diese Hilfe. Du erreichst sie auch über **Hilfe → NUP Studio-Hilfe**. Das Fragezeichen in der Metadatenprüfung öffnet direkt die Erklärung der Ergebnisse.
 
 **⌘,** öffnet die Einstellungen. Unter **Darstellung** kannst du **Größere Bedienelemente** einschalten. Unter **Sprache der App** wählst du die Systemsprache, Deutsch, Englisch oder Rumänisch. Die Hilfe folgt der App-Sprache und funktioniert offline.
-
-Ab macOS 26 schaltest du **Liquid Glass** unter **Darstellung** für das Hauptfenster, die Seitenleiste, Pop-ups und Dialoge gemeinsam ein oder aus. Die Änderung ist sofort sichtbar. Mit **Vorschau** kannst du ein Beispiel öffnen. In der Bibliothek können die Farben eines bereits geladenen Covers durchscheinen. Dafür liest NUP Studio keine zusätzlichen Dateien. Bei reduzierter Transparenz oder erhöhtem Kontrast bleibt die Standarddarstellung aktiv.

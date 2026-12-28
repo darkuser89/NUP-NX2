@@ -6,12 +6,26 @@ import SQLite3
 /// failed reads and writes never prevent opening the original.
 final class LibraryDiskCache {
     static let disabledKey = "libraryCacheDisabled"
+    private static let standardURL = URL.cachesDirectory.appending(path: "de.local.nupstudio/Library-v1.sqlite")
+
+    /// Pass only configuration between actors. UserDefaults is thread-safe;
+    /// each worker owns its own SQLite connection. Isolated settings suites
+    /// must explicitly supply their database to avoid touching the user's.
+    struct Location: @unchecked Sendable {
+        let defaults: UserDefaults
+        let url: URL?
+        var shared: Bool { url == nil && defaults === UserDefaults.standard }
+
+        func connect() -> LibraryDiskCache {
+            LibraryDiskCache(url: url ?? (shared ? LibraryDiskCache.standardURL : nil), defaults: defaults)
+        }
+    }
     private static let limit = 256 * 1024
-    private let url: URL
+    private let url: URL?
     private var db: OpaquePointer?
     private let defaults: UserDefaults
 
-    init(url: URL = URL.cachesDirectory.appending(path: "de.local.nupstudio/Library-v1.sqlite"),
+    init(url: URL? = LibraryDiskCache.standardURL,
          defaults: UserDefaults = .standard) {
         self.url = url
         self.defaults = defaults
@@ -37,7 +51,7 @@ final class LibraryDiskCache {
     }
 
     private func open() -> OpaquePointer? {
-        guard !defaults.bool(forKey: Self.disabledKey) else { return nil }
+        guard let url, !defaults.bool(forKey: Self.disabledKey) else { return nil }
         if let db { return db }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
@@ -52,6 +66,7 @@ final class LibraryDiskCache {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
         let result = sqlite3_open_v2(path, &connection, flags, nil)
         guard result == SQLITE_OK, let connection else { sqlite3_close(connection); return nil }
+        sqlite3_busy_timeout(connection, 250)
         let sql = """
         PRAGMA page_size=4096;
         PRAGMA max_page_count=16384;
@@ -59,20 +74,25 @@ final class LibraryDiskCache {
         PRAGMA trusted_schema=OFF;
         CREATE TABLE IF NOT EXISTS items(path TEXT UNIQUE NOT NULL, payload BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS inventory(
-            root TEXT NOT NULL, name TEXT NOT NULL, bytes INTEGER, modified REAL,
+            root TEXT NOT NULL, name TEXT NOT NULL, bytes INTEGER, modified REAL, added REAL,
             PRIMARY KEY(root,name)) WITHOUT ROWID;
         """
         guard sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK else {
             sqlite3_close(connection)
             return nil
         }
-        sqlite3_busy_timeout(connection, 250)
+        // Existing paths have no reliable first-seen date. Leave them NULL.
+        if sqlite3_table_column_metadata(connection, nil, "inventory", "added", nil, nil, nil, nil, nil) != SQLITE_OK {
+            sqlite3_exec(connection, "ALTER TABLE inventory ADD COLUMN added REAL", nil, nil, nil)
+        }
         sqlite3_limit(connection, SQLITE_LIMIT_LENGTH, Int32(Self.limit * 2))
         db = connection
         return connection
     }
 
-    func lookup(_ file: URL, offline: Bool = false) -> LibraryMetadataResult? {
+    /// Copy the row and release SQLite's read lock before checking the file.
+    /// A blocked SMB stat must not stall another library's local cache writes.
+    private func payload(_ file: URL) -> Data? {
         guard let db = open() else { return nil }
         var query: OpaquePointer?
         defer { sqlite3_finalize(query) }
@@ -80,8 +100,13 @@ final class LibraryDiskCache {
               sqlite3_bind_text(query, 1, file.path, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK,
               sqlite3_step(query) == SQLITE_ROW else { return nil }
         let size = Int(sqlite3_column_bytes(query, 0))
-        guard (1...Self.limit).contains(size), let bytes = sqlite3_column_blob(query, 0),
-              let record = try? PropertyListDecoder().decode(Record.self, from: Data(bytes: bytes, count: size)),
+        guard (1...Self.limit).contains(size), let bytes = sqlite3_column_blob(query, 0) else { return nil }
+        return Data(bytes: bytes, count: size)
+    }
+
+    func lookup(_ file: URL, offline: Bool = false) -> LibraryMetadataResult? {
+        guard let bytes = payload(file),
+              let record = try? PropertyListDecoder().decode(Record.self, from: bytes),
               record.header.count == 128, record.compression.validForLibrary, (0...4_194_304).contains(record.dlcs),
               offline || (try? FileRevision(at: file)) == record.revision else { return nil }
         if let image = record.thumbnail {
@@ -169,9 +194,39 @@ final class LibraryDiskCache {
         return entries
     }
 
-    func remember(_ snapshot: LibrarySnapshot) {
+    /// Load dates only for a visible column or an active sort. No stat calls,
+    /// including for saved paths on disconnected volumes.
+    func firstSeen(in snapshot: LibrarySnapshot) -> [URL: Date] {
+        guard let db = open() else { return [:] }
+        let sql = "SELECT name,added FROM inventory WHERE root=? AND added IS NOT NULL"
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [:] }
+        let paths = Set(snapshot.entries.map(\.url))
+        var result = [URL: Date]()
+        for root in snapshot.folders {
+            sqlite3_reset(statement)
+            guard sqlite3_bind_text(statement, 1, root.path, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK
+            else { continue }
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if Task.isCancelled { return [:] }
+                guard let raw = sqlite3_column_text(statement, 0) else { continue }
+                let seconds = sqlite3_column_double(statement, 1)
+                guard seconds.isFinite, (0...253402300799).contains(seconds) else { continue }
+                let url = root.appendingPathComponent(String(cString: raw), isDirectory: false)
+                guard paths.contains(url) else { continue }
+                let date = Date(timeIntervalSince1970: seconds)
+                result[url] = min(result[url] ?? date, date)
+            }
+        }
+        return result
+    }
+
+    func remember(_ snapshot: LibrarySnapshot, now: Date = Date()) {
         guard let db = open() else { return }
         let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        let create = "CREATE TEMP TABLE IF NOT EXISTS scanned(name TEXT PRIMARY KEY, bytes INTEGER, modified REAL) WITHOUT ROWID"
+        guard sqlite3_exec(db, create, nil, nil, nil) == SQLITE_OK else { return }
         for root in snapshot.folders where !snapshot.offlineFolders.contains(root) {
             let complete = !snapshot.warnings.contains(where: { $0.hasPrefix(root.path + " · ") })
             var statement: OpaquePointer?
@@ -181,32 +236,48 @@ final class LibraryDiskCache {
                 sqlite3_finalize(statement)
                 if !committed { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
             }
-            if complete {
-                guard sqlite3_prepare_v2(db, "DELETE FROM inventory WHERE root=?", -1, &statement, nil) == SQLITE_OK,
-                      sqlite3_bind_text(statement, 1, root.path, -1, copy) == SQLITE_OK,
-                      sqlite3_step(statement) == SQLITE_DONE else { return }
-                sqlite3_finalize(statement)
-                statement = nil
-            }
-            let sql = "INSERT OR REPLACE INTO inventory(root,name,bytes,modified) VALUES(?,?,?,?)"
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
+            let sql = "INSERT INTO scanned(name,bytes,modified) VALUES(?,?,?)"
+            guard sqlite3_exec(db, "DELETE FROM scanned", nil, nil, nil) == SQLITE_OK,
+                  sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return }
             let depth = root.pathComponents.count
             for entry in snapshot.entries where !entry.isOffline && LibrarySnapshot.contains(entry.url, in: root) {
                 let name = entry.url.pathComponents.dropFirst(depth).joined(separator: "/")
                 sqlite3_reset(statement)
                 sqlite3_clear_bindings(statement)
-                guard sqlite3_bind_text(statement, 1, root.path, -1, copy) == SQLITE_OK,
-                      sqlite3_bind_text(statement, 2, name, -1, copy) == SQLITE_OK else { return }
-                if let size = entry.size { sqlite3_bind_int64(statement, 3, size) }
-                if let date = entry.modified { sqlite3_bind_double(statement, 4, date.timeIntervalSince1970) }
+                guard sqlite3_bind_text(statement, 1, name, -1, copy) == SQLITE_OK else { return }
+                if let size = entry.size { sqlite3_bind_int64(statement, 2, size) }
+                if let date = entry.modified { sqlite3_bind_double(statement, 3, date.timeIntervalSince1970) }
                 guard sqlite3_step(statement) == SQLITE_DONE else { return }
             }
+            sqlite3_finalize(statement)
+            statement = nil
+            // Preserve dates and avoid rewriting all unchanged persistent rows.
+            if complete {
+                let prune = "DELETE FROM inventory WHERE root=? AND name NOT IN (SELECT name FROM scanned)"
+                guard sqlite3_prepare_v2(db, prune, -1, &statement, nil) == SQLITE_OK,
+                      sqlite3_bind_text(statement, 1, root.path, -1, copy) == SQLITE_OK,
+                      sqlite3_step(statement) == SQLITE_DONE else { return }
+                sqlite3_finalize(statement)
+                statement = nil
+            }
+            let merge = """
+            INSERT INTO inventory(root,name,bytes,modified,added)
+            SELECT ?,name,bytes,modified,? FROM scanned WHERE true
+            ON CONFLICT(root,name) DO UPDATE SET bytes=excluded.bytes, modified=excluded.modified
+            WHERE inventory.bytes IS NOT excluded.bytes OR inventory.modified IS NOT excluded.modified
+            """
+            guard sqlite3_prepare_v2(db, merge, -1, &statement, nil) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 1, root.path, -1, copy) == SQLITE_OK,
+                  sqlite3_bind_double(statement, 2, now.timeIntervalSince1970) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_DONE,
+                  sqlite3_exec(db, "DELETE FROM scanned", nil, nil, nil) == SQLITE_OK else { return }
             committed = sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK
             if !committed { return }
         }
     }
 
     func clear() throws {
+        guard let url else { return }
         sqlite3_close(db)
         db = nil
         for suffix in ["", "-journal", "-wal", "-shm"] {

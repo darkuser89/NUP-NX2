@@ -1,6 +1,69 @@
 import Foundation
 
 enum LibraryScanner {
+    /// Build a read-only catalog without resolving, stat'ing or enumerating a
+    /// saved path. In particular, keep the original spelling of a missing mount.
+    static func cached(_ roots: [URL], cache: LibraryDiskCache) -> LibrarySnapshot? {
+        guard let first = roots.first else { return nil }
+        var seen = Set<URL>()
+        let entries = roots.flatMap { cache.inventory($0) }.filter { seen.insert($0.url).inserted }
+        return LibrarySnapshot(folder: first, entries: entries.sorted(by: inOrder), warnings: [],
+                               additionalFolders: Array(roots.dropFirst()), offlineFolders: Set(roots))
+    }
+
+    private static func inOrder(_ a: LibraryEntry, _ b: LibraryEntry) -> Bool {
+        let order = a.relativePath.localizedStandardCompare(b.relativePath)
+        return order == .orderedSame ? a.url.path < b.url.path : order == .orderedAscending
+    }
+
+    /// An SMB filesystem call can stay blocked after cancellation. Don't occupy
+    /// Swift's cooperative executor or wait for the slowest volume to publish.
+    static func readRoot(_ root: URL, context: JobContext) async -> LibrarySnapshot? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let result = try? scanFolders([root], allowOffline: true, context: context)
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
+    /// Merge one independently completed root into the *current* catalog.
+    /// Nested roots own their own rows. A disconnected root keeps its last
+    /// known contents, without granting access to the underlying files.
+    static func merging(_ part: LibrarySnapshot, into previous: LibrarySnapshot) -> LibrarySnapshot {
+        let root = part.folder
+        let nested = previous.folders.filter { LibrarySnapshot.contains($0, in: root) }
+        func belongs(_ entry: LibraryEntry) -> Bool {
+            LibrarySnapshot.contains(entry.url, in: root) &&
+                !nested.contains { LibrarySnapshot.contains(entry.url, in: $0) }
+        }
+        var entries = previous.entries.filter { !belongs($0) }
+        if part.offlineFolders.contains(root) {
+            for var entry in previous.entries where belongs(entry) {
+                entry.isOffline = true
+                entries.append(entry)
+            }
+        } else {
+            entries.append(contentsOf: part.entries.filter(belongs))
+        }
+        let warnings = previous.warnings.filter { !$0.hasPrefix(root.path + " · ") } + part.warnings
+        return LibrarySnapshot(folder: previous.folder, entries: entries.sorted(by: inOrder), warnings: warnings,
+                               additionalFolders: previous.additionalFolders,
+                               offlineFolders: previous.offlineFolders.subtracting([root]).union(part.offlineFolders),
+                               networkFolders: previous.networkFolders.subtracting([root]).union(part.networkFolders))
+    }
+
+    static func appending(_ additions: LibrarySnapshot, to previous: LibrarySnapshot) -> LibrarySnapshot {
+        let added = additions.folders.filter { !previous.folders.contains($0) }
+        let seen = Set(previous.entries.map(\.url))
+        let incoming = additions.entries.filter { !seen.contains($0.url) }
+        return LibrarySnapshot(folder: previous.folder, entries: (previous.entries + incoming).sorted(by: inOrder),
+            warnings: previous.warnings + additions.warnings,
+            additionalFolders: previous.additionalFolders + added,
+            offlineFolders: previous.offlineFolders.union(additions.offlineFolders.intersection(added)),
+            networkFolders: previous.networkFolders.union(additions.networkFolders.intersection(added)))
+    }
+
     // Use the resolved root spelling even for a deleted/missing last
     // component. The last component must never resolve a symlink.
     static func fileURL(_ url: URL) -> URL {
@@ -60,10 +123,7 @@ enum LibraryScanner {
         if !allowOffline, successes == 0, entries.isEmpty, let firstError { throw firstError }
         guard let first = roots.first else { throw NUPError(L10n.text("Bitte einen regulären Ordner auswählen.")) }
         if roots.count > 1 || !offline.isEmpty {
-            entries.sort {
-                let order = $0.relativePath.localizedStandardCompare($1.relativePath)
-                return order == .orderedSame ? $0.url.path < $1.url.path : order == .orderedAscending
-            }
+            entries.sort(by: inOrder)
         }
         return LibrarySnapshot(folder: first, entries: entries, warnings: warnings, additionalFolders: Array(roots.dropFirst()),
                                offlineFolders: offline, networkFolders: network)
@@ -89,10 +149,7 @@ enum LibraryScanner {
         }
         entries.append(contentsOf: part.entries)
         try context.check()
-        entries.sort {
-            let order = $0.relativePath.localizedStandardCompare($1.relativePath)
-            return order == .orderedSame ? $0.url.path < $1.url.path : order == .orderedAscending
-        }
+        entries.sort(by: inOrder)
         let warnings = previous.warnings.filter { warning in
             !targets.contains { warning.hasPrefix($0.path + " · ") }
         } + part.warnings

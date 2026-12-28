@@ -164,7 +164,18 @@ extension NUPArchive {
     }
 
     func applyEdits(_ request: ArchiveEditRequest, context: JobContext = JobContext(),
+                    recordHistory: Bool = true,
                     validateLocked: ((FileRevision) throws -> Void)? = nil) throws -> NUPArchive {
+        let updated = try commitEdits(request, context: context, validateLocked: validateLocked)
+        if recordHistory && updated.snapshotID != snapshotID {
+            let files = request.files.contains { !$0.additions.isEmpty || !$0.removing.isEmpty }
+            context.history?.edited(self, updated, files: files)
+        }
+        return updated
+    }
+
+    private func commitEdits(_ request: ArchiveEditRequest, context: JobContext,
+                             validateLocked: ((FileRevision) throws -> Void)?) throws -> NUPArchive {
         try require(permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nicht zur normalen Bearbeitung verwendet werden."))
         try context.report(0, .localized("Bereite Änderungen vor …"))
         for (url, revision) in request.sourceRevisions { try revision.requireCurrent(at: url) }

@@ -15,7 +15,11 @@ A `.nup` container can hold a base game, updates and downloadable content (DLC).
 
 For a read-only preview, choose **Container → Diagnose or repair a NUP…** with **⇧⌘D** before opening a NUP. Close the preview to leave the file unchanged.
 
-Opening a file normally can automatically correct a mismatched package UUID, a recognized directory ordering problem or title IDs confirmed by `main.npdm`. Metadata repairs require a separate confirmation.
+Under **Settings → Opening NUP files**, **Ask before repairing** is the default. Review the proposal and confirm the repair or close the preview. Recovering an interrupted change also requires confirmation.
+
+**Automatically repair DLC references only** corrects the original file’s table of contents when you open it. This works for any game when a second table lists additional base game files and every changed entry matches one existing DLC unambiguously. The app compares internal paths and file records in both tables. Other repairs require confirmation. Library scans leave the file unchanged.
+
+**Read only** locks editing the next time you open a file. You can still check and extract readable NUPs. Separate library actions remain available. **Repair automatically** allows recovery and unambiguous corrections to the original structure, package UUID, ordering and title IDs confirmed by `main.npdm`. Metadata changes still require separate confirmation.
 
 **Apply Changes** writes your draft to the original. **Save As…** creates a new NUP. Batch conversion has a separate option to permanently delete originals.
 
@@ -26,6 +30,8 @@ Search for **Needs review**, **NAS** or **LZ4B** in the field on the left. The s
 ### Offline access and change detection
 
 With the library cache enabled, the last known filenames, details and small covers remain visible when a drive is disconnected. Offline entries represent a saved snapshot. Use the available files filter to restrict actions to accessible games. You can refresh manually after reconnecting.
+
+At startup cached items appear offline first. Folders refresh independently. The folder menu shows the last successful refresh. **Manual only** skips automatic refreshes even after waking from sleep. Nested libraries share this setting. Choose **Refresh now** to read the folder on demand. Statistics update as metadata arrives.
 
 In **Settings → Library and network**, choose a network drive interval from 2 to 60 minutes. The default is 10 minutes. After slow or failed scans the delay increases up to two hours. You can refresh manually at any time. Disabling monitoring still allows the saved library to load at startup. Running jobs take priority.
 
@@ -61,11 +67,29 @@ Choose **Matching content → Compare Contents**. Package kinds, internal paths,
 
 Use **Actions → Undo rename** to review the last ten file and folder rename batches. Select a batch, check the original names and confirm **Undo**. History stores paths and file attributes only. Changed files and occupied destinations are skipped.
 
+### Library overview and comparison
+
+Choose **Library overview** to the left of the list and cover controls. The overview counts games once per title ID and totals the size of all NUPs. Savings include NUPs with a known unpacked size. Click a status, repeated title IDs or a folder to replace the current search, filters and selection with matching files. **Repair available** requires a completed check of the loaded revision with a proposed correction and no file errors.
+
+Use the folder icon to add two separate library folders. Choose **Compare libraries…** in the overview or under **Actions**. Select the source and destination. The double arrow reverses the direction. The preview uses the loaded catalog. Expand a row to see paths and package details. The comparison detects different DLC IDs and versions even when counts match. Matching package versions do not guarantee identical file contents.
+
+Select missing titles individually or together. **Copy selection…** shows the space required and destination before confirmation. Copies keep their filenames and go directly into the destination folder. Ambiguous matches, name conflicts and existing versions are skipped. Offline folders or incomplete destination data prevent copying. Press **⌘R** to rescan folders after changes.
+
+Before writing, NUP Studio checks the destination inventory and available space when reported. It compares the SHA-256 checksums of the source and the copy read back from the destination, then verifies the unpacked contents before publishing each copy. Verifying large NUPs on a NAS can take time. Cancelling keeps completed copies. Original files and existing destination files are preserved.
+
+**Recently added** in the sort menu and the **Added** column use the date the local library cache first recorded the path. Older entries without dates sort last. Renaming or removing and adding a file can give it a new date. Clearing the cache removes these dates.
+
 ### Find a game
 
 File names and sizes appear first. Titles, artwork and compression load in the background. A dash can mean that the information is still loading. Give network shares time to respond.
 
-Use **⌘F** to search by title, file name or path. Switch between the list and covers. Press **⌘R** to rescan after changes in Finder.
+Use **⌘F** to search by game title, file name, relative path, publisher, version or title ID. All search terms must match. For example, `Racing 1.10` can match “Racing” in the title and “1.10” in the version. Enter at least four consecutive hexadecimal digits of a main ID. A full ID also matches updates and DLC in the loaded package details.
+
+Use the **arrows next to Filter** to sort the list and cover grid by path, title, size, date modified, version, DLC count or publisher. Choose the direction in the same menu. In the list use **Columns** to show additional fields or **Reset columns** to restore the defaults.
+
+Use **Filter → Status** to find games without covers, NUPs with file errors or offline items. Click the chart icon, then click a nonempty row in **Library status** to show its files. This replaces the search, filters and selection. For a subset only the counts are shown.
+
+The status comes from local history. **Fully verified** requires a successful check matching the loaded file revision. **Check pending** can include new or changed files. **File errors** requires a completed check reporting file errors. Missing metadata and unavailable drives appear separately. Press **⌘R** after changes in Finder.
 
 Combine search with **Filter**. RAW includes fully uncompressed NUPs. Zstandard and LZ4B also include mixed containers using the selected codec.
 
@@ -128,7 +152,8 @@ If the summary shows **89/89** checked, 0 repairable, 0 repaired and 31 needing 
 1. Select NUPs in **Library** and click **Check Metadata**. This step leaves the files untouched.
 2. Use **Hide unchanged entries** to focus on findings. It only changes what you see.
 3. Review the proposals. The repair button appears when at least one NUP is repairable. Apply or discard pending edits and repeat the check before repairing.
-4. **Repair All** writes supported changes directly to eligible originals. The count indicates how many NUPs are eligible. Game contents stay in place. Cancelling leaves completed repairs in effect.
+4. Select the NUPs and fields. **Fill in missing fields only** preserves existing text and custom covers. **Fill in** writes the changes to the selected originals.
+5. **Full repair** can also correct field mappings and replace custom covers. Review and confirm the changes. The count refers to NUPs. Cancelling leaves completed changes in place.
 
 ## Titles, languages and covers <!-- metadata -->
 
@@ -200,11 +225,19 @@ Export CSV for a spreadsheet or HTML for a browser. Exports include all complete
 
 **Check Metadata** in the library compares fields such as titles and covers. A file can pass content verification and still need metadata corrections.
 
+### Restore damaged files from a second NUP
+
+1. Open the damaged NUP and choose **Verify All Files (⇧⌘R)**. In the library report, **Verify Again and Repair from a Second NUP…** starts the same check.
+2. If files failed verification, click **Choose Second NUP…** and select an intact copy. The table shows whether the title ID, package type, internal version, path, size and SHA-256 match for each file. NUP Studio reads the replacement data to verify it. Compression may differ.
+3. Once every damaged file has a verified replacement, choose **Save Repaired Copy…**. Use a new filename and allow enough space for the entire NUP. Both inputs stay unchanged. The copy keeps the original metadata and covers. NUP Studio verifies every file in the copy before finishing.
+
+Repair requires a readable, verified contents table with the original checksums. Without these details, the app cannot reliably identify matching data.
+
 ### Investigate a finding
 
 1. Choose **Container → Diagnose or repair a NUP…** with **⇧⌘D**. This also works for NUPs that fail to open normally.
 2. Check the package, path and proposal. `exefs/main.npdm` can confirm the program ID. `meta/*.cnmt` can confirm the package type and internal version. File names alone are insufficient.
-3. Finish pending drafts and check again. **Repair Selection** writes the selected corrections to the original. The repair cannot reconstruct missing or damaged game data.
+3. Finish pending drafts and check again. **Repair Selection** writes the selected corrections to the original. For damaged file contents, use the separate option to repair from a second NUP.
 4. Verify the files with **⇧⌘R**. Open **Verification Report** for the last findings. **Select in File List** locates affected paths without deleting them.
 
 A UUID identifies the container. The title ID identifies the program. A repair can reconnect existing RomFS entries if their location is unambiguous. Genuinely empty folders remain empty. Conflicting evidence blocks unsafe changes.
@@ -212,6 +245,12 @@ A UUID identifies the container. The title ID identifies the program. A repair c
 ## Extract a NUP <!-- extract -->
 
 **Extract entire NUP… (⇧⌘E)** writes all packages to a new dump folder. Choose a destination with enough space for the unpacked contents. The app checks SHA-256 during extraction.
+
+Before extraction, saving a copy or exporting, NUP Studio checks the destination and any available space reported by the drive. On SMB it may briefly reserve the destination name. Leave it unchanged on all devices until the operation finishes.
+
+### Extract selection
+
+Select files or folders in the active package. Use **Extract selection…** in the toolbar, context menu or **…** menu to save them in a new folder with their original paths. Selected folders include all descendants, even with a search active. Overlapping selections are written once. Extraction uses the saved archive. Apply pending file additions before extracting them.
 
 ### Why is the folder so small?
 
@@ -317,11 +356,29 @@ The app checks space before each NUP. The original still takes space until the o
 
 **Discard** in the queue removes the saved task list. Completed outputs stay in place.
 
+### Jobs and history
+
+Use the calendar icon in the conversion dialog to schedule a start directly. Use the list icon at the bottom right. Choose **Save for later** in the conversion dialog to prepare a queue. Move entries with the arrows. **Skip** removes a job and keeps the source. **Pause until a later batch** stops it at a safe point. It may restart from the beginning. A published output stays pending for verification. Use the play icon to enable a paused entry.
+
+**Schedule start** runs the active entries once. Keep the Mac awake with the main window open. Pending edits and other jobs delay the start. If the time has passed, the queue runs when next available. **Start now**, **Retry failed jobs** and scheduled runs keep all originals. A manual start cancels the schedule.
+
+**Job history** shows the start time, duration and average throughput for transfers, including waits and verification. If reconnecting fails, affected jobs remain queued and independent jobs continue.
+
+### Restore earlier metadata
+
+Choose **Change history** from a game’s context menu or in the container. History covers that path starting with version 1.6.2. It lists edits, repairs and successful full checks. **Previous cover** previews the earlier artwork if available.
+
+**Undo…** restores the most recently saved metadata of all affected packages, including artwork. Check the path before confirming. The app rechecks the file before writing and rejects stale versions. Save pending edits first. Game content changes and structural repairs cannot be undone here.
+
+The app keeps up to 1,000 local events with file paths across both histories. Previous metadata uses up to 32 MiB per edit and 128 MiB in total. Old snapshots expire automatically. **Clear history…** removes both histories including snapshots. NUP files and pending jobs are kept.
+
 ### Lost NAS connection
 
 For recognized connection errors the app waits and retries up to five times. Reconnect the share in Finder at the same path. The app stores no NAS credentials.
 
 On SMB an output can be visible while it is being written. Wait for verification before opening or moving it. Normal cancellation cleans up unfinished output. After a crash the app checks recorded paths on launch, mount and wake. It only removes incomplete outputs it can positively identify as its own.
+
+**Cleanup pending …** means there are outputs awaiting review. Reconnect the drive and click the message to retry. Confirming the retry includes manual folders.
 
 ## Troubleshooting <!-- troubleshooting -->
 
@@ -374,5 +431,3 @@ Under **Updates**, check manually or enable automatic checks. The app queries Gi
 **⌘?** or **Help → NUP Studio Help** opens this guide. The question mark in the metadata check opens the results explanation.
 
 **⌘,** opens Settings. Enable **Larger controls** or choose **App Language**. The offline guide follows the app language and is available in English, German and Romanian.
-
-On macOS 26 or later, the **Liquid Glass** switch under **View** controls the main window, sidebar, popovers and dialogs together. Changes take effect immediately. Choose **Preview** to see a sample popover. The library can show colors from an already loaded cover without reading additional files. Reducing transparency or increasing contrast keeps the standard appearance active.

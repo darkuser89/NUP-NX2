@@ -288,6 +288,180 @@ extension NUPCoreTests {
 }
 
 extension NUPCoreTests {
+
+    // Before the merge, base/romfs/a and dlc/romfs/a have different payloads.
+    // Afterwards both "a" and the new "sub/z" share the DLC's file records.
+    private func overlayFixture(title: UInt64 = 0x0200_1234_0000_1000) throws -> URL {
+        let payloads = ["original", "patched", "extra"].map { Data($0.utf8) }
+        func table(merged: Bool, blob: UInt64) -> Data {
+            let names = Data("romfsasubz".utf8)
+            let dirs: [(Int, Int, [Int])] = merged
+                ? [(0, 0, [1]), (0, 5, [6, 2]), (6, 3, [7]), (0, 0, [4]), (0, 5, [8, 5]), (6, 3, [9])]
+                : [(0, 0, [1]), (0, 5, [5]), (0, 0, [3]), (0, 5, [6, 4]), (6, 3, [7])]
+            let files = merged ? [1, 2, 1, 2] : [0, 1, 2]
+            var toc = Data(count: 48 + 64 * 2)
+            toc.put(Data([84, 79, 67, 1]), at: 0)
+            toc.put(2, at: 4, width: 4)
+            toc.put(UInt64(dirs.count), at: 8, width: 8)
+            toc.put(UInt64(files.count), at: 16, width: 8)
+            for index in 0...1 {
+                var package = NUPPackage(id: index)
+                package.titleID = title + UInt64(index)
+                package.kind = index == 0 ? 0 : 2
+                package.root = index == 0 ? 0 : dirs.count - 3
+                package.romfs = package.root + 1
+                NUPWriter.putPackage(package, into: &toc, at: 48 + 64 * index)
+            }
+            var slots = Data()
+            for (offset, length, children) in dirs {
+                toc.appendLE(UInt64(offset), width: 4)
+                toc.appendLE(UInt64(length), width: 4)
+                toc.appendLE(UInt64(slots.count / 4), width: 4)
+                toc.appendLE(UInt64(children.count), width: 4)
+                toc.appendLE(0, width: 8)
+                for child in children { slots.appendLE(UInt64(child), width: 4) }
+            }
+            for index in files {
+                let bytes = payloads[index]
+                toc.appendLE(index == 2 ? 9 : 5, width: 4)
+                toc.appendLE(1, width: 4)
+                toc.appendLE(UInt64(bytes.count), width: 8)
+                toc.appendLE(blob + UInt64(index * 16), width: 8)
+                toc.appendLE(UInt64(bytes.count), width: 8)
+                toc.append(bytes.sha256)
+                toc.append(Data(count: 16))
+            }
+            toc.append(slots)
+            toc.put(UInt64(toc.count), at: 24, width: 8)
+            toc.put(UInt64(names.count), at: 32, width: 8)
+            toc.append(names)
+            return toc
+        }
+        let blob = try aligned(128 + UInt64(table(merged: false, blob: 0).count))
+        let active = table(merged: true, blob: blob)
+        let end = Int(blob) + 16 * payloads.count
+        var bytes = Data(count: end)
+        bytes.put(Data([78, 85, 80, 1, 128, 0, 1, 0]), at: 0)
+        bytes.put(UInt64(end), at: 8, width: 8)
+        bytes.put(UInt64(active.count), at: 16, width: 8)
+        bytes.put(active.sha256, at: 24)
+        bytes.put(blob, at: 56, width: 8)
+        bytes.put(UInt64(end + active.count), at: 64, width: 8)
+        bytes.put(2, at: 72, width: 4)
+        bytes.put(try ArchiveDiagnosis.uuid(toc: active), at: 80)
+        bytes.put(table(merged: false, blob: blob), at: 128)
+        for (i, payload) in payloads.enumerated() { bytes.put(payload, at: Int(blob) + i * 16) }
+        bytes.append(active)
+        return try write("overlay-\(title).nup", bytes)
+    }
+
+    @MainActor private func openFixture(_ url: URL, mode: ArchiveOpenMode) async throws -> WorkspaceStore {
+        let suite = "NUPOpen-\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        preferences.set(mode.rawValue, forKey: ArchiveOpenMode.key)
+        let store = WorkspaceStore(defaults: preferences, batchJournal: BatchJournal(file: root.appendingPathComponent("jobs.plist")),
+                                   libraryCacheURL: root.appendingPathComponent("library.db"),
+                                   history: StudioHistory(file: root.appendingPathComponent("history.sqlite")))
+        store.open(url)
+        try await waitForWorkspaceJob(store)
+        XCTAssertNil(store.error)
+        return store
+    }
+
+    @MainActor func testDLCOverlayRepairsOnOpenForDifferentTitles() async throws {
+        for mode in [ArchiveOpenMode.dlcOverlay, .automatic] {
+            let title: UInt64 = mode == .automatic ? 0x0400_8888_0000_1000 : 0x0100_1111_0000_0001
+            let url = try overlayFixture(title: title)
+            let store = try await openFixture(url, mode: mode)
+            XCTAssertNil(store.repairReport)
+            let saved = try XCTUnwrap(store.archive)
+            XCTAssertTrue(saved.hasCanonicalLayout && saved.permitsEditing && !saved.hasDLCOverlay)
+            XCTAssertEqual(saved.packages.map(\.titleID), [title, title + 1])
+            XCTAssertEqual(saved.files.count, 4)
+            let check = try XCTUnwrap(ArchiveInspection.inspect(url, deep: true).fileCheck)
+            XCTAssertEqual(check.checked, 4)
+            XCTAssertEqual(check.reused, 2)
+            XCTAssertEqual(check.failed, 0)
+            let again = try await openFixture(url, mode: mode)
+            XCTAssertEqual(again.archive?.revision, saved.revision)
+            let events = try XCTUnwrap(again.history).events()
+            XCTAssertEqual(events.filter { $0.kind == .repair && $0.url == url }.count, 1)
+        }
+    }
+
+    @MainActor func testDLCOverlayOnlyRepairsUnambiguousExplicitOpens() async throws {
+        let url = try overlayFixture(), original = try Data(contentsOf: url)
+        let report = try ArchiveInspection.inspect(url, deep: true)
+        XCTAssertEqual(report.repairTargets, [.layout])
+        XCTAssertTrue(report.source?.hasDLCOverlay == true)
+        _ = try LibraryMetadataReader.read(url, context: JobContext())
+        let read = try await openFixture(url, mode: .readOnly)
+        XCTAssertTrue(read.archive?.openedReadOnly == true)
+        let ask = try await openFixture(url, mode: .ask)
+        XCTAssertTrue(ask.repairReport?.canRepair == true)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        var wrongUUID = original
+        wrongUUID[80] ^= 1
+        try wrongUUID.write(to: url)
+        let mixed = try await openFixture(url, mode: .dlcOverlay)
+        XCTAssertNotNil(mixed.repairReport)
+        XCTAssertEqual(try Data(contentsOf: url), wrongUUID)
+        let other = try appendedPackagesFixture(), otherBytes = try Data(contentsOf: other)
+        let unrelated = try await openFixture(other, mode: .dlcOverlay)
+        XCTAssertNotNil(unrelated.repairReport)
+        XCTAssertEqual(try Data(contentsOf: other), otherBytes)
+    }
+
+    @MainActor func testDLCOverlayAsksBeforeRecoveringAnInterruptedWrite() async throws {
+        let url = try overlayFixture()
+        try interruptedLayout(url, phase: 3)
+        let torn = try Data(contentsOf: url)
+        let store = try await openFixture(url, mode: .dlcOverlay)
+        XCTAssertEqual(store.recoveryRequest, url)
+        XCTAssertEqual(try Data(contentsOf: url), torn)
+        store.confirmRecovery(url)
+        try await waitForWorkspaceJob(store)
+        XCTAssertTrue(store.archive?.permitsEditing == true)
+        try NUPArchive(url: url).verify(deep: true, context: JobContext())
+    }
+
+    func testDLCOverlayRecoversAfterInterruptedRepair() throws {
+        let url = try overlayFixture(), before = try Data(contentsOf: url)
+        for phase in 0...4 {
+            try interruptedLayout(url, phase: phase)
+            XCTAssertTrue(try NUPArchive(url: url, validation: .browsing).hasDLCOverlay)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+    }
+
+    func testDLCOverlayRejectsUnrelatedOrCorruptChanges() throws {
+        let url = try overlayFixture(), original = try Data(contentsOf: url)
+        let end = try integer(original.uint(8, 8)), dirs = end + 48 + 128
+        let files = dirs + 6 * 24, slots = files + 4 * 80
+        func reject(_ change: (inout Data) -> Void) throws {
+            var bytes = original
+            change(&bytes)
+            bytes.put(Data(bytes[end...]).sha256, at: 24)
+            try bytes.write(to: url)
+            XCTAssertThrowsError(try NUPArchive(url: url, validation: .browsing))
+            XCTAssertFalse(try ArchiveDiagnosis.inspect(url).canRepair)
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+        }
+        try reject { $0[files + 32] ^= 1 } // Only one alias changed.
+        try reject { $0[files + 32] ^= 1; $0[files + 160 + 32] ^= 1 } // Donor changed too.
+        try reject { $0[end + 48 + 64 + 20] ^= 1 } // Different DLC version.
+        try reject { $0[128 + 48 + 64 + 24] = 1; $0[end + 48 + 64 + 24] = 1 } // Update.
+        try reject { $0[dirs + 2 * 24] = 5 } // Different parent path.
+        try reject { $0[slots] = 0 } // Cycle.
+        try reject { $0.put(UInt64.max, at: end + 8, width: 8) }
+        try reject { $0.put(UInt64(UInt32.max), at: 128 + 48 + 128 + 8, width: 4) }
+        var badHash = original
+        badHash[24] ^= 1
+        try badHash.write(to: url)
+        XCTAssertThrowsError(try NUPArchive(url: url, validation: .browsing))
+    }
+
     // Keep the old, base-only TOC and all payloads. Append an expanded table
     // with empty DLC roots, parent IDs, and the now outdated UUID in the header.
     private func appendedPackagesFixture(count: Int = 2) throws -> URL {
@@ -546,6 +720,7 @@ extension NUPCoreTests {
         let suite = "NUPAppended-\(UUID())"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(ArchiveOpenMode.automatic.rawValue, forKey: ArchiveOpenMode.key)
         let store = WorkspaceStore(defaults: preferences)
         store.open(url)
         let deadline = Date().addingTimeInterval(10)

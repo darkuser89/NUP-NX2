@@ -62,6 +62,125 @@ extension NUPCoreTests {
         XCTAssertEqual(LibraryMetadataBatch.check(entries, context: JobContext()).readyCount, 0)
     }
 
+    func testLibraryBatchAppliesOnlyCheckedNUPAndSelectedField() throws {
+        let first = try libraryBatchFile("A")
+        let second = try libraryBatchFile("B")
+        let before = try Data(contentsOf: second.url)
+        let batch = LibraryMetadataBatch.check(try LibraryScanner.scan(root).entries, context: JobContext())
+        let item = try XCTUnwrap(batch.items.first)
+        let policy = LibraryMetadataBatch.Policy.missing([.version])
+        let preview = try LibraryMetadataBatch.validatedReport(item, policy: policy, context: JobContext())
+        XCTAssertEqual(preview.metadataRepairs.count, 2)
+        for package in first.packages {
+            var expected = package.metadata
+            expected[4] = Data("2.0".utf8)
+            XCTAssertEqual(preview.metadataRepairs[package.id], expected)
+        }
+        XCTAssertTrue(batch.repair(opened: nil, selected: [], context: JobContext()).updates.isEmpty)
+        XCTAssertTrue(batch.repair(opened: nil, policy: .missing([]), context: JobContext()).updates.isEmpty)
+        // Rechecking the proposal under the write lock must reject a different field mask.
+        XCTAssertThrowsError(try ArchiveRepair.apply(preview, metadataPolicy: .missing([.publisher])))
+        try first.revision.requireCurrent(at: first.url)
+        let result = batch.repair(opened: first, selected: [item.id], policy: policy, context: JobContext())
+        XCTAssertEqual(result.batch.items.map(\.state), [.repaired, .ready])
+        XCTAssertEqual(Array(result.updates.keys), [item.id])
+        let saved = try NUPArchive(url: first.url)
+        for package in saved.packages {
+            XCTAssertEqual(package.metadata, preview.metadataRepairs[package.id])
+        }
+        XCTAssertEqual(try Data(contentsOf: second.url), before)
+        let next = result.batch.repair(opened: nil, policy: .missing([.publisher]), context: JobContext())
+        XCTAssertEqual(next.batch.repairedCount, 2)
+        for package in try NUPArchive(url: second.url).packages {
+            var expected = second.packages[package.id].metadata
+            expected[6] = Data("Studio".utf8)
+            XCTAssertEqual(package.metadata, expected)
+        }
+    }
+
+    func testLibraryBatchDefaultProtectsCustomArtworkAndFullRepairRequiresOptIn() throws {
+        let original = try libraryBatchFile("Custom")
+        let custom = try libraryCoverPNG(size: 40, red: 0.9)
+        var fields = original.packages[1].metadata
+        fields[3] = custom
+        fields[10] = try MetadataCodec.localizedData(["en-us": custom])
+        let archive = try original.applyEdits(.init(metadata: [1: fields]))
+        let batch = LibraryMetadataBatch.check(try LibraryScanner.scan(root).entries, context: JobContext())
+        let item = try XCTUnwrap(batch.items.first)
+        XCTAssertFalse(item.eligible(for: .missing([.cover])))
+        let preview = try LibraryMetadataBatch.validatedReport(item, context: JobContext())
+        XCTAssertNil(preview.metadataRepairs[0]?[3])
+        XCTAssertEqual(preview.metadataRepairs[1]?[3], custom)
+        XCTAssertEqual(preview.metadataRepairs[1]?[10], fields[10])
+        let saved = try XCTUnwrap(batch.repair(opened: archive, context: JobContext()).opened)
+        XCTAssertEqual(saved.packages[1].metadata[3], custom)
+        XCTAssertEqual(saved.packages[1].metadata[10], fields[10])
+        XCTAssertEqual(saved.packages[1].metadata[6], Data("Studio".utf8))
+        let remaining = LibraryMetadataBatch.check(try LibraryScanner.scan(root).entries, context: JobContext())
+        let next = try XCTUnwrap(remaining.items.first)
+        XCTAssertFalse(next.eligible(for: .standard))
+        XCTAssertTrue(next.eligible(for: .full))
+        XCTAssertTrue(remaining.repair(opened: saved, context: JobContext()).updates.isEmpty)
+        try saved.revision.requireCurrent(at: saved.url)
+        let full = try LibraryMetadataBatch.validatedReport(next, policy: .full, context: JobContext())
+        XCTAssertNotEqual(full.metadataRepairs[1]?[3], custom)
+        let completed = try XCTUnwrap(remaining.repair(opened: saved, policy: .full, context: JobContext()).opened)
+        XCTAssertEqual(completed.packages[1].metadata, full.metadataRepairs[1])
+        try completed.verify(deep: true, context: JobContext())
+    }
+
+    func testLibraryBatchTitlesPreserveLocalizedOverridesAndRejectStaleSelection() throws {
+        let original = try libraryBatchFile("Names")
+        let translation = Data("Eigener Titel".utf8)
+        var fields = original.packages[0].metadata
+        fields[5] = nil
+        fields[9] = try MetadataCodec.localizedData(["de": translation])
+        let archive = try original.applyEdits(.init(metadata: [0: fields]))
+        let batch = LibraryMetadataBatch.check(try LibraryScanner.scan(root).entries, context: JobContext())
+        let item = try XCTUnwrap(batch.items.first)
+        let policy = LibraryMetadataBatch.Policy.missing([.title])
+        let preview = try LibraryMetadataBatch.validatedReport(item, policy: policy, context: JobContext())
+        let changed = try XCTUnwrap(preview.metadataRepairs[0])
+        XCTAssertEqual(changed[5], Data("Names".utf8))
+        XCTAssertEqual(try MetadataCodec.localized(XCTUnwrap(changed[9]))["de"], translation)
+        XCTAssertEqual(changed[501], fields[501])
+        XCTAssertEqual(preview.metadataRepairs[1]?[5], Data("Manual".utf8))
+        XCTAssertNil(changed[2])
+        XCTAssertNil(changed[3])
+        XCTAssertNil(changed[4])
+        XCTAssertNil(changed[6])
+        fields[5] = Data("External".utf8)
+        let later = try archive.applyEdits(.init(metadata: [0: fields]))
+        let result = batch.repair(opened: nil, selected: [item.id], policy: policy, context: JobContext())
+        XCTAssertEqual(result.batch.items.first?.state, .failed)
+        try later.revision.requireCurrent(at: later.url)
+    }
+
+    func testLibraryBatchNeverPartiallyReassignsLegacyFields() throws {
+        let npdm = repairNPDM(0x0400BD002562A000)
+        var nacp = Data(count: ApplicationControl.size)
+        nacp.put(Data("Legacy".utf8), at: 0)
+        nacp.put(Data("Studio".utf8), at: 0x200)
+        nacp.put(Data("2.0".utf8), at: 0x3060)
+        try write("legacy/base/exefs/main.npdm", npdm)
+        try write("legacy/base/control.nacp", nacp)
+        try write("legacy/base/romfs/sample", Data(repeating: 1, count: 4096))
+        let url = root.appendingPathComponent("legacy.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("legacy"), destination: url, options: .init(), context: JobContext())
+        let legacy = try MetadataTransaction.update(archive: NUPArchive(url: url), package: 0,
+            metadata: [0: npdm, 1: nacp], context: JobContext())
+        let batch = LibraryMetadataBatch.check(try LibraryScanner.scan(root).entries, context: JobContext())
+        let item = try XCTUnwrap(batch.items.first)
+        XCTAssertTrue(item.eligible(for: .full), item.detail)
+        XCTAssertFalse(item.eligible(for: .standard))
+        XCTAssertTrue(batch.repair(opened: legacy, context: JobContext()).updates.isEmpty)
+        try legacy.revision.requireCurrent(at: url)
+        let full = try XCTUnwrap(batch.repair(opened: legacy, policy: .full, context: JobContext()).opened)
+        XCTAssertNil(full.packages[0].metadata[0])
+        XCTAssertEqual(full.packages[0].metadata[1], npdm)
+        XCTAssertEqual(full.packages[0].metadata[2], nacp)
+    }
+
     func testLibraryBatchRejectsStalePreviewAndContinuesAfterDisconnection() throws {
         let first = try libraryBatchFile("a")
         let second = try libraryBatchFile("b")

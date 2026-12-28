@@ -48,9 +48,6 @@ struct FinderRequest: Sendable {
                 try ArchiveContentJournal.requireNoPendingChanges(at: entry.url)
                 let archive = try NUPArchive(url: entry.url, context: child,
                                              recoverPendingMetadata: false, validation: .browsing)
-                if let free = context.capacity.read(folder) {
-                    try OutputSpace.check(required: UInt64(archive.compression.unpackedBytes), free: free)
-                }
                 try archive.extractAll(destination: targets[index], context: child)
             }
         }

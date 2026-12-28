@@ -3,18 +3,10 @@ import Combine
 import UserNotifications
 
 enum StudioPreferences {
-    static let liquidGlass = "liquidGlassEnabled"
     static let dock = "showDockProgress"
     static let menu = "showTaskInMenuBar"
     static let notifications = "notifyAfterJobs"
     static let updates = "automaticallyCheckForStudioUpdates"
-
-    static func migrateLiquidGlass(in defaults: UserDefaults) {
-        guard defaults.object(forKey: liquidGlass) == nil else { return }
-        // An opt-in for any former area enables the single preference.
-        let previous = ["liquidGlassForMainWindow", "liquidGlassForSidebar", "liquidGlassForPopups"]
-        defaults.set(previous.contains { defaults.bool(forKey: $0) }, forKey: liquidGlass)
-    }
 }
 
 struct JobProgress: Equatable {

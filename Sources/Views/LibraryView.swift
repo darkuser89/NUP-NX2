@@ -2,14 +2,18 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(\.appLanguage) private var language
-    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     @ObservedObject private var metadata: LibraryMetadataStore
     @AppStorage("libraryShowsCovers") private var showsCovers = false
     @AppStorage("libraryShowsDetails") private var showsDetails = false
     @AppStorage("librarySmartRules.v1") private var savedRules = Data()
+    @AppStorage("librarySort.v1") private var sort = LibrarySort.path
+    @AppStorage("librarySortDescending.v1") private var descending = false
+    @AppStorage("libraryColumns.v1") private var columns: TableColumnCustomization<LibraryEntry>
     @State private var editingRule: LibraryRule?
     @State private var compareFiles = false
+    @State private var comparingFolders = false
+    @State private var overview = false
     @State private var discardQueue = false
     @State private var search = ""
     @State private var addingCategory = false
@@ -17,12 +21,13 @@ struct LibraryView: View {
     @State private var categoryTargets = Set<URL>()
     @State private var removingCategory: String?
     @State private var categoryRevision = 0
-    @State private var appliedCategoryRevision = 0
     @State private var filter = LibraryFilter()
-    @State private var appliedFilter = LibraryFilter()
     @State private var filterText = ""
-    @State private var appliedText = ""
-    @State private var appliedSnapshot: UUID?
+    @State private var appliedQuery: Query?
+    @State private var checks: LibraryCheckIndex?
+    @State private var addedDates = [URL: Date]()
+    @State private var addedSnapshot: UUID?
+    @AppStorage(LibraryDiskCache.disabledKey) private var cacheDisabled = false
     @State private var selection = Set<URL>()
     @State private var anchor: URL?
     @State private var visible: [LibraryEntry] = []
@@ -35,34 +40,54 @@ struct LibraryView: View {
         var filter: LibraryFilter
         var metadataRevision: Int
         var categoryRevision: Int
+        var sort: LibrarySort
+        var descending: Bool
+        var checksID: UUID?
+        var addedID: UUID?
     }
 
-    private var selectionColor: Color {
-        // Keep white row labels legible in either appearance.
-        glass ? Color(nsColor: NSColor(Color.studioAccent).blended(withFraction: 0.52, of: .darkGray) ?? .darkGray) : .studioAccent
+    private var query: Query {
+        let usesMetadata = !filterText.isEmpty || filter != LibraryFilter() || sort.needsMetadata
+        return Query(snapshot: store.library?.id, text: filterText, filter: filter,
+                     metadataRevision: usesMetadata ? metadata.revision : 0, categoryRevision: categoryRevision,
+                     sort: sort, descending: descending, checksID: filter.condition?.needsHistory == true ? checks?.id : nil,
+                     addedID: sort == .added ? addedSnapshot : nil)
     }
 
-    private var currentResults: Bool {
-        appliedFilter == filter && appliedText == search && appliedSnapshot == store.library?.id &&
-            appliedCategoryRevision == categoryRevision
+    private var currentResults: Bool { appliedQuery == query && filterText == search }
+
+    private var dateRequest: UUID? {
+        guard !cacheDisabled, sort == .added || (!showsCovers && columns[visibility: "added"] == .visible) else { return nil }
+        return store.library?.id
+    }
+
+    private var historyRequest: UUID? {
+        guard !store.busy, !comparingFolders,
+              overview || store.showingInsights || filter.condition?.needsHistory == true else { return nil }
+        return store.library?.id
     }
 
     init(store: WorkspaceStore) {
         self.store = store
         self.metadata = store.libraryMetadata
         _visible = State(initialValue: store.library?.entries ?? [])
-        _appliedSnapshot = State(initialValue: store.library?.id)
     }
 
     var body: some View {
         libraryBody
             .sheet(isPresented: $store.showingInsights, onDismiss: {
                 compareFiles = false
+                comparingFolders = false
+                store.copyReport = nil
                 store.drainPendingOpenIfPossible()
             }) {
-                if let library = store.library {
+                if comparingFolders, let library = store.library {
+                    LibraryComparisonView(library: library, metadata: metadata, store: store)
+                } else if let library = store.library {
                     LibraryInsightsView(entries: library.entries, selection: selection, metadata: metadata,
-                                        store: store, compareFiles: compareFiles)
+                                        store: store, compareFiles: compareFiles, checks: checks) { condition in
+                        showResults(LibraryFilter(condition: condition))
+                    }
                 }
             }
             .sheet(item: $editingRule) { rule in
@@ -92,6 +117,18 @@ struct LibraryView: View {
                 Text(name + " · " + language.text("Die Dateien bleiben unverändert."))
             }
             .onChange(of: store.collection) { categoryRevision += 1 }
+            .onChange(of: cacheDisabled, initial: true) {
+                if cacheDisabled, sort == .added {
+                    sort = .path
+                    descending = false
+                }
+            }
+            .onChange(of: filter.condition) {
+                if filter.condition == .offline { filter.onlineOnly = false }
+            }
+            .onChange(of: filter.onlineOnly) {
+                if filter.onlineOnly && filter.condition == .offline { filter.condition = nil }
+            }
             .onChange(of: store.libraryFolders) { _, folders in
                 if let folder = filter.folder, folders.count < 2 || !folders.contains(folder) {
                     filter.folder = nil
@@ -106,7 +143,13 @@ struct LibraryView: View {
                     Label(language.text("\(String(batch.items.count)) ausstehend") + " · " + batch.options.codec.shortName,
                           systemImage: "list.bullet.rectangle")
                     Spacer()
-                    Button(language.text("Warteschlange fortsetzen …"), action: store.resumeBatch)
+                    if let start = batch.scheduledAt {
+                        Text(start.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
+                    }
+                    Button(language.text("Aufträge und Verlauf")) { store.showJobs() }
+                    if batch.items.allSatisfy({ $0.held != true }) {
+                        Button(language.text("Warteschlange fortsetzen …"), action: store.resumeBatch)
+                    }
                     Button(language.text("Verwerfen")) { discardQueue = true }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 10)
@@ -118,56 +161,30 @@ struct LibraryView: View {
             }
             if let library = store.library {
                 header(library)
-                Divider().opacity(glass ? 0 : 1)
+                Divider()
                 HStack(spacing: 12) {
                     HStack(spacing: 0) {
+                        viewButton(language.text("Bibliotheksübersicht"), symbol: "rectangle.3.group", covers: nil)
                         viewButton(language.text("Liste"), symbol: "list.bullet", covers: false)
                         viewButton(language.text("Coveransicht"), symbol: "square.grid.2x2", covers: true)
                     }
-                    .background(.quaternary.opacity(glass ? 0 : 1), in: RoundedRectangle(cornerRadius: 7))
-                    .studioGlassSurface(glass, radius: 15, clear: true)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(language.text("Ansicht"))
-                    Text(selection.isEmpty
-                         ? language.text("\(String(describing: visible.count)) von \(String(describing: library.entries.count)) NUP-Dateien")
-                         : language.text("\(String(selection.count)) ausgewählt"))
-                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
-                    if !visible.isEmpty {
-                        let all = selection.count == visible.count
-                        let title = all ? language.text("Auswahl aufheben") : language.text("Alle auswählen")
-                        Button {
-                            selection = all ? [] : Set(visible.map(\.url))
-                            anchor = nil
-                        } label: {
-                            Label(title, systemImage: all ? "minus.square" : "checkmark.square").labelStyle(.iconOnly)
-                                .frame(width: 28, height: 30)
-                        }
-                        .buttonStyle(.borderless).help(title).disabled(!currentResults)
+                    if overview {
+                        Spacer()
+                    } else {
+                        resultControls(library)
                     }
-                    if metadata.loading {
-                        ProgressView(value: Double(metadata.completed), total: Double(max(1, library.entries.count))).progressViewStyle(.circular).controlSize(.small)
-                            .accessibilityLabel(language.text("Metadaten"))
-                            .help(language.text("Metadaten \(String(describing: metadata.completed))/\(String(describing: library.entries.count))"))
-                    }
-                    Spacer(minLength: 0)
-                    filterMenu
-                    if filter != LibraryFilter() {
-                        Button { filter = LibraryFilter() } label: {
-                            Label(language.text("Filter zurücksetzen"), systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
-                        }.buttonStyle(.borderless).help(language.text("Filter zurücksetzen"))
-                    }
-                    WorkspaceSearchField(glass: glass, placeholder: language.text("Spielname oder Pfad suchen"), text: $search)
-                    Button { showsDetails.toggle() } label: {
-                        Image(systemName: "sidebar.right").frame(width: 26, height: 26)
-                            .foregroundStyle(showsDetails ? Color.studioAccent : Color.secondary)
-                    }.buttonStyle(.borderless)
-                        .accessibilityLabel(language.text("Details"))
-                        .accessibilityAddTraits(showsDetails ? .isSelected : [])
-                        .help(language.text("Details"))
                 }
-                .tint(glass ? Color.primary : .studioAccent)
+                .tint(Color.studioAccent)
                 .padding(.horizontal, 22).padding(.vertical, 12)
-                libraryResults(library)
+                if overview {
+                    LibraryOverview(store: store, metadata: metadata, library: library, checks: checks,
+                                    show: showResults, compare: compareFolders)
+                } else {
+                    libraryResults(library)
+                }
                 if !library.warnings.isEmpty {
                     DisclosureGroup(language.text("\(String(describing: library.warnings.count)) Hinweise zur Ordnersuche")) {
                         ScrollView { Text(library.warnings.joined(separator: "\n")).font(.caption).textSelection(.enabled) }
@@ -175,39 +192,9 @@ struct LibraryView: View {
                     }.padding(.horizontal, 24).padding(.vertical, 10)
                 }
             } else {
-                VStack(spacing: 15) {
-                    if store.busy { ProgressView() }
-                    else {
-                        Image(systemName: store.rememberedLibraryFolder == nil ? "books.vertical.fill" : "externaldrive.badge.exclamationmark")
-                            .font(.system(size: 42, weight: .medium)).foregroundStyle(.tint)
-                            .frame(width: 86, height: 86)
-                            .background(.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 22))
-                    }
-                    Text(language.text("Deine NUP-Sammlung")).font(.title.bold())
-                    if let folder = store.rememberedLibraryFolder {
-                        Text(folder.path).font(.callout.monospaced()).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                    }
-                    Text(store.libraryUnavailableMessage?.text(in: language) ??
-                         (store.busy ? language.text("Der gespeicherte Ordner wird eingelesen …") :
-                            language.text("Ordner auswählen und alle NUP-Dateien einschließlich Unterordnern anzeigen.")))
-                        .foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 410)
-                    if !store.busy {
-                        HStack(spacing: 10) {
-                            if store.rememberedLibraryFolder != nil {
-                                Button(language.text("Erneut versuchen"), action: store.refreshLibrary).buttonStyle(.borderedProminent)
-                                folderMenu
-                            } else {
-                                folderMenu.buttonStyle(.borderedProminent)
-                            }
-                        }.controlSize(.large).padding(.top, 5)
-                    }
-                }
-                .padding(glass ? 22 : 0)
-                .studioGlassSurface(glass, radius: 22)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).padding(glass ? 8 : 30)
+                emptyLibrary
             }
         }
-        .preference(key: LibraryBackdropKey.self, value: glass && store.section == .library ? backdropCover : nil)
         .disabled(store.busy)
         // Capture before AppKit can adjust the hidden table or lazy grid.
         .onReceive(store.$section) { viewport.showLibrary($0 == .library) }
@@ -220,51 +207,150 @@ struct LibraryView: View {
             guard !Task.isCancelled else { return }
             filterText = query
         }
-        .task(id: Query(snapshot: store.library?.id, text: filterText, filter: filter, metadataRevision: filterText.isEmpty && filter == LibraryFilter() ? 0 : metadata.revision, categoryRevision: categoryRevision)) {
-            let snapshot = store.library
-            let query = filterText, items = metadata.items, criteria = filter, groups = store.collection
-            guard !Task.isCancelled else { return }
-            let rows: [LibraryEntry]
-            if query.isEmpty && criteria == LibraryFilter() { rows = snapshot?.entries ?? [] }
-            else {
-                rows = await Task.detached(priority: .userInitiated) { snapshot.map { criteria.apply(to: $0, search: query, metadata: items, collection: groups) } ?? [] }.value
+        .task(id: dateRequest) {
+            guard let key = dateRequest, let library = store.library else {
+                addedDates = [:]
+                addedSnapshot = nil
+                return
             }
-            guard !Task.isCancelled else { return }
+            let dates = await metadata.firstSeen(in: library)
+            guard !Task.isCancelled, key == dateRequest else { return }
+            addedDates = dates
+            addedSnapshot = key
+        }
+        .task(id: historyRequest) {
+            guard let request = historyRequest, let entries = store.library?.entries else {
+                if !store.busy { checks = nil }
+                return
+            }
+            let worker = Task.detached(priority: .utility) { LibraryCheckIndex(entries: entries) }
+            let index = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, request == historyRequest else { return }
+            checks = index
+        }
+        .task(id: query) {
+            let snapshot = store.library
+            let request = query, items = metadata.items, groups = store.collection, index = checks, dates = addedDates
+            guard !Task.isCancelled, request.filter.condition?.needsHistory != true || index != nil else { return }
+            let rows: [LibraryEntry]
+            let unfiltered = request.text.isEmpty && request.filter == LibraryFilter()
+            if unfiltered && request.sort == .path && !request.descending {
+                rows = snapshot?.entries ?? []
+            } else {
+                let worker = Task.detached(priority: .userInitiated) { () -> [LibraryEntry] in
+                    guard let snapshot, !Task.isCancelled else { return [] }
+                    let matches = unfiltered ? snapshot.entries : request.filter.apply(to: snapshot, search: request.text,
+                        metadata: items, collection: groups, checks: index ?? .init())
+                    guard !Task.isCancelled else { return [] }
+                    return request.sort.ordered(matches, metadata: items, descending: request.descending, added: dates)
+                }
+                rows = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            }
+            guard !Task.isCancelled, request == query else { return }
             visible = rows
             available = Set(rows.lazy.filter { !$0.isOffline }.map(\.url))
-            appliedFilter = criteria
-            appliedText = query
-            appliedSnapshot = snapshot?.id
-            appliedCategoryRevision = categoryRevision
+            appliedQuery = request
             if !selection.isEmpty { selection.formIntersection(rows.lazy.map(\.url)) }
             if let anchor, !selection.contains(anchor) { self.anchor = nil }
         }
     }
 
-    // Only sample the thumbnail cache. Never initiate I/O for decoration.
-    private var backdropCover: NSImage? {
-        if selection.count == 1, let url = selection.first, let cover = metadata.cover(for: url) {
-            return cover
+    @ViewBuilder private func resultControls(_ library: LibrarySnapshot) -> some View {
+        Text(selection.isEmpty
+             ? language.text("\(String(describing: visible.count)) von \(String(describing: library.entries.count)) NUP-Dateien")
+             : language.text("\(String(selection.count)) ausgewählt"))
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+        if !visible.isEmpty {
+            let all = selection.count == visible.count
+            let title = all ? language.text("Auswahl aufheben") : language.text("Alle auswählen")
+            Button {
+                selection = all ? [] : Set(visible.map(\.url))
+                anchor = nil
+            } label: {
+                Label(title, systemImage: all ? "minus.square" : "checkmark.square").labelStyle(.iconOnly)
+                    .frame(width: 28, height: 30)
+            }
+            .buttonStyle(.borderless).help(title).disabled(!currentResults)
         }
-        for entry in visible.prefix(8) {
-            if let image = metadata.cover(for: entry.url) { return image }
+        if metadata.loading {
+            ProgressView(value: Double(metadata.completed), total: Double(max(1, library.entries.count))).progressViewStyle(.circular).controlSize(.small)
+                .accessibilityLabel(language.text("Metadaten"))
+                .help(language.text("Metadaten \(String(describing: metadata.completed))/\(String(describing: library.entries.count))"))
         }
-        return nil
+        Spacer(minLength: 0)
+        LibrarySortMenu(sort: $sort, descending: $descending, columns: showsCovers ? nil : $columns)
+        filterMenu
+        if filter != LibraryFilter() {
+            Button { filter = LibraryFilter() } label: {
+                Label(language.text("Filter zurücksetzen"), systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+            }.buttonStyle(.borderless).help(language.text("Filter zurücksetzen"))
+        }
+        WorkspaceSearchField(placeholder: language.text("Titel, ID, Publisher, Pfad …"), text: $search)
+        Button { showsDetails.toggle() } label: {
+            Image(systemName: "sidebar.right").frame(width: 26, height: 26)
+                .foregroundStyle(showsDetails ? Color.studioAccent : Color.secondary)
+        }.buttonStyle(.borderless)
+            .accessibilityLabel(language.text("Details"))
+            .accessibilityAddTraits(showsDetails ? .isSelected : [])
+            .help(language.text("Details"))
+    }
+
+    private var emptyLibrary: some View {
+        VStack(spacing: 15) {
+            if store.busy || store.isRefreshingLibrary { ProgressView() }
+            else {
+                Image(systemName: store.rememberedLibraryFolder == nil ? "books.vertical.fill" : "externaldrive.badge.exclamationmark")
+                    .font(.system(size: 42, weight: .medium)).foregroundStyle(.tint)
+                    .frame(width: 86, height: 86)
+                    .background(.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 22))
+            }
+            Text(language.text("Deine NUP-Sammlung")).font(.title.bold())
+            if let folder = store.rememberedLibraryFolder {
+                Text(folder.path).font(.callout.monospaced()).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            }
+            Text(store.isRefreshingLibrary || store.busy ? language.text("Der gespeicherte Ordner wird eingelesen …") :
+                 (store.libraryUnavailableMessage?.text(in: language) ??
+                    language.text("Ordner auswählen und alle NUP-Dateien einschließlich Unterordnern anzeigen.")))
+                .foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 410)
+            if !store.busy && !store.loadingInventory {
+                HStack(spacing: 10) {
+                    if store.rememberedLibraryFolder != nil {
+                        Button(language.text("Erneut versuchen"), action: store.refreshLibrary)
+                            .buttonStyle(.borderedProminent).disabled(store.isRefreshingLibrary)
+                        folderMenu
+                    } else {
+                        folderMenu.buttonStyle(.borderedProminent)
+                    }
+                }.controlSize(.large).padding(.top, 5)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).padding(30)
     }
 
     private func libraryResults(_ library: LibrarySnapshot) -> some View {
         VStack(spacing: 0) {
-            if !library.offlineFolders.isEmpty {
+            if !library.offlineFolders.isEmpty || !store.libraryScans.isEmpty {
                 HStack {
-                    Label(language.text("Offline · Gespeicherter Stand"), systemImage: "externaldrive.badge.exclamationmark")
-                    Text(library.offlineFolders.map(\.path).sorted().joined(separator: " · "))
+                    if !store.libraryScans.isEmpty {
+                        ProgressView().controlSize(.small)
+                        Text(language.text("Warte auf Ordner …"))
+                    } else {
+                        Label(language.text("Offline · Gespeicherter Stand"), systemImage: "externaldrive.badge.exclamationmark")
+                    }
+                    Text((store.libraryScans.isEmpty ? library.offlineFolders : Set(store.libraryScans.keys))
+                        .map(\.path).sorted().joined(separator: " · "))
                         .lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Toggle(language.text("Nur verfügbare Dateien"), isOn: $filter.onlineOnly)
+                    if !library.offlineFolders.isEmpty {
+                        Toggle(language.text("Nur verfügbare Dateien"), isOn: $filter.onlineOnly)
+                    }
                 }.font(.callout).padding(.horizontal, 22).padding(.bottom, 8)
             }
             HStack(spacing: 0) {
-                if visible.isEmpty {
+                if checks == nil && filter.condition?.needsHistory == true {
+                    ProgressView(language.text("Prüfverlauf wird geladen …"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if visible.isEmpty {
                     ContentUnavailableView(search.isEmpty && filter == LibraryFilter() ? language.text("Keine NUP-Dateien gefunden.") : language.text("Keine passenden NUP-Dateien."),
                                            systemImage: search.isEmpty ? "folder" : "magnifyingglass")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -311,9 +397,15 @@ struct LibraryView: View {
         let active = filter != LibraryFilter()
         let fallback = filter.favoritesOnly ? language.text("Favoriten") : language.text("Filter")
         let group = filter.smart?.name ?? filter.category ?? filter.folder?.lastPathComponent
-        let name = group ?? filter.codec?.shortName ?? fallback
+        let name = group ?? filter.condition?.label(language) ?? filter.codec?.shortName ?? fallback
         return Menu {
             smartCollections
+            Picker(language.text("Zustand"), selection: $filter.condition) {
+                Text(language.text("Alle")).tag(LibraryCondition?.none)
+                ForEach(LibraryCondition.allCases, id: \.self) { condition in
+                    Text(condition.label(language)).tag(Optional(condition))
+                }
+            }
             Divider()
             Picker(language.text("Kompression"), selection: $filter.codec) {
                 Text(language.text("Alle")).tag(NUPCompressionCodec?.none)
@@ -344,13 +436,32 @@ struct LibraryView: View {
         }.frame(maxWidth: 155).help(language.text("Filter"))
     }
 
-    private func viewButton(_ title: String, symbol: String, covers: Bool) -> some View {
-        let selected = showsCovers == covers
-        return Button { showsCovers = covers } label: {
+    private func showResults(_ choice: LibraryFilter) {
+        selection.removeAll()
+        anchor = nil
+        search = ""
+        filterText = ""
+        filter = choice
+        overview = false
+    }
+
+    private func compareFolders() {
+        guard !store.busy, store.libraryFolders.count >= 2 else { return }
+        comparingFolders = true
+        store.showingInsights = true
+    }
+
+    private func viewButton(_ title: String, symbol: String, covers: Bool?) -> some View {
+        let selected = overview ? covers == nil : covers == showsCovers
+        return Button {
+            overview = covers == nil
+            if let covers { showsCovers = covers }
+            else { selection.removeAll(); anchor = nil }
+        } label: {
             Label(title, systemImage: symbol).labelStyle(.iconOnly)
                 .foregroundStyle(selected ? Color.white : .primary)
                 .frame(width: 42, height: 30)
-                .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: glass ? 15 : 7))
+                .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -369,7 +480,7 @@ struct LibraryView: View {
                 libraryTitle(library)
                 selectionActions
             }
-        }.studioWindowHeader(glass, vertical: 14)
+        }.studioWindowHeader(vertical: 14)
     }
 
     private func libraryTitle(_ library: LibrarySnapshot) -> some View {
@@ -380,10 +491,21 @@ struct LibraryView: View {
             folderMenu
             Button(action: store.refreshLibrary) { Label(language.text("Neu einlesen"), systemImage: "arrow.clockwise") }
                 .help(language.text("Neu einlesen"))
+                .disabled(store.libraryScans.count == library.folders.count)
         }.labelStyle(.iconOnly)
     }
 
-    private var selectionActions: some View {
+    @ViewBuilder private var selectionActions: some View {
+        if overview {
+            Button { store.showingInsights = true } label: {
+                Label(language.text("Statistik und Vergleich"), systemImage: "chart.bar.xaxis")
+            }
+        } else {
+            fileActions
+        }
+    }
+
+    private var fileActions: some View {
         let disabled = !canRead(selection)
         return HStack(spacing: 9) {
             Button { store.showingInsights = true } label: {
@@ -399,13 +521,13 @@ struct LibraryView: View {
                 Button(language.text("Cover …")) { editCover(selection) }.disabled(disabled)
                 Button(language.text("Konvertieren …")) { convert(selection) }.disabled(disabled)
                 Button(language.text("Öffnen")) { open(selection) }
-                    .studioPrimaryAction().disabled(disabled)
+                    .buttonStyle(.borderedProminent).disabled(disabled)
             } else {
                 if selection.count == 2 {
                     Button(language.text("Dateien vergleichen …")) { compare(selection) }.disabled(disabled)
                 }
                 Button(language.text("Konvertieren …")) { convert(selection) }
-                    .studioPrimaryAction().disabled(disabled)
+                    .buttonStyle(.borderedProminent).disabled(disabled)
             }
         }
     }
@@ -414,6 +536,31 @@ struct LibraryView: View {
         Menu {
             Button(language.text("Bibliotheksordner hinzufügen …"), action: store.chooseLibrary)
             if !store.libraryFolders.isEmpty {
+                Divider()
+                ForEach(store.libraryFolders, id: \.self) { url in
+                    Menu {
+                        if let date = store.lastLibraryScan[url.path] {
+                            Text(language.text("Zuletzt aktualisiert") + " · " + date.formatted(date: .abbreviated, time: .shortened))
+                        } else {
+                            Text(language.text("Noch kein erfolgreicher Abgleich"))
+                        }
+                        if store.libraryScans[url] != nil {
+                            Text(language.text("Warte auf Ordner …"))
+                        }
+                        Button(language.text("Jetzt aktualisieren")) { store.refreshLibraryFolder(url) }
+                            .disabled(store.libraryScans[url] != nil)
+                        Toggle(language.text("Nur manuell"), isOn: Binding(
+                            get: { store.manualLibraryFolders.contains(url) },
+                            set: { store.setLibraryManual($0, for: url) }
+                        ))
+                        if store.linkedLibraryFolders(url).count > 1 {
+                            Text(language.text("Gilt auch für verschachtelte Bibliotheken."))
+                        }
+                    } label: {
+                        Text(verbatim: url.path)
+                    }
+                }
+                Divider()
                 Menu(language.text("Aus der Bibliothek entfernen")) {
                     ForEach(store.libraryFolders, id: \.self) { url in
                         Button { store.forgetLibraryFolder(url) } label: { Text(verbatim: url.path) }
@@ -433,6 +580,10 @@ struct LibraryView: View {
         Menu {
             let online = store.library?.entries.filter { !$0.isOffline } ?? []
             let someOffline = store.library?.offlineFolders.isEmpty == false
+            if store.libraryFolders.count > 1 {
+                Button(language.text("Bibliotheken abgleichen …"), action: compareFolders)
+                Divider()
+            }
             Button(someOffline ? language.text("Alle verfügbaren Dateien prüfen") : language.text("Gesamte Bibliothek vollständig prüfen")) {
                 store.checkLibraryIntegrity(online)
             }.disabled(online.isEmpty)
@@ -497,7 +648,7 @@ struct LibraryView: View {
     }
 
     private var gameTable: some View {
-        Table(visible, selection: $selection) {
+        Table(visible, selection: $selection, columnCustomization: $columns) {
             TableColumn(language.text("Spiel")) { entry in
                 let selected = selection.contains(entry.url)
                 LibraryGameRow(entry: entry, metadata: metadata, selected: selected, showID: filter.duplicatesOnly,
@@ -505,18 +656,38 @@ struct LibraryView: View {
                                correctMetadata: correctMetadata) { editCover([entry.url]) }
                     .foregroundStyle(selected ? Color.white : .primary)
                     .tint(selected ? Color.white : .studioAccent)
-                    .background(WorkspaceRowHighlight(selected: selected, color: selectionColor))
+                    .background(WorkspaceRowHighlight(selected: selected))
                     .background(LibraryScrollProbe(viewport: viewport))
-            }.width(min: showsDetails ? 165 : 210, ideal: 320)
+            }.width(min: showsDetails ? 165 : 210, ideal: 320).customizationID("game")
+                .disabledCustomizationBehavior(.visibility)
             TableColumn(language.text("Kompression")) { entry in
                 LibraryCompressionCell(url: entry.url, metadata: metadata, compact: showsDetails)
                     .foregroundStyle(selection.contains(entry.url) ? Color.white : .primary)
                     .tint(selection.contains(entry.url) ? Color.white : .studioAccent)
-            }.width(showsDetails ? 130 : 204)
+            }.width(showsDetails ? 130 : 204).customizationID("compression")
             TableColumn(language.text("Größe")) { entry in
                 Text(size(entry)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                     .foregroundStyle(selection.contains(entry.url) ? Color.white : .primary)
-            }.width(90)
+            }.width(90).customizationID("size")
+            TableColumn(language.text("Version")) { entry in
+                Text(metadata.items[entry.url]?.displayVersion ?? "—").lineLimit(1)
+            }.width(min: 70, ideal: 100).customizationID("version").defaultVisibility(.hidden)
+            TableColumn(language.text("DLC-Anzahl")) { entry in
+                let item = metadata.items[entry.url]
+                Text(item?.notice == nil ? item.map { String($0.dlcCount) } ?? "—" : "—").monospacedDigit()
+            }.width(84).customizationID("dlc").defaultVisibility(.hidden)
+            TableColumn(language.text("Publisher")) { entry in
+                Text(metadata.items[entry.url]?.publisher ?? "—").lineLimit(1)
+            }.width(min: 90, ideal: 140).customizationID("publisher").defaultVisibility(.hidden)
+            TableColumn(language.text("Titel-ID")) { entry in
+                Text(metadata.items[entry.url]?.idKey?.uppercased() ?? "—").font(.caption.monospaced())
+            }.width(144).customizationID("titleID").defaultVisibility(.hidden)
+            TableColumn(language.text("Änderungsdatum")) { entry in
+                Text(entry.modified?.formatted(date: .abbreviated, time: .shortened) ?? "—").lineLimit(1)
+            }.width(min: 120, ideal: 155).customizationID("modified").defaultVisibility(.hidden)
+            TableColumn(language.text("Hinzugefügt")) { entry in
+                Text(addedDates[entry.url]?.formatted(date: .abbreviated, time: .shortened) ?? "—").lineLimit(1)
+            }.width(min: 120, ideal: 155).customizationID("added").defaultVisibility(.hidden)
         }
             .padding(.horizontal, 14)
             .accessibilityLabel(language.text("NUP-Bibliothek"))
@@ -552,7 +723,7 @@ struct LibraryView: View {
         .padding(Self.cardInset).frame(maxWidth: .infinity)
         .foregroundStyle(selected ? Color.white : .primary)
         .tint(selected ? Color.white : .studioAccent)
-        .background(selected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 14))
+        .background(selected ? Color.studioAccent : .clear, in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
     }
 
@@ -614,6 +785,9 @@ struct LibraryView: View {
 
     @ViewBuilder private func actions(_ selected: Set<URL>) -> some View {
         let disabled = !canRead(selected)
+        if selected.count == 1, let url = selected.first {
+            Button(language.text("Änderungsverlauf")) { store.showJobs(for: url) }
+        }
         Button(language.text("Öffnen")) { open(selected) }.disabled(selected.count != 1 || disabled)
         Button(language.text("Metadaten prüfen")) { checkMetadata(selected) }.disabled(disabled)
         organize(selected)

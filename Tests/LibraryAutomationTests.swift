@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import NUPStudio
 
@@ -276,5 +277,74 @@ final class NASAccessTests: XCTestCase {
         for _ in 0..<200 where store.busy { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(store.busy)
         XCTAssertNil(store.error)
+    }
+}
+
+extension NUPCoreTests {
+    func testAddedDatesSurviveRefreshEditsOfflineAndPartialScans() throws {
+        let url = try write("collection/first.nup")
+        let folder = url.deletingLastPathComponent()
+        let cache = LibraryDiskCache(url: root.appendingPathComponent("dates.sqlite"))
+        let start = Date(timeIntervalSince1970: 1000)
+        let later = start.addingTimeInterval(20)
+        let catalog = try LibraryScanner.scan(folder)
+        let first = try XCTUnwrap(catalog.entries.first)
+        cache.remember(catalog, now: start)
+        try Data(count: 80).write(to: url)
+        try write("collection/next.nup")
+        let changed = try LibraryScanner.scan(folder)
+        let second = try XCTUnwrap(changed.entries.last)
+        cache.remember(changed, now: later)
+        let dates = cache.firstSeen(in: changed)
+        XCTAssertEqual(dates[first.url], start)
+        XCTAssertEqual(dates[second.url], later)
+        XCTAssertEqual(cache.inventory(changed.folder).first { $0.url == first.url }?.size, 80)
+        XCTAssertTrue(LibrarySort.added.descendingByDefault)
+        XCTAssertEqual(LibrarySort.added.ordered(changed.entries, metadata: [:], descending: true,
+                                                added: dates).map(\.url), [second.url, first.url])
+        let partial = LibrarySnapshot(folder: changed.folder, entries: [second], warnings: [changed.folder.path + " · denied"])
+        cache.remember(partial)
+        let offline = try XCTUnwrap(LibraryScanner.cached(changed.folders, cache: cache))
+        cache.remember(offline)
+        XCTAssertEqual(cache.firstSeen(in: offline), dates)
+        cache.remember(changed.replacingEntries([second]))
+        XCTAssertEqual(cache.inventory(changed.folder).count, 1)
+        let reappeared = later.addingTimeInterval(10)
+        cache.remember(changed, now: reappeared)
+        XCTAssertEqual(cache.firstSeen(in: changed)[first.url], reappeared)
+        XCTAssertEqual(cache.firstSeen(in: changed)[second.url], later)
+    }
+
+    func testOldInventoryDoesNotInventDatesOrRewriteUnchangedEntries() throws {
+        let file = try write("old/existing.nup")
+        let snapshot = try LibraryScanner.scan(file.deletingLastPathComponent())
+        let database = root.appendingPathComponent("old.sqlite")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let oldSchema = """
+        CREATE TABLE inventory(root TEXT NOT NULL, name TEXT NOT NULL, bytes INTEGER, modified REAL,
+                               PRIMARY KEY(root,name)) WITHOUT ROWID;
+        INSERT INTO inventory VALUES('\(snapshot.folder.path.replacingOccurrences(of: "'", with: "''"))','existing.nup',1,NULL);
+        """
+        XCTAssertEqual(sqlite3_exec(db, oldSchema, nil, nil, nil), SQLITE_OK)
+        let cache = LibraryDiskCache(url: database)
+        cache.remember(snapshot)
+        XCTAssertEqual(cache.inventory(snapshot.folder).count, 1)
+        XCTAssertTrue(cache.firstSeen(in: snapshot).isEmpty)
+        let guardRows = """
+        CREATE TRIGGER failOldUpdate BEFORE UPDATE ON inventory BEGIN SELECT RAISE(ABORT,'unexpected update'); END;
+        CREATE TRIGGER failOldDelete BEFORE DELETE ON inventory BEGIN SELECT RAISE(ABORT,'unexpected deletion'); END;
+        """
+        XCTAssertEqual(sqlite3_exec(db, guardRows, nil, nil, nil), SQLITE_OK)
+        try write("old/second.nup")
+        let both = try LibraryScanner.scan(snapshot.folder)
+        cache.remember(both)
+        XCTAssertEqual(cache.inventory(snapshot.folder).count, 2)
+        let times = cache.firstSeen(in: both)
+        XCTAssertEqual(times.count, 1)
+        XCTAssertEqual(times.keys.first?.lastPathComponent, "second.nup")
+        XCTAssertEqual(LibrarySort.added.ordered(both.entries, metadata: [:], descending: false,
+                                                added: times).last?.name, "existing.nup")
     }
 }

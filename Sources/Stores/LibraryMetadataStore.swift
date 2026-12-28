@@ -9,9 +9,29 @@ final class LibraryMetadataStore: ObservableObject {
     private(set) var items: [URL: LibraryItemMetadata] = [:]
     private(set) var generation = UUID()
     private let covers = NSCache<NSURL, NSImage>()
-    private let loader = LibraryMetadataLoader.shared
+    let location: LibraryDiskCache.Location
+    private let loader: LibraryMetadataLoader
+    private final class RemoteReader {
+        weak var value: LibraryMetadataLoader?
+        init(_ value: LibraryMetadataLoader) { self.value = value }
+    }
+    private var remoteReaders: [URL: RemoteReader] = [:]
+
+    // Reuse an in-flight lane when an unrelated volume publishes new rows.
+    // Cancellation can't interrupt a system call already inside SMB.
+    private func reader(for root: URL?) -> LibraryMetadataLoader {
+        guard let root else { return loader }
+        if let active = remoteReaders[root]?.value { return active }
+        let active = LibraryMetadataLoader(cache: location.connect())
+        remoteReaders[root] = RemoteReader(active)
+        return active
+    }
     private var snapshot: LibrarySnapshot?
-    private var task: Task<Void, Never>?
+    private var tasks = [Task<Void, Never>]()
+    private var inventoryTask: Task<Void, Never>?
+    private var remaining = 0
+    var manualFolders = Set<URL>()
+    private var requested = Set<URL>()
     private var context = JobContext()
     private var suspended = false
     private var waiting = [CheckedContinuation<Void, Never>]()
@@ -37,7 +57,10 @@ final class LibraryMetadataStore: ObservableObject {
     private var artworkRequests = Set<URL>()
     private var entryRevisions: [URL: UUID] = [:]
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, cacheURL: URL? = nil) {
+        let location = LibraryDiskCache.Location(defaults: defaults, url: cacheURL)
+        self.location = location
+        loader = location.shared ? LibraryMetadataLoader.shared : LibraryMetadataLoader(cache: location.connect())
         // Old profile preferences must never affect the specification-only app.
         defaults.removeObject(forKey: "libraryMetadataPolicy")
         covers.totalCostLimit = 32 * 1024 * 1024
@@ -46,24 +69,42 @@ final class LibraryMetadataStore: ObservableObject {
 
     func cancel() {
         context.cancel()
-        task?.cancel()
+        tasks.forEach { $0.cancel() }
+        tasks.removeAll()
         resumeWaiters()
         loading = false
     }
 
     func reset() {
         cancel()
+        inventoryTask = nil
         generation = UUID()
         snapshot = nil
         items.removeAll()
         covers.removeAllObjects()
         artworkRequests.removeAll()
+        requested.removeAll()
         entryRevisions.removeAll()
         completed = 0
         revision += 1
     }
 
-    func load(_ snapshot: LibrarySnapshot, incremental: Bool = false) {
+    @discardableResult private func saveInventory(_ catalog: LibrarySnapshot) -> Task<Void, Never> {
+        let task = Task { [loader] in await loader.remember(catalog) }
+        inventoryTask = task
+        return task
+    }
+
+    func firstSeen(in catalog: LibrarySnapshot) async -> [URL: Date] {
+        await inventoryTask?.value
+        guard !Task.isCancelled else { return [:] }
+        let worker = Task.detached(priority: .utility) { [location] in
+            location.connect().firstSeen(in: catalog)
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+    }
+
+    func load(_ snapshot: LibrarySnapshot, incremental: Bool = false, refreshed: Set<URL> = []) {
         cancel()
         let previous = incremental ? self.snapshot : nil
         self.snapshot = snapshot
@@ -75,6 +116,7 @@ final class LibraryMetadataStore: ObservableObject {
         if let previous {
             let old = Dictionary(previous.entries.map { ($0.url, $0) }, uniquingKeysWith: { a, _ in a })
             let retained = Set(snapshot.entries.compactMap { entry -> URL? in
+                if refreshed.contains(where: { LibrarySnapshot.contains(entry.url, in: $0) }) { return nil }
                 guard old[entry.url] == entry, entry.modified != nil,
                       let item = items[entry.url], item.notice == nil else { return nil }
                 return entry.url
@@ -89,21 +131,49 @@ final class LibraryMetadataStore: ObservableObject {
         artworkRequests.removeAll()
         entryRevisions.removeAll()
         completed = items.count; loading = !pending.isEmpty; revision += 1
-        task = Task { [weak self, loader] in
+        // A second root may finish while a user-requested refresh is still
+        // filling artwork. Preserve permission only for those outstanding rows.
+        requested.formIntersection(pending.lazy.filter { !$0.isOffline }.map(\.url))
+        var lanes = [URL?: [LibraryEntry]]()
+        for var entry in pending {
+            let root = snapshot.root(containing: entry.url)
+            if let root, manualFolders.contains(root), !entry.isOffline {
+                if refreshed.contains(root) { requested.insert(entry.url) }
+                if !requested.contains(entry.url) { entry.isOffline = true }
+            }
+            let remote = !entry.isOffline && root.map(snapshot.networkFolders.contains) == true
+            lanes[remote ? root : nil, default: []].append(entry)
+        }
+        remaining = lanes.count
+        let save = saveInventory(snapshot)
+        tasks = [save]
+        remoteReaders = remoteReaders.filter { $0.value.value != nil }
+        for (root, entries) in lanes {
+            // One serial reader per active remote root, independent of the
+            // local cache. Only hold that SQLite connection for this pass.
+            let reader = reader(for: root)
+            tasks.append(read(entries, with: reader, after: save, generation: identifier, job: job))
+        }
+    }
+
+    private func read(_ pending: [LibraryEntry], with reader: LibraryMetadataLoader, after save: Task<Void, Never>,
+                      generation identifier: UUID, job: JobContext) -> Task<Void, Never> {
+        Task { [weak self] in
             var processed = 0, unpublished = false
             let clock = ContinuousClock()
             var lastPublication = clock.now
             guard !Task.isCancelled else { return }
-            await loader.remember(snapshot)
+            await save.value
             for entry in pending {
-                await self?.waitForAccess(job)
+                if !entry.isOffline { await self?.waitForAccess(job) }
                 guard !Task.isCancelled else { break }
                 let entryRevision = self?.entryRevisions[entry.url]
                 let result: LibraryMetadataResult
-                do { result = try await loader.read(entry, context: job) }
+                do { result = try await reader.read(entry, context: job) }
                 catch is CancellationError { break }
                 catch { result = LibraryMetadataResult(item: LibraryItemMetadata(notice: L10n.text("Metadaten nicht lesbar: \(String(describing: error.localizedDescription))"))) }
                 guard !Task.isCancelled, let self, self.generation == identifier else { break }
+                self.requested.remove(entry.url)
                 if self.entryRevisions[entry.url] == entryRevision {
                     self.apply(result, to: entry.url, publish: false)
                     unpublished = true
@@ -117,10 +187,11 @@ final class LibraryMetadataStore: ObservableObject {
                     lastPublication = now
                 }
             }
-            if let self, self.generation == identifier {
+            if !Task.isCancelled, let self, self.generation == identifier {
                 self.completed = self.items.count
                 if unpublished { self.revision += 1 }
-                self.loading = false
+                self.remaining -= 1
+                self.loading = self.remaining > 0
             }
         }
     }
@@ -129,20 +200,33 @@ final class LibraryMetadataStore: ObservableObject {
 
     func ensureCover(for entry: LibraryEntry) {
         guard items[entry.url]?.hasCover == true, cover(for: entry.url) == nil,
+              snapshot?.entries.contains(entry) == true,
               artworkRequests.insert(entry.url).inserted else { return }
         let identifier = generation, job = context, entryRevision = entryRevisions[entry.url]
-        Task { [weak self, loader] in
-            await self?.waitForAccess(job)
-            let result = try? await loader.read(entry, context: job)
+        var source = entry
+        if manualFolders.contains(where: { LibrarySnapshot.contains(entry.url, in: $0) }) {
+            source.isOffline = true
+        }
+        let remote = snapshot?.networkFolders.first { LibrarySnapshot.contains(entry.url, in: $0) }
+        let lane = reader(for: source.isOffline ? nil : remote)
+        Task { [weak self] in
+            if !source.isOffline { await self?.waitForAccess(job) }
+            let result = try? await lane.read(source, context: job)
             guard let self, self.generation == identifier else { return }
             self.artworkRequests.remove(entry.url)
-            if let result, self.entryRevisions[entry.url] == entryRevision { self.apply(result, to: entry.url) }
+            if var result, self.entryRevisions[entry.url] == entryRevision {
+                if source.isOffline, let current = self.items[entry.url] {
+                    guard result.thumbnail != nil else { return }
+                    result.item = current
+                }
+                self.apply(result, to: entry.url)
+            }
         }
     }
 
     func update(_ changes: [URL: LibraryMetadataResult], in catalog: LibrarySnapshot) {
         snapshot = catalog
-        Task { [loader] in await loader.remember(catalog) }
+        saveInventory(catalog)
         for entry in catalog.entries {
             guard let result = changes[entry.url] else { continue }
             entryRevisions[entry.url] = UUID()
@@ -158,7 +242,7 @@ final class LibraryMetadataStore: ObservableObject {
             let previous = snapshot?.entries.first { $0.url == catalog.url }
             snapshot = catalog.snapshot
             if previous != catalog.snapshot.entries.first(where: { $0.url == catalog.url }) {
-                Task { [loader] in await loader.remember(catalog.snapshot) }
+                saveInventory(catalog.snapshot)
             }
         }
         let url = catalog?.url ?? archive.url

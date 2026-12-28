@@ -5,15 +5,19 @@ import SQLite3
 /// successful verification may create a reusable stamp. A failed recheck
 /// invalidates the stamp but keeps the last successful date for the report.
 final class IntegrityHistory {
-    struct Stamp: Codable {
-        let date: Date
+    struct Stamp: Codable, Sendable {
+        /// Last successful check, including when the latest check failed.
+        let date: Date?
         let revision: FileRevision
         let header: Data
         let files: Int
         var valid = true
+        var failedFiles: Int?
+        var repairable: Bool?
 
         func matches(_ url: URL) throws -> Bool {
-            guard valid, files >= 0, header.count == 128, try FileRevision(at: url) == revision else { return false }
+            guard valid, date != nil, failedFiles == nil, repairable != true, files >= 0, header.count == 128,
+                  try FileRevision(at: url) == revision else { return false }
             try ArchiveRepairJournal.requireNoPendingChanges(at: url)
             let input = try regularFile(url)
             defer { try? input.close() }
@@ -91,6 +95,20 @@ final class IntegrityHistory {
         old.valid = false
         save(old, for: url)
     }
+
+    /// Only completed file checks can establish a file error. An unavailable
+    /// share, unreadable header or metadata proposal is not evidence of one.
+    func recordIssue(_ report: ArchiveRepairReport, previous: Date?) {
+        guard let source = report.source, let check = report.fileCheck,
+              check.checked == source.files.count, check.failed > 0 || report.canRepair else {
+            invalidate(report.url)
+            return
+        }
+        let failure = Stamp(date: previous, revision: source.revision, header: source.header,
+                            files: check.checked, valid: false, failedFiles: check.failed > 0 ? check.failed : nil,
+                            repairable: report.canRepair && check.failed == 0)
+        if !save(failure, for: report.url) { invalidate(report.url) }
+    }
 }
 
 struct LibraryIntegrity: Identifiable, Sendable {
@@ -137,7 +155,7 @@ struct LibraryIntegrity: Identifiable, Sendable {
         return .localized("\(String(items.count))/\(String(entries.count)) NUPs · \(String(skipped)) übersprungen · \(String(issues)) auffällig")
     }
 
-    private static func stamp(_ report: ArchiveRepairReport) -> IntegrityHistory.Stamp? {
+    static func stamp(_ report: ArchiveRepairReport) -> IntegrityHistory.Stamp? {
         guard report.deepInspection, report.originalError == nil, report.blockers.isEmpty, !report.canRepair,
               let source = report.source, let check = report.fileCheck,
               check.checked == source.files.count, check.failed == 0 else { return nil }
@@ -147,7 +165,7 @@ struct LibraryIntegrity: Identifiable, Sendable {
     static func record(_ report: ArchiveRepairReport, history: IntegrityHistory = IntegrityHistory()) {
         guard report.deepInspection else { return }
         if let result = stamp(report) { history.save(result, for: report.url) }
-        else { history.invalidate(report.url) }
+        else { history.recordIssue(report, previous: history.last(report.url)?.date) }
     }
 
     /// Called only for a freshly packed archive after the full readback and
@@ -169,7 +187,7 @@ struct LibraryIntegrity: Identifiable, Sendable {
                 details.append(L10n.text("Das Prüfdatum konnte nicht gespeichert werden."))
             }
         } else {
-            history.invalidate(entry.url)
+            history.recordIssue(report, previous: previous)
             state = check?.failed == 0 && report.canRepair ? .review : .failed
             if report.canRepair { details.append(L10n.text("Korrekturen sind über „Diagnose / Reparatur“ verfügbar.")) }
         }
@@ -268,9 +286,10 @@ extension LibraryIntegrity {
         return "\"" + (escape ? "'" : "") + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
-    func export(_ format: Format, to url: URL, language: AppLanguage) throws {
-        try ExchangeOutput.write(to: url) { file in
-            func append(_ value: String) throws { try file.write(contentsOf: Data(value.utf8)) }
+    func export(_ format: Format, to url: URL, language: AppLanguage, context: JobContext = JobContext()) throws {
+        try requireNewDestination(url)
+        // Count the exact UTF-8 length without retaining the complete report in memory.
+        func render(_ append: (String) throws -> Void) throws {
             func row(_ fields: [String], header: Bool = false) throws {
                 if format == .csv {
                     try append(fields.map(Self.csv).joined(separator: ",") + "\r\n")
@@ -315,6 +334,17 @@ extension LibraryIntegrity {
                 }
             }
             if format == .html { try append("</tbody></table></body></html>\n") }
+        }
+        var bytes: UInt64 = 0
+        try render { value in
+            try context.check()
+            bytes += UInt64(value.utf8.count)
+        }
+        try ExchangeOutput.write(to: url, bytes: bytes, context: context) { file in
+            try render { value in
+                try context.check()
+                try file.write(contentsOf: Data(value.utf8))
+            }
         }
     }
 }

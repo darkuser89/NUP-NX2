@@ -12,6 +12,14 @@ final class NUPCoreTests: XCTestCase {
     }
     override func tearDownWithError() throws { try fm.removeItem(at: root) }
 
+    @MainActor func waitForWorkspaceJob(_ store: WorkspaceStore) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while store.busy {
+            if Date() > deadline { throw NUPError("Workspace timed out") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     @discardableResult
     func write(_ relative: String, _ data: Data = Data("hello".utf8)) throws -> URL {
         let url = root.appendingPathComponent(relative)

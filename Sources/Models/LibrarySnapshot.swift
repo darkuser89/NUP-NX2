@@ -35,6 +35,15 @@ struct LibrarySnapshot: Identifiable, Sendable {
              offlineFolders: offlineFolders, networkFolders: networkFolders)
     }
 
+    func addingCopies(_ copies: [LibraryEntry]) -> Self {
+        let added = Set(copies.map(\.url))
+        let updated = entries.filter { !added.contains($0.url) } + copies
+        return replacingEntries(updated.sorted {
+            let order = $0.relativePath.localizedStandardCompare($1.relativePath)
+            return order == .orderedSame ? $0.url.path < $1.url.path : order == .orderedAscending
+        })
+    }
+
     static func contains(_ url: URL, in folder: URL) -> Bool {
         let parts = url.pathComponents, root = folder.pathComponents
         return parts.count > root.count && parts.starts(with: root)
@@ -109,48 +118,5 @@ struct LibrarySnapshot: Identifiable, Sendable {
         let index = updated.firstIndex { $0.relativePath.localizedStandardCompare(item.relativePath) == .orderedDescending }
         updated.insert(item, at: index ?? updated.endIndex)
         return (replacingEntries(updated), item.url)
-    }
-
-    func matching(_ query: String, metadata: [URL: LibraryItemMetadata] = [:]) -> [LibraryEntry] {
-        let key = Self.searchKey(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        return key.isEmpty ? entries : entries.filter {
-            $0.searchKey.contains(key) || metadata[$0.url]?.searchKey?.contains(key) == true
-        }
-    }
-
-    static func searchKey(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "de_DE"))
-    }
-}
-
-struct LibraryFilter: Equatable, Sendable {
-    var codec: NUPCompressionCodec?
-    var duplicatesOnly = false
-    var folder: URL?
-    var favoritesOnly = false
-    var category: String?
-    var smart: LibraryRule?
-    var onlineOnly = false
-
-    func apply(to snapshot: LibrarySnapshot, search: String,
-               metadata: [URL: LibraryItemMetadata], collection: LibraryCollection = .init()) -> [LibraryEntry] {
-        var counts: [UInt64: Int] = [:]
-        if duplicatesOnly {
-            for entry in snapshot.entries {
-                if let id = metadata[entry.url]?.titleID, id != 0 { counts[id, default: 0] += 1 }
-            }
-        }
-        return snapshot.matching(search, metadata: metadata).filter { entry in
-            if onlineOnly && entry.isOffline { return false }
-            if let folder, !LibrarySnapshot.contains(entry.url, in: folder) { return false }
-            if favoritesOnly && !collection.favorites.contains(entry.url.path) { return false }
-            if let category, collection.categories[category]?.contains(entry.url.path) != true { return false }
-            let item = metadata[entry.url]
-            if let smart, !smart.matches(entry, item: item) { return false }
-            if duplicatesOnly && counts[item?.titleID ?? 0, default: 0] < 2 { return false }
-            guard let codec else { return true }
-            guard let compression = item?.compression else { return false }
-            return codec == .raw ? compression.isRawOnly : compression.count(codec) > 0
-        }
     }
 }

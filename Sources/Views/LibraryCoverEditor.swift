@@ -53,9 +53,8 @@ struct LibraryCoverEditor: View {
                 Button(language.text("Cover vormerken")) {
                     guard let chosen else { return }
                     store.saveLibraryCover(draft, package: packageIndex, cover: chosen.data)
-                }.studioPrimaryAction().keyboardShortcut(.defaultAction).disabled(chosen == nil || store.busy || imageLoading)
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(chosen == nil || store.busy || imageLoading)
             }
-            .studioDialogActions()
         }
         .padding(24).frame(width: 610)
         .interactiveDismissDisabled(store.busy || imageLoading)

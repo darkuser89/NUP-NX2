@@ -104,30 +104,32 @@ struct LibraryObservation: ViewModifier {
     private struct Plan: Equatable {
         let interval: Int
         let folders: [URL]
+        let watched: [URL]
         let offline: Set<URL>
         let network: Set<URL>
     }
 
     func body(content: Content) -> some View {
-        let plan = Plan(interval: LibraryPolling.seconds(minutes), folders: disabled ? [] : store.libraryFolders,
-                        offline: store.library?.offlineFolders ?? Set(store.libraryFolders),
-                        network: store.library?.networkFolders ?? [])
+        let watched = disabled ? [] : store.libraryFolders.filter { !store.manualLibraryFolders.contains($0) }
+        let plan = Plan(interval: LibraryPolling.seconds(minutes), folders: store.libraryFolders, watched: watched,
+                        offline: (store.library?.offlineFolders ?? Set(watched)).intersection(watched),
+                        network: (store.library?.networkFolders ?? []).intersection(watched))
         content.task(id: plan) { await watch(plan) }
     }
 
     @MainActor private func watch(_ plan: Plan) async {
-        guard !plan.folders.isEmpty else { return }
+        guard !plan.watched.isEmpty else { return }
         let signal = LibrarySignals()
-        let local = plan.folders.filter { !plan.offline.contains($0) && !plan.network.contains($0) }
+        let local = plan.watched.filter { !plan.offline.contains($0) && !plan.network.contains($0) }
         let events = await Task.detached(priority: .utility) { LibraryEvents(local, signal: signal) }.value
         guard !Task.isCancelled else { return }
         let notifications = NSWorkspace.shared.notificationCenter
         let observers = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didWakeNotification].map {
             notifications.addObserver(forName: $0, object: nil, queue: .main) { notice in
                 if let mount = notice.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
-                    signal.request(Set(plan.folders.filter { $0.path == mount.path || LibrarySnapshot.contains($0, in: mount) }))
+                    signal.request(Set(plan.watched.filter { $0.path == mount.path || LibrarySnapshot.contains($0, in: mount) }))
                 } else {
-                    signal.request(Set(plan.folders))
+                    signal.request(Set(plan.watched))
                 }
             }
         }
@@ -155,7 +157,8 @@ struct LibraryObservation: ViewModifier {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 changed.formUnion(signal.take())
                 if changed.isEmpty { break }
-                if await store.refreshFromDisk(plan.folders, only: changed, interval: plan.interval) { break }
+                // Keep listening even while an earlier SMB request is still pending.
+                if store.scheduleRefresh(plan.folders, only: changed, interval: plan.interval) != nil { break }
             } while !Task.isCancelled
         }
     }

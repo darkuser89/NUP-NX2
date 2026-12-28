@@ -19,10 +19,19 @@ struct NUPArchive: Sendable {
     let revision: FileRevision
     let hasCanonicalUUID: Bool
     let hasCanonicalLayout: Bool
+    let hasDLCOverlay: Bool
     // Unlike legacy streaming containers, appended package tables retain
     // the original, aligned start of the payload area.
     var hasAppendedPackageTOC: Bool { !hasCanonicalLayout && blobOffset < fileSize }
+    private(set) var openedReadOnly = false
     private(set) var permitsEditing = false
+
+    func readOnlySnapshot() -> Self {
+        var copy = self
+        copy.openedReadOnly = true
+        copy.permitsEditing = false
+        return copy
+    }
     private(set) var orderRepairs: [Int] = []
     let romfsRepairs: [ArchiveROMFSRepair]
     private var nodeParents: [Int] = []
@@ -83,7 +92,10 @@ struct NUPArchive: Sendable {
         try require(try raw.sha256 == header.bytes(24, 32), L10n.text("TOC-SHA-256 stimmt nicht überein."))
         try require(try raw.bytes(0, 4) == Data([84, 79, 67, 1]), L10n.text("Ungültiges Inhaltsverzeichnis."))
         self.toc = raw
-        let toc = try appended ? Self.appendedLayout(input, offset: 128, blob: blobOffset, active: raw, context: context) : raw
+        let (toc, overlay) = try appended
+            ? Self.appendedLayout(input, offset: 128, blob: blobOffset, active: raw, context: context)
+            : (raw, false)
+        hasDLCOverlay = overlay
         layoutTOC = toc
         let packageCount = try integer(toc.uint(4, 4))
         try require(try packageCount >= 1 && UInt64(packageCount) == header.uint(72, 4), L10n.text("Ungültige Paketanzahl."))
@@ -224,7 +236,7 @@ struct NUPArchive: Sendable {
     /// the space before the payloads and belongs to the same base game.
     /// Only the header-selected, hash-checked table supplies offsets and names.
     static func appendedLayout(_ input: FileHandle, offset: UInt64, blob: UInt64, active: Data,
-                               context: JobContext = JobContext()) throws -> Data {
+                               context: JobContext = JobContext()) throws -> (toc: Data, overlay: Bool) {
         let front = try readRange(input, offset: offset, count: 112)
         try require(front.count == 112 && active.count >= 112 && blob >= 240 && blob % 16 == 0,
                     L10n.text("Ungültiger TOC-Offset."))
@@ -245,6 +257,11 @@ struct NUPArchive: Sendable {
         try require(pool >= nodes && (pool - nodes) / 4 == dirs + files - packages && (pool - nodes) % 4 == 0,
                     L10n.text("Ungültiger Kindknotenbereich."))
         if packages == current {
+            if try active.uint(16, 8) > files {
+                let previous = try readRange(input, offset: offset, count: integer(pool + length))
+                try DLCOverlay.validate(front: previous, active: active, context: context)
+                return (active, true)
+            }
             let compact = try compactRepeatedDLCs(front: front, active: active, context: context)
             // Only the active base metadata location/length may have changed.
             try require(compact.prefix(80) == front.prefix(80), L10n.text("Ungültiger TOC-Offset."))
@@ -256,7 +273,7 @@ struct NUPArchive: Sendable {
                 try require(bytes == compact[position..<(position + count)], L10n.text("Ungültiger TOC-Offset."))
                 position += count
             }
-            return compact
+            return (compact, false)
         }
         if packages > current {
             // A removed placeholder accounts for a root and an empty romfs.
@@ -268,7 +285,7 @@ struct NUPArchive: Sendable {
                         (1..<Int(current)).allSatisfy({ active[48 + $0 * 64 + 24] == 2 }),
                         L10n.text("Ungültiger TOC-Offset."))
         }
-        return try normalizedDLCFields(active)
+        return (try normalizedDLCFields(active), false)
     }
 
     /// A producer may append fresh empty DLC roots while leaving the original
@@ -488,6 +505,21 @@ struct NUPArchive: Sendable {
     func packageForNode(_ node: Int) -> Int? {
         guard nodePackages.indices.contains(node), nodePackages[node] >= 0 else { return nil }
         return nodePackages[node]
+    }
+
+    /// Only climb new branches. The tree already has validated ownership,
+    /// parent pointers and depth limits, even for read-only archives.
+    func extractionAncestors(of selection: Set<Int>, package: Int, context: JobContext) throws -> Set<Int> {
+        try require(!selection.isEmpty && packages.indices.contains(package), L10n.text("Keine gültige Auswahl."))
+        let root = packages[package].root
+        var parents = Set<Int>()
+        for node in selection {
+            try context.check()
+            try require(node != root && owns(node: node, package: package), L10n.text("Keine gültige Auswahl."))
+            var current = nodeParents[node]
+            while current != root && parents.insert(current).inserted { current = nodeParents[current] }
+        }
+        return parents
     }
 
     /// Validation builds parent/owner tables once, off the UI thread. Lookups

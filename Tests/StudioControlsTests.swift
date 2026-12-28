@@ -3,115 +3,38 @@ import XCTest
 @testable import NUPStudio
 
 final class StudioControlsTests: XCTestCase {
-    func testGlassRequiresOptInAndRespectsAccessibility() {
-        XCTAssertFalse(StudioGlass.enabled(requested: false, reduceTransparency: false, contrast: .standard))
-        XCTAssertFalse(StudioGlass.enabled(requested: true, reduceTransparency: true, contrast: .standard))
-        XCTAssertFalse(StudioGlass.enabled(requested: true, reduceTransparency: false, contrast: .increased))
-        XCTAssertEqual(StudioGlass.enabled(requested: true, reduceTransparency: false, contrast: .standard),
-                       StudioGlass.supported)
-    }
-
-    func testGlassMigrationCombinesEveryPreviousSelectionOnlyOnce() throws {
+    @MainActor func testSettingsFitTheWindowInEveryLanguage() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let keys = ["liquidGlassForMainWindow", "liquidGlassForSidebar", "liquidGlassForPopups"]
-        StudioPreferences.migrateLiquidGlass(in: defaults)
-        XCTAssertFalse(defaults.bool(forKey: StudioPreferences.liquidGlass))
-        for mask in 0..<8 {
-            defaults.removeObject(forKey: StudioPreferences.liquidGlass)
-            for (index, key) in keys.enumerated() {
-                defaults.set(mask & (1 << index) != 0, forKey: key)
-            }
-            StudioPreferences.migrateLiquidGlass(in: defaults)
-            XCTAssertEqual(defaults.bool(forKey: StudioPreferences.liquidGlass), mask != 0)
-            // A later explicit choice must win over all three old keys.
-            defaults.set(mask == 0, forKey: StudioPreferences.liquidGlass)
-            StudioPreferences.migrateLiquidGlass(in: defaults)
-            XCTAssertEqual(defaults.bool(forKey: StudioPreferences.liquidGlass), mask == 0)
-        }
-    }
-
-    @MainActor func testGlassReadsOnlyTheSharedPreferenceAfterMigration() throws {
-        struct Probe: View {
-            var glass = StudioGlass()
-            var body: some View {
-                Color.clear.frame(width: glass.requested ? 100 : 10, height: 10)
-            }
-        }
-        let suite = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(true, forKey: "liquidGlassForSidebar")
-        StudioPreferences.migrateLiquidGlass(in: defaults)
-        for requested in [true, false, true] {
-            defaults.set(requested, forKey: StudioPreferences.liquidGlass)
-            let host = NSHostingView(rootView: Probe().defaultAppStorage(defaults))
-            XCTAssertEqual(host.fittingSize.width, requested ? 100 : 10, accuracy: 0.5)
-        }
-    }
-
-    @MainActor func testGlassSettingsAndDialogActionsFitInBothAppearances() throws {
-        _ = NSApplication.shared
-        let suite = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        XCTAssertFalse(defaults.bool(forKey: StudioPreferences.liquidGlass))
-        for active in [false, true] {
-            defaults.set(active, forKey: StudioPreferences.liquidGlass)
-            for language in [AppLanguage.de, .en, .ro] {
-                let view = VStack {
-                    StudioGlassSettings()
-                    Text(language.text("Sitzungsprotokoll")).padding(20).studioGlassPanel()
-                    HStack {
-                        Button(language.text("Schließen")) {}
-                        Spacer()
-                        Button(language.text("Übernehmen")) {}.studioPrimaryAction()
-                    }.studioDialogActions()
-                }
-                .frame(width: 475)
-                .defaultAppStorage(defaults)
-                .environment(\.appLanguage, language)
-                let size = NSHostingView(rootView: view).fittingSize
-                XCTAssertEqual(size.width, 475, accuracy: 1)
-                XCTAssertGreaterThan(size.height, 80)
-                XCTAssertLessThan(size.height, 300)
+        let updates = StudioUpdates(defaults: defaults)
+        for language in [AppLanguage.de, .en, .ro] {
+            for scheme in [ColorScheme.light, .dark] {
+                let settings = AppSettingsView(choice: .constant(language), updates: updates, refreshJobs: {})
+                    .environment(\.appLanguage, language)
+                    .environment(\.locale, language.locale)
+                    .environment(\.colorScheme, scheme)
+                    .defaultAppStorage(defaults)
+                let size = NSHostingView(rootView: settings).fittingSize
+                XCTAssertEqual(size.width, 550, accuracy: 1)
+                XCTAssertTrue((420...900).contains(size.height))
             }
         }
     }
 
-    @MainActor func testGlassBackdropBlendsBehindItsOwnColumnAndCanChangeMaterial() throws {
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: StudioWindowBackdrop(material: .sidebar))
-        host.frame = NSRect(x: 0, y: 0, width: 240, height: 320)
-        host.layoutSubtreeIfNeeded()
-        func backdrop(in view: NSView) -> NSVisualEffectView? {
-            if let effect = view as? NSVisualEffectView { return effect }
-            for child in view.subviews {
-                if let found = backdrop(in: child) { return found }
+    @MainActor func testWorkspaceSearchKeepsItsSizeWithClearButton() {
+        for language in [AppLanguage.de, .en, .ro] {
+            let placeholder = language.text("Titel, ID, Publisher, Pfad …")
+            let sizes = ["", String(repeating: "Search ", count: 100)].map { query in
+                let field = WorkspaceSearchField(placeholder: placeholder, text: .constant(query))
+                    .environment(\.appLanguage, language)
+                return NSHostingView(rootView: field).fittingSize
             }
-            return nil
-        }
-        let effect = try XCTUnwrap(backdrop(in: host))
-        XCTAssertEqual(effect.blendingMode, .behindWindow)
-        XCTAssertEqual(effect.material, .sidebar)
-        XCTAssertEqual(effect.state, .followsWindowActiveState)
-        host.rootView = StudioWindowBackdrop(material: .underWindowBackground)
-        host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(backdrop(in: host)?.material, .underWindowBackground)
-    }
-
-    @MainActor func testGlassPopoverUsesOnlyTheContentInsets() throws {
-        let suite = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        for enabled in [true, false] {
-            defaults.set(enabled, forKey: StudioPreferences.liquidGlass)
-            let body = Text("Test").frame(width: 310, height: 90).padding(16)
-                .studioPopover().defaultAppStorage(defaults)
-            let size = NSHostingView(rootView: body).fittingSize
-            XCTAssertEqual(size.width, 342, accuracy: 1)
-            XCTAssertEqual(size.height, 122, accuracy: 1)
+            XCTAssertEqual(sizes[0].height, sizes[1].height, accuracy: 1)
+            for size in sizes {
+                XCTAssertTrue((165...290).contains(size.width))
+                XCTAssertGreaterThanOrEqual(size.height, 32)
+            }
         }
     }
 

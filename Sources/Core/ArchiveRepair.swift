@@ -6,7 +6,9 @@ enum ArchiveRepair {
     static func correctOnOpen(_ source: NUPArchive, context: JobContext) throws -> NUPArchive {
         if source.hasAppendedPackageTOC {
             let plan = try ArchiveFilePlan.repair(source, context: context)
-            return try source.repairContainerLayout(plan, context: context)
+            let updated = try source.repairContainerLayout(plan, context: context)
+            context.history?.record(.init(kind: .repair, url: updated.url, detail: L10n.text("Containeraufbau")))
+            return updated
         }
         guard source.hasCanonicalLayout, !source.orderRepairs.isEmpty || !source.hasCanonicalUUID else { return source }
         do {
@@ -19,7 +21,8 @@ enum ArchiveRepair {
             let input = try regularFile(source.url)
             defer { try? input.close() }
             let revision = try FileRevision(handle: input)
-            guard revision.differsOnlyInChangeTime(from: source.revision) else { throw error }
+            guard revision.differsOnlyInChangeTime(from: source.revision) ||
+                  revision.isSMBModeRefresh(from: source.revision, handle: input) else { throw error }
             try ArchiveContentJournal.requireNoPendingChanges(at: source.url)
             let fresh = try NUPArchive(url: source.url, context: context, recoverPendingMetadata: false, validation: .browsing)
             guard fresh.revision == revision, fresh.header == source.header, fresh.toc == source.toc,
@@ -51,7 +54,30 @@ enum ArchiveRepair {
     }
 
     static func apply(_ report: ArchiveRepairReport, selection: Set<ArchiveRepairTarget>? = nil,
+                      metadataPolicy: LibraryMetadataBatch.Policy = .full,
                       context: JobContext = JobContext()) throws -> NUPArchive {
+        let updated = try commit(report, selection: selection, metadataPolicy: metadataPolicy, context: context)
+        if let history = context.history, let before = report.source {
+            let detail = (selection ?? report.repairTargets).map { target -> String in
+                switch target {
+                case .layout: return L10n.text("Containeraufbau")
+                case .uuid: return "UUID"
+                case .package(let index): return L10n.text("Paketkennung") + " #\(index + 1)"
+                case .romfs(let index): return "RomFS #\(index + 1)"
+                case .metadata(let index): return L10n.text("Metadaten") + " #\(index + 1)"
+                }
+            }.sorted().prefix(32).joined(separator: ", ")
+            if report.metadataRepairs.isEmpty {
+                history.record(.init(kind: .repair, url: updated.url, detail: detail))
+            } else {
+                history.edited(before, updated, files: false, kind: .repair, detail: detail)
+            }
+        }
+        return updated
+    }
+
+    private static func commit(_ report: ArchiveRepairReport, selection: Set<ArchiveRepairTarget>?,
+                               metadataPolicy: LibraryMetadataBatch.Policy, context: JobContext) throws -> NUPArchive {
         try require(report.canRepair, L10n.text("Dieser Befund ist nicht sicher automatisch reparierbar."))
         if let plan = report.layoutPlan, let source = report.source {
             try require(selection == nil || selection == [.layout], L10n.text("Containeraufbau muss als vollständige Korrektur ausgewählt werden."))
@@ -64,8 +90,8 @@ enum ArchiveRepair {
             let changes = try report.selectedMetadata(selected, current: current)
             // The editor owns the write lock and the undo journal. Reproduce
             // the evidence under that same lock before touching any bytes.
-            return try current.applyEdits(ArchiveEditRequest(metadata: changes), context: context) { lockedRevision in
-                let fresh = try ArchiveDiagnosis.inspect(report.url, context: context)
+            return try current.applyEdits(ArchiveEditRequest(metadata: changes), context: context, recordHistory: false) { lockedRevision in
+                let fresh = try metadataPolicy.projected(ArchiveDiagnosis.inspect(report.url, context: context))
                 try require(try fresh.source?.revision == lockedRevision &&
                             fresh.source?.matchesMetadataSnapshot(source) == true &&
                             fresh.selectedMetadata(selected) == changes,

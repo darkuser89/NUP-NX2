@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 extension NUPArchive {
     /// Keep package namespaces separate, even when base and update contain the same paths.
@@ -37,63 +36,89 @@ extension NUPArchive {
         try extract(roots: [(root, [])], destination: destination, context: context)
     }
 
-    private func extract(roots: [(Int, [String])], destination: URL, context: JobContext) throws {
+    func extract(package: Int, selection: Set<Int>, destination: URL, context: JobContext) throws {
+        let parents = try extractionAncestors(of: selection, package: package, context: context)
+        try extract(roots: [(packages[package].root, [])], destination: destination, context: context,
+                    selection: selection, parents: parents)
+    }
+
+    private func extract(roots: [(Int, [String])], destination: URL, context: JobContext,
+                         selection: Set<Int>? = nil, parents: Set<Int> = []) throws {
         try requireNewDestination(destination)
         try verify(deep: false, context: context)
-        var planned: [(Int, [String])] = []
-        var stack = Array(roots.reversed())
-        var total = 0.0
-        var collisionKeys = Set<String>()
-        while let (node, path) = stack.popLast() {
-            try context.check()
-            if !path.isEmpty {
-                // Conservative on all volumes: refuse case/Unicode collisions before writing.
-                let key = path.map { $0.precomposedStringWithCanonicalMapping.lowercased() }.joined(separator: "/")
-                try require(collisionKeys.insert(key).inserted, L10n.text("Dateinamen kollidieren auf macOS: \(String(describing: path.joined(separator: "/")))"))
-                planned.append((node, path))
-                total += node < directories.count ? 1 : Double(max(1, files[node - directories.count].size))
+        // Walk the immutable tree twice. Retain one path and one cursor per
+        // level instead of a separate full path for every file in a large dump.
+        func walk(preflight: Bool, visit: (Int, [String]) throws -> Void) throws {
+            func name(_ node: Int) -> String {
+                node < directories.count ? directories[node].name : files[node - directories.count].name
             }
-            if node < directories.count {
-                for child in directories[node].children.reversed() {
-                    let name = child < directories.count ? directories[child].name : files[child - directories.count].name
-                    try safeName(name)
-                    stack.append((child, path + [name]))
+            for (root, base) in roots {
+                try context.check()
+                var path = base
+                if !base.isEmpty { try visit(root, path) }
+                var stack = [(directory: root, next: 0, whole: selection == nil)]
+                while let frame = stack.popLast() {
+                    try context.check()
+                    let children = directories[frame.directory].children
+                    if preflight && frame.next == 0 {
+                        // Sibling names must be distinct even on a volume with
+                        // case folding. Excluded branches cannot collide.
+                        var keys = Set<String>()
+                        for child in children where frame.whole || parents.contains(child) || selection?.contains(child) == true {
+                            try context.check()
+                            let component = name(child)
+                            try safeName(component)
+                            let key = component.precomposedStringWithCanonicalMapping.lowercased()
+                            try require(keys.insert(key).inserted, L10n.text("Dateinamen kollidieren auf macOS: \(String(describing: (path + [component]).joined(separator: "/")))"))
+                        }
+                    }
+                    guard frame.next < children.count else {
+                        if !stack.isEmpty { path.removeLast() }
+                        continue
+                    }
+                    stack.append((frame.directory, frame.next + 1, frame.whole))
+                    let child = children[frame.next]
+                    let whole = frame.whole || selection?.contains(child) == true
+                    guard whole || parents.contains(child) else { continue }
+                    path.append(name(child))
+                    try visit(child, path)
+                    if child < directories.count { stack.append((child, 0, whole)) }
+                    else { path.removeLast() }
                 }
             }
         }
-        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".nup-extract-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: temporary) }
+        var total = 0.0
+        var required: UInt64 = 0
+        try walk(preflight: true) { node, _ in
+            let bytes = node < directories.count ? 0 : files[node - directories.count].size
+            try bounded(required, bytes, by: UInt64(Int64.max))
+            required += bytes
+            total += Double(max(1, bytes))
+        }
+        let stage = try StagedOutput(target: destination, prefix: "extract", folder: true, required: required, context: context)
         let input = try regularFile(url)
         defer { try? input.close() }
         try require(FileRevision(handle: input) == revision, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
-        let packageRoots = Set(roots.map { $0.0 })
         var completed = 0.0
-        for (node, parts) in planned {
-            let target = parts.reduce(temporary) { $0.appendingPathComponent($1) }
+        try walk(preflight: false) { node, parts in
             let message = AppMessage.localized("Entpacke \(String(describing: parts.joined(separator: "/")))")
             try context.report(completed / total, message)
             if node < directories.count {
-                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: packageRoots.contains(node))
+                try stage.makeDirectory(parts[...])
                 completed += 1
             } else {
-                let descriptor = Darwin.open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-                try require(descriptor >= 0, L10n.text("Zieldatei kann nicht angelegt werden."))
-                let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-                defer { try? output.close() }
                 let file = files[node - directories.count]
-                try StreamCodec.consume(file, input: input, context: context) {
-                    try context.write($0, to: output)
-                    completed += Double($0.count)
-                    if completed < total { try context.report(completed / total, message) }
+                try stage.writeFile(parts) { output in
+                    try StreamCodec.consume(file, input: input, context: context) {
+                        try context.write($0, to: output)
+                        completed += Double($0.count)
+                        if completed < total { try context.report(completed / total, message) }
+                    }
                 }
                 if file.size == 0 { completed += 1 }
-                try output.synchronize()
             }
         }
-        try context.check()
-        try revision.requireCurrent(at: url)
-        try publishDirectory(temporary, to: destination)
+        try stage.publish { try revision.requireCurrent(at: url) }
         try? context.report(1, .localized("Entpacken abgeschlossen. Alle geschriebenen Dateien wurden per SHA-256 geprüft."))
     }
 
@@ -124,17 +149,22 @@ extension NUPArchive {
         meta[profile.type(10)] = changes.localizedIcons.isEmpty ? nil : try MetadataCodec.localizedData(changes.localizedIcons)
         records[index].metadata = meta
         if replacingOriginal {
-            try MetadataTransaction.update(archive: self, package: index, metadata: meta, context: context)
+            let updated = try MetadataTransaction.update(archive: self, package: index, metadata: meta, context: context)
+            context.history?.edited(self, updated, files: false)
             return
         }
         // Keep content offsets intact but discard previous metadata blocks.
         let dataEnd = files.reduce(blobOffset) { max($0, $1.offset + $1.storedSize) }
-        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".nup-edit-\(UUID().uuidString).partial")
-        try require(FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]),
-                    L10n.text("Temporäre Datei kann nicht angelegt werden."))
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let output = try FileHandle(forWritingTo: temporary)
-        defer { try? output.close() }
+        var required = dataEnd
+        for record in records {
+            let block = try MetadataCodec.serialize(record.metadata)
+            try require(block.count <= MetadataTransaction.metadataLimit, L10n.text("Metadaten überschreiten das Paketlimit."))
+            try bounded(required, UInt64(block.count), by: UInt64(Int64.max))
+            required += UInt64(block.count)
+        }
+        try ArchiveContentJournal.requireNoPendingChanges(at: destination)
+        let stage = try StagedOutput(target: destination, prefix: "edit", required: required, context: context)
+        let output = stage.handle
         var copied: UInt64 = 0
         while copied < dataEnd {
             try context.report(Double(copied) / Double(max(1, dataEnd)), .localized("Kopiere Containerinhalt …"))
@@ -160,11 +190,13 @@ extension NUPArchive {
         try output.write(contentsOf: newHeader)
         try output.seek(toOffset: newHeader.uint(8, 8))
         try output.write(contentsOf: newTOC)
-        try output.synchronize()
-        _ = try NUPArchive(url: temporary, context: context)
-        try sourceRevision.requireCurrent(at: url)
-        try context.check()
-        try publishFile(temporary, to: destination)
+        try stage.finishWriting()
+        let verified = try NUPArchive(url: stage.url, context: context, recoverPendingMetadata: false)
+        try stage.publish {
+            try ArchiveContentJournal.requireNoPendingChanges(at: destination)
+            try sourceRevision.requireCurrent(at: url)
+            try verified.revision.requireCurrent(at: stage.url)
+        }
         try? context.report(1, .localized("Metadaten als neue NUP-Datei gespeichert."))
     }
 }

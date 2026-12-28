@@ -24,12 +24,18 @@ struct LibraryItemMetadata: Sendable {
     var title: String? {
         didSet { searchKey = title.map(LibrarySnapshot.searchKey) }
     }
-    var titleID: UInt64?
-    var displayVersion: String?
+    var titleID: UInt64? {
+        didSet { idKey = titleID.flatMap { $0 == 0 ? nil : String(format: "%016llx", $0) } }
+    }
+    var displayVersion: String? {
+        didSet { versionKey = displayVersion.map(LibrarySnapshot.searchKey) }
+    }
     var internalVersion: UInt32?
     var includesGame = false
     var hasPublisher = false
-    var publisher: String?
+    var publisher: String? {
+        didSet { publisherKey = publisher.map(LibrarySnapshot.searchKey) }
+    }
     var packages: [LibraryPackageSummary]?
     var hasDisplayVersion = false
     var dlcCount = 0
@@ -39,6 +45,9 @@ struct LibraryItemMetadata: Sendable {
     var revision: FileRevision?
     var archiveHeader: Data?
     private(set) var searchKey: String?
+    private(set) var publisherKey: String?
+    private(set) var versionKey: String?
+    private(set) var idKey: String?
 
     init(title: String? = nil, hasCover: Bool = false, notice: String? = nil) {
         self.title = title

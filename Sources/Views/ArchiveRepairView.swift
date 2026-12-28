@@ -27,6 +27,9 @@ struct ArchiveRepairView: View {
                              subtitle: report.url.path)
                 .help(report.url.path)
             Divider()
+            if report.deepInspection, let check = report.fileCheck, check.failed > 0 {
+                ArchiveSourceRepairView(store: store, report: report)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if report.fileCheck != nil || report.source != nil {
@@ -118,13 +121,15 @@ struct ArchiveRepairView: View {
                     }
                     ForEach(report.warnings, id: \.self) { Text($0).font(.callout).foregroundStyle(.secondary) }
                     ForEach(report.blockers, id: \.self) { Label($0, systemImage: "exclamationmark.octagon").foregroundStyle(.primary).textSelection(.enabled) }
-                    if report.blockers.isEmpty && !report.canRepair {
+                    if report.blockers.isEmpty && !report.canRepair && (report.fileCheck?.failed ?? 0) == 0 {
                         Label(language.text("Keine sicher korrigierbaren Abweichungen gefunden."), systemImage: "checkmark.circle")
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(minHeight: 195, idealHeight: 330, maxHeight: 365)
             Divider()
-            Text(report.repairsOrder
+            Text((report.fileCheck?.failed ?? 0) > 0
+                 ? language.text("Die Kopie übernimmt Metadaten und intakte Dateien der geprüften NUP. Beide Eingaben bleiben unverändert. Separate Strukturkorrekturen betreffen das Original.")
+                 : report.repairsOrder
                  ? language.text("Die App sortiert die Einträge nach UTF-8 und korrigiert bei Bedarf die UUID. Ein Rücknahmeprotokoll schützt den Vorgang. Metadaten und Spieldaten bleiben unverändert.")
                  : report.layoutPlan != nil
                  ? language.text("„Containeraufbau reparieren“ aktualisiert diese NUP direkt, ohne erneute Kompression. Betroffene Datenblöcke werden kopiert und zurückgeprüft. Ein Rücknahmeprotokoll schützt den Vorgang. Nach erfolgreicher Reparatur ist der Container bearbeitbar.")
@@ -144,12 +149,16 @@ struct ArchiveRepairView: View {
                     Button(language.text("Schließen")) { store.repairReport = nil; store.repairError = nil }.keyboardShortcut(.cancelAction)
                     Button(report.deepInspection ? language.text("Erneut vollständig prüfen") : language.text("Vollständig prüfen")) { store.inspect(report.url, deep: true) }
                     Spacer()
-                    Button(report.layoutPlan != nil || report.uuidOnly ? repairTitle : language.text("Auswahl reparieren (\(String(describing: selection.count)))")) { store.repair(report, selection: selection) }
-                        .studioPrimaryAction()
-                        .disabled(!report.canRepair || selection.isEmpty || validatedSelection != selection || store.hasPendingEdits)
+                    if store.isProtected(report.url) {
+                        Label(language.text("Nur lesen"), systemImage: "lock.fill").foregroundStyle(.secondary)
+                    }
+                    if report.canRepair || (report.fileCheck?.failed ?? 0) == 0 {
+                        Button(report.layoutPlan != nil || report.uuidOnly ? repairTitle : language.text("Auswahl reparieren (\(String(describing: selection.count)))")) { store.repair(report, selection: selection) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(store.isProtected(report.url) || !report.canRepair || selection.isEmpty || validatedSelection != selection || store.hasPendingEdits)
+                    }
                 }
             }
-            .studioDialogActions()
         }.padding(24).frame(width: 810).interactiveDismissDisabled(store.busy)
             .task(id: selection) {
                 validatedSelection = nil; selectionError = nil

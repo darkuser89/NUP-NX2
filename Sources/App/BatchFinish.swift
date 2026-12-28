@@ -15,7 +15,7 @@ enum BatchFinish: CaseIterable {
 
     static func completed(_ report: ConversionReport, sources: [URL]) -> Bool {
         let expected = Set(sources)
-        guard !report.cancelled, !report.stoppedForNetwork, report.errorCount == 0,
+        guard !report.interrupted, !report.cancelled, !report.stoppedForNetwork, report.errorCount == 0,
               sources.count == expected.count, report.items.count == expected.count,
               Set(report.items.map(\.id)) == expected else { return false }
         var hasOutput = false

@@ -12,6 +12,9 @@ struct ArchiveFileCheck: Sendable {
     var reused = 0
     var failed = 0
     var failures: [ArchiveFileFailure] = []
+    // The report caps detailed strings, but a repair must account for every
+    // failed file, including aliases of a shared payload beyond that cap.
+    var failedIndices = IndexSet()
     static let detailLimit = 10_000
 }
 
@@ -29,6 +32,9 @@ enum ArchiveInspection {
         let check = try verifyFiles(in: source, input: input, context: context)
         report.fileCheck = check
         try context.report(1, .localized("\(String(describing: check.checked)) Dateien geprüft · \(String(describing: check.failed)) Dateifehler."))
+        if LibraryIntegrity.stamp(report) != nil {
+            context.history?.record(.init(kind: .verified, url: url, detail: "SHA-256"))
+        }
         return report
     }
 
@@ -76,6 +82,7 @@ enum ArchiveInspection {
                 if creating { throw error }
                 try source.revision.requireCurrent(at: url)
                 check.failed += 1
+                check.failedIndices.insert(index)
                 if check.failures.count < ArchiveFileCheck.detailLimit {
                     let node = source.directories.count + index
                     guard let package = source.packageForNode(node),

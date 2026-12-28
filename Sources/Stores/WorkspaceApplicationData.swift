@@ -52,17 +52,19 @@ extension WorkspaceStore {
         }
     }
 
-    func repairLibraryMetadata() {
+    func repairLibraryMetadata(selected: Set<URL>? = nil, policy: LibraryMetadataBatch.Policy = .standard) {
         guard !busy, !hasPendingEdits, let batch = metadataBatch, batch.readyCount > 0,
               let library else { return }
+        let targets = Set(batch.items.filter { $0.eligible(for: policy) && selected?.contains($0.id) != false }.map(\.id))
+        guard !targets.isEmpty else { return }
         let urls = Set(library.entries.lazy.filter { !$0.isOffline }.map(\.url))
-        guard batch.items.allSatisfy({ $0.state != .ready || urls.contains($0.id) }) else {
+        guard targets.isSubset(of: urls) else {
             status = .localized("Bibliothek offline. Verbinde das Laufwerk und lies die Bibliothek erneut ein.")
             return
         }
         let opened = archive
         perform(.localized("Metadaten reparieren")) { context in
-            let result = batch.repair(opened: opened, context: context)
+            let result = batch.repair(opened: opened, selected: targets, policy: policy, context: context)
             return JobResult(message: result.batch.summary, archive: result.opened,
                              metadataResult: result, preferLibrary: true)
         }

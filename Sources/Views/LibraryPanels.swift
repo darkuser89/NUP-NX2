@@ -1,5 +1,66 @@
 import SwiftUI
 
+struct LibrarySortMenu: View {
+    @Environment(\.appLanguage) private var language
+    @AppStorage(LibraryDiskCache.disabledKey) private var cacheDisabled = false
+    @Binding var sort: LibrarySort
+    @Binding var descending: Bool
+    let columns: Binding<TableColumnCustomization<LibraryEntry>>?
+
+    var body: some View {
+        let direction = descending ? language.text("Absteigend") : language.text("Aufsteigend")
+        let title = language.text("Sortieren") + " · " + sort.label(language) + " · " + direction
+        Menu {
+            Picker(language.text("Sortieren"), selection: Binding(
+                get: { sort },
+                set: { field in
+                    if sort != field {
+                        sort = field
+                        descending = field.descendingByDefault
+                    }
+                })) {
+                ForEach(LibrarySort.allCases, id: \.self) { field in
+                    Text(field.label(language)).tag(field).disabled(cacheDisabled && field == .added)
+                }
+            }.pickerStyle(.inline)
+            Divider()
+            Picker(language.text("Reihenfolge"), selection: $descending) {
+                Label(language.text("Aufsteigend"), systemImage: "arrow.up").tag(false)
+                Label(language.text("Absteigend"), systemImage: "arrow.down").tag(true)
+            }.pickerStyle(.inline)
+            if let columns {
+                Divider()
+                Menu(language.text("Spalten")) {
+                    column("compression", language.text("Kompression"), in: columns, visible: true)
+                    column("size", language.text("Größe"), in: columns, visible: true)
+                    column("version", language.text("Version"), in: columns)
+                    column("dlc", language.text("DLC-Anzahl"), in: columns)
+                    column("publisher", language.text("Publisher"), in: columns)
+                    column("titleID", language.text("Titel-ID"), in: columns)
+                    column("modified", language.text("Änderungsdatum"), in: columns)
+                    column("added", language.text("Hinzugefügt"), in: columns)
+                        .disabled(cacheDisabled)
+                    Divider()
+                    Button(language.text("Spalten zurücksetzen")) { columns.wrappedValue = .init() }
+                }
+            }
+        } label: {
+            Label(title, systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+        }
+        .fixedSize().help(title).accessibilityLabel(title)
+    }
+
+    private func column(_ id: String, _ title: String, in columns: Binding<TableColumnCustomization<LibraryEntry>>,
+                        visible: Bool = false) -> some View {
+        Toggle(title, isOn: Binding(get: {
+            let current = columns.wrappedValue[visibility: id]
+            return current == .automatic ? visible : current == .visible
+        }, set: { enabled in
+            columns.wrappedValue[visibility: id] = enabled ? .visible : .hidden
+        }))
+    }
+}
+
 struct LibraryRuleEditor: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.dismiss) private var dismiss
@@ -51,7 +112,6 @@ struct LibraryRuleEditor: View {
                     if let rule = draft.validated(among: rules) { save(rule); dismiss() }
                 }.keyboardShortcut(.defaultAction).disabled(draft.validated(among: rules) == nil)
             }
-            .studioDialogActions()
         }.padding(20).frame(width: 450)
     }
 }

@@ -112,10 +112,9 @@ private struct PackageArtworkView: View {
                     Button(language.text("Alle auswählen")) { selected = Set(plan.pictures.map(\.tag)) }
                     Button(language.text("Keine")) { selected.removeAll() }
                     Button(language.text("Vormerken (\(String(selected.count)))")) { apply(plan) }
-                        .studioPrimaryAction().disabled(selected.isEmpty || store.busy)
+                        .buttonStyle(.borderedProminent).disabled(selected.isEmpty || store.busy)
                 }
             }
-            .studioDialogActions()
         }
         .padding(22).frame(width: 708, height: 535)
         .task {

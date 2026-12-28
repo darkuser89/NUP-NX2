@@ -114,12 +114,41 @@ extension NUPCoreTests {
         let blocks = [Data](repeating: lz4CompressedBlock, count: 8193)
         var plain = Data()
         for _ in blocks { plain.append(lz4PlainBlock) }
-        var size = 0
-        try consumeLZ4(lz4Extent(blocks), plain: plain) { size += $0.count }
-        XCTAssertEqual(size, plain.count)
+        var sizes: [Int] = []
+        try consumeLZ4(lz4Extent(blocks), plain: plain) { sizes.append($0.count) }
+        XCTAssertEqual(sizes, Array(repeating: StreamCodec.chunkSize, count: 32) + [4096])
         var damaged = lz4Extent(blocks)
         damaged.put(0, at: 16 + 8192 * 8, width: 8)
         XCTAssertThrowsError(try consumeLZ4(damaged, plain: plain))
+    }
+
+    func testLZ4BMixedBatchesPreserveTailAndValidateEveryBlock() throws {
+        let raw = Data(repeating: 12, count: 4096)
+        var blocks: [Data] = []
+        var plain = Data()
+        for index in 0..<512 {
+            let compressed = index >= 256 && index.isMultiple(of: 2)
+            blocks.append(compressed ? lz4CompressedBlock : raw)
+            plain.append(compressed ? lz4PlainBlock : raw)
+        }
+        blocks.append(Data("end".utf8))
+        plain.append(blocks.last!)
+        var chunks = [Data]()
+        try consumeLZ4(lz4Extent(blocks), plain: plain) { chunks.append($0) }
+        XCTAssertEqual(chunks.map(\.count), [1 << 20, 1 << 20, 3])
+        XCTAssertEqual(chunks.reduce(Data(), +), plain)
+        // Total stored size is unchanged, but one block now exceeds 4 KiB.
+        var bad = lz4Extent(blocks)
+        let edge = 16 + 14 * 8
+        bad.put(try bad.uint(edge, 8) + 1, at: edge, width: 8)
+        XCTAssertThrowsError(try consumeLZ4(bad, plain: plain) { _ in XCTFail("Invalid batch escaped") })
+        let job = JobContext()
+        var delivered = 0
+        XCTAssertThrowsError(try consumeLZ4(lz4Extent(blocks), plain: plain, context: job) { _ in
+            delivered += 1
+            job.cancel()
+        }) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(delivered, 1)
     }
 
     private func noncanonicalUUIDFixture() throws -> URL {
@@ -173,10 +202,51 @@ extension NUPCoreTests {
         XCTAssertTrue(valid.hasCanonicalUUID); XCTAssertTrue(valid.permitsEditing)
     }
 
+    @MainActor func testOpenModesRequireConsentAndKeepReadOnlySnapshotsLocked() async throws {
+        let url = try noncanonicalUUIDFixture(), before = try Data(contentsOf: url)
+        let suite = "OpenMode-\(UUID())", preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: preferences)
+        XCTAssertEqual(ArchiveOpenMode.selected(in: preferences), .ask)
+        preferences.set(ArchiveOpenMode.readOnly.rawValue, forKey: ArchiveOpenMode.key)
+        store.open(url)
+        try await waitForWorkspaceJob(store)
+        XCTAssertTrue(store.isProtected(url))
+        XCTAssertNil(store.repairReport)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+
+        preferences.removeObject(forKey: ArchiveOpenMode.key)
+        store.open(url)
+        try await waitForWorkspaceJob(store)
+        let report = try XCTUnwrap(store.repairReport)
+        XCTAssertTrue(report.uuidOnly && report.canRepair)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        store.repair(report)
+        try await waitForWorkspaceJob(store)
+        XCTAssertTrue(try XCTUnwrap(store.archive).permitsEditing)
+        XCTAssertNil(store.repairReport)
+        let repaired = try Data(contentsOf: url)
+        XCTAssertNotEqual(repaired, before)
+
+        preferences.set(ArchiveOpenMode.readOnly.rawValue, forKey: ArchiveOpenMode.key)
+        store.open(url)
+        try await waitForWorkspaceJob(store)
+        let snapshot = try XCTUnwrap(store.archive)
+        XCTAssertTrue(snapshot.hasCanonicalUUID && snapshot.openedReadOnly)
+        XCTAssertFalse(snapshot.permitsEditing)
+        XCTAssertNil(store.editDraft)
+        try snapshot.verify(deep: true, context: JobContext())
+        let target = root.appendingPathComponent("locked-extraction")
+        try snapshot.extract(package: 0, subtree: nil, destination: target, context: JobContext())
+        XCTAssertTrue(fm.fileExists(atPath: target.appendingPathComponent("romfs/large.bin").path))
+        XCTAssertEqual(try Data(contentsOf: url), repaired)
+    }
+
     @MainActor func testWorkspaceOpensLockedUUIDReadOnlyAndRepairsWhenWritable() async throws {
         let url = try noncanonicalUUIDFixture(), before = try Data(contentsOf: url)
         let suite = "NUPUUIDBrowsing-\(UUID().uuidString)", preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(ArchiveOpenMode.automatic.rawValue, forKey: ArchiveOpenMode.key)
         let store = WorkspaceStore(defaults: preferences)
         func finish() async throws {
             let deadline = Date().addingTimeInterval(10)
@@ -250,6 +320,7 @@ extension NUPCoreTests {
         let suite = "Order-\(UUID().uuidString)"
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(ArchiveOpenMode.automatic.rawValue, forKey: ArchiveOpenMode.key)
         let store = WorkspaceStore(defaults: preferences)
         func open() async throws {
             store.open(url)

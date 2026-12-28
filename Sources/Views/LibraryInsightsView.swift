@@ -8,6 +8,8 @@ struct LibraryInsightsView: View {
     let selection: Set<URL>
     @ObservedObject var metadata: LibraryMetadataStore
     @ObservedObject var store: WorkspaceStore
+    let checks: LibraryCheckIndex?
+    let filterLibrary: (LibraryCondition) -> Void
     @State private var selectedOnly = false
     @State private var page = Page.totals
     @State private var insights: LibraryInsights?
@@ -16,11 +18,14 @@ struct LibraryInsightsView: View {
     private enum Page { case totals, storage, versions, duplicates, files }
 
     init(entries: [LibraryEntry], selection: Set<URL>, metadata: LibraryMetadataStore,
-         store: WorkspaceStore, compareFiles: Bool = false) {
+         store: WorkspaceStore, compareFiles: Bool = false, checks: LibraryCheckIndex?,
+         filterLibrary: @escaping (LibraryCondition) -> Void) {
         self.entries = entries
         self.selection = selection
         self.metadata = metadata
         self.store = store
+        self.checks = checks
+        self.filterLibrary = filterLibrary
         _selectedOnly = State(initialValue: compareFiles)
         _page = State(initialValue: compareFiles ? .files : .totals)
     }
@@ -28,6 +33,7 @@ struct LibraryInsightsView: View {
     private struct Scope: Equatable {
         let selectedOnly: Bool
         let revision: Int
+        let checksID: UUID?
     }
 
     @MainActor private final class Comparison: ObservableObject {
@@ -123,7 +129,7 @@ struct LibraryInsightsView: View {
             }.labelsHidden().pickerStyle(.segmented).disabled(store.busy)
             if metadata.loading && page != .duplicates && page != .files {
                 ProgressView(value: Double(metadata.completed), total: Double(max(1, entries.count))) {
-                    Text(language.text("Metadaten"))
+                    Text(language.text("Vorläufige Statistik · Metadaten werden geladen …"))
                 }
             }
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -136,16 +142,16 @@ struct LibraryInsightsView: View {
             comparison.reset()
             insights = nil
         }
-        .task(id: Scope(selectedOnly: selectedOnly, revision: metadata.revision)) {
+        .task(id: Scope(selectedOnly: selectedOnly, revision: metadata.revision, checksID: checks?.id)) {
             // Coalesce publications while a large library is still loading.
             if metadata.loading {
                 do { try await Task.sleep(for: .milliseconds(150)) }
                 catch { return }
             }
             let files = selectedOnly ? entries.filter { selection.contains($0.url) } : entries
-            let items = metadata.items
+            let items = metadata.items, index = checks
             let snapshot = await Task.detached(priority: .utility) {
-                LibraryInsights(entries: files, metadata: items)
+                LibraryInsights(entries: files, metadata: items, checks: index)
             }.value
             if !Task.isCancelled { insights = snapshot }
         }
@@ -180,11 +186,10 @@ struct LibraryInsightsView: View {
                 if page == .duplicates {
                     Button(language.text("Inhalte vergleichen")) {
                         comparison.run(entries: scope, store: store)
-                    }.studioPrimaryAction().disabled(scope.filter { !$0.isOffline }.count < 2)
+                    }.buttonStyle(.borderedProminent).disabled(scope.filter { !$0.isOffline }.count < 2)
                 }
             }
         }
-        .studioDialogActions()
     }
 
     private func bytes(_ count: Int64?) -> String {
@@ -218,6 +223,12 @@ struct LibraryInsightsView: View {
                         metric(language.text("Mehrbedarf"), "plus.circle", bytes(-saved))
                     } else {
                         metric(language.text("Ersparnis"), "arrow.down.right.and.arrow.up.left", bytes(stats.savedBytes))
+                    }
+                }
+                if checks != nil {
+                    LibraryConditionPanel(counts: stats.conditions, selectedOnly: selectedOnly) { condition in
+                        filterLibrary(condition)
+                        dismiss()
                     }
                 }
                 Text(language.text("Spiele zählen einmal je Titel-ID. DLC-Pakete zählen pro NUP."))
@@ -326,5 +337,54 @@ struct LibraryInsightsView: View {
                 }
             }
         }
+    }
+}
+
+struct LibraryConditionPanel: View {
+    @Environment(\.appLanguage) private var language
+    let counts: [LibraryCondition: Int]
+    let selectedOnly: Bool
+    let show: (LibraryCondition) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(language.text("Zustand der Bibliothek")).font(.headline).foregroundStyle(.primary)
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 4) {
+                    row(.verified, "checkmark.circle", .green)
+                    row(.unchecked, "clock", .secondary)
+                    row(.fileErrors, "exclamationmark.octagon", .red)
+                    row(.repairable, "wrench.and.screwdriver", .orange)
+                    row(.unreadable, "doc.badge.ellipsis", .orange)
+                }
+                Divider()
+                VStack(spacing: 4) {
+                    row(.missingMetadata, "exclamationmark.triangle", .orange)
+                    row(.missingCover, "photo", .secondary)
+                    row(.missingVersion, "number", .secondary)
+                    row(.offline, "externaldrive.badge.exclamationmark", .secondary)
+                }
+            }
+            Text(language.text("Prüfstatus laut lokalem Verlauf für den geladenen Dateistand. Eine NUP kann mehrere Hinweise haben."))
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func row(_ condition: LibraryCondition, _ icon: String, _ color: Color) -> some View {
+        let count = counts[condition, default: 0]
+        let actionable = !selectedOnly && count > 0
+        return Button { show(condition) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon).frame(width: 18).foregroundStyle(count > 0 ? color : Color.secondary)
+                Text(condition.label(language))
+                Spacer(minLength: 4)
+                Text(String(count)).monospacedDigit().fontWeight(.medium)
+                Image(systemName: "chevron.right").font(.caption2).opacity(actionable ? 1 : 0)
+            }
+            .foregroundStyle(count > 0 ? Color.primary : Color.secondary)
+            .padding(.vertical, 3).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!actionable)
+        .help(actionable ? language.text("In der Bibliothek anzeigen") : condition.label(language))
     }
 }

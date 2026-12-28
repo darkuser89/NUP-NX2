@@ -55,6 +55,8 @@ struct SavedBatch: Codable, Sendable {
         let modified: Date?
         let archiveHeader: Data?
         var pendingOutput: PendingOutput?
+        var held: Bool?
+        var failed: Bool?
 
         var entry: LibraryEntry {
             LibraryEntry(url: source, relativePath: relativePath, size: size, modified: modified,
@@ -65,6 +67,20 @@ struct SavedBatch: Codable, Sendable {
     private let codec: UInt8
     private let level: Int
     var items: [Item]
+    var scheduledAt: Date?
+    var runnable: [Item] { items.filter { $0.held != true } }
+
+    enum Action { case up, down, hold, skip }
+    mutating func change(_ url: URL, action: Action) {
+        guard let index = items.firstIndex(where: { $0.source == url }) else { return }
+        switch action {
+        case .up: if index > 0 { items.swapAt(index, index - 1) }
+        case .down: if index + 1 < items.count { items.swapAt(index, index + 1) }
+        case .hold: items[index].held = items[index].held != true
+        case .skip: if items[index].pendingOutput == nil { items.remove(at: index) }
+        }
+        if runnable.isEmpty { scheduledAt = nil }
+    }
     var options: ArchiveConversionOptions {
         .init(codec: NUPCompressionCodec(rawValue: codec) ?? .raw, level: level)
     }
@@ -83,7 +99,7 @@ struct SavedBatch: Codable, Sendable {
             let keep = old?.destination == task.destination && old?.archiveHeader == task.source.archiveHeader
             return Item(source: entry.url, destination: task.destination, relativePath: entry.relativePath,
                         size: entry.size, modified: entry.modified, archiveHeader: task.source.archiveHeader,
-                        pendingOutput: keep ? old?.pendingOutput : nil)
+                        pendingOutput: keep ? old?.pendingOutput : nil, failed: keep ? old?.failed : nil)
         }
     }
 

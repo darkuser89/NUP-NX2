@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ArchiveView: View {
     @Environment(\.appLanguage) private var language
-    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     let archive: NUPArchive
     @State private var search = ""
@@ -46,10 +45,10 @@ struct ArchiveView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .studioWindowHeader(glass)
-                .background(LinearGradient(colors: [Color.studioAccent.opacity(glass ? 0 : 0.07), .clear],
+                .studioWindowHeader()
+                .background(LinearGradient(colors: [Color.studioAccent.opacity(0.07), .clear],
                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-            Divider().opacity(glass ? 0 : 1)
+            Divider()
             HStack(spacing: 12) {
                 Picker(language.text("Ansicht"), selection: $store.showingArchiveMetadata) {
                     Text(language.text("Inhalte")).tag(false)
@@ -58,7 +57,7 @@ struct ArchiveView: View {
                 Spacer(minLength: 0)
                 if !store.showingArchiveMetadata {
                     fileActions
-                    WorkspaceSearchField(glass: glass, placeholder: language.text("Dateien suchen"), text: $search)
+                    WorkspaceSearchField(placeholder: language.text("Dateien suchen"), text: $search)
                         .disabled(store.fileSelection != nil)
                 } else {
                     Text(archive.permitsEditing
@@ -112,7 +111,10 @@ struct ArchiveView: View {
     }
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !archive.hasCanonicalLayout {
+            if archive.openedReadOnly {
+                Label(language.text("Nur lesen · Zum Bearbeiten den Öffnungsmodus ändern und erneut öffnen."), systemImage: "lock.fill")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if !archive.hasCanonicalLayout {
                 HStack(spacing: 12) {
                     Label(language.text("Nur Lesen · Abweichender Containeraufbau. Prüfen und Entpacken sind verfügbar."), systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange)
@@ -185,6 +187,7 @@ struct ArchiveView: View {
                     }
                     Divider()
                     Button(language.text("Kompression konvertieren …"), action: store.showConversion)
+                    extractSelectionButton(selection).disabled(store.showingArchiveMetadata)
                     Button(language.text("Gesamte NUP entpacken …") + " · " + archive.compression.unpackedSize,
                            action: store.extractAll)
                     Button(language.text("Nur ausgewähltes Paket entpacken …") + " · " + archive.compression(package: package.id).unpackedSize) {
@@ -257,8 +260,17 @@ struct ArchiveView: View {
             .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
     }
 
+    private func extractSelectionButton(_ nodes: Set<Int>) -> some View {
+        Button { store.extractSelection(nodes) } label: {
+            Label(language.text("Auswahl entpacken …"), systemImage: "square.and.arrow.down")
+        }
+        .disabled(!resultsReady || store.busy || nodes.isEmpty || nodes.contains(where: { $0 < 0 }))
+        .help(language.text("Auswahl entpacken …"))
+    }
+
     private var fileActions: some View {
         HStack(spacing: 6) {
+            extractSelectionButton(selection)
             Button { store.addFiles(directory: destination.directory) } label: {
                 Label(language.text("Dateien hinzufügen …"), systemImage: "plus")
             }.disabled(!archive.permitsEditing).help(language.text("Dateien hinzufügen …"))
@@ -320,6 +332,9 @@ struct ArchiveView: View {
                 }.width(80)
             }
             .padding(.horizontal, 14)
+            .contextMenu(forSelectionType: Int.self) { nodes in
+                extractSelectionButton(nodes)
+            }
             .accessibilityLabel(language.text("Inhalte"))
             .disabled(store.busy || !resultsReady)
             .overlay {

@@ -70,11 +70,10 @@ struct LibraryNamingView: View {
                     if report == nil {
                         Button((plan.undoID == nil ? language.text("Umbenennen") : language.text("Rückgängig")) + " (\(count))") {
                             store.applyNames(template: template, excluding: excluded)
-                        }.studioPrimaryAction().disabled(count == 0)
+                        }.buttonStyle(.borderedProminent).disabled(count == 0)
                     }
                 }
             }
-            .studioDialogActions()
         }
         .padding(24).frame(width: 720, height: 530)
         .interactiveDismissDisabled(store.busy)

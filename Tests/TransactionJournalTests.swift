@@ -162,6 +162,50 @@ extension NUPCoreTests {
         }
     }
 
+    func testSMBRepairAfterDirectoryEnumeration() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path).appendingPathComponent(".nup-order-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let (grouped, expected) = try foldersFirstFixture()
+        let target = folder.appendingPathComponent("order.nup")
+        try Data(contentsOf: grouped).write(to: target)
+        let source = try NUPArchive(url: target, validation: .browsing)
+        let listing = try LibraryScanner.scan(folder)
+        XCTAssertEqual(listing.entries.count, 1)
+        let ordered = try ArchiveRepair.correctOnOpen(source, context: JobContext())
+        try ordered.revision.requireCurrent(at: target)
+        XCTAssertEqual(try Data(contentsOf: target), expected)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["order.nup"])
+    }
+
+    func testSMBRepairStillRejectsChangedFileAfterDirectoryEnumeration() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path).appendingPathComponent(".nup-change-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let (grouped, _) = try foldersFirstFixture()
+        let target = folder.appendingPathComponent("changed.nup")
+        try Data(contentsOf: grouped).write(to: target)
+        let source = try NUPArchive(url: target, validation: .browsing)
+        var changed = try Data(contentsOf: target)
+        let offset = try XCTUnwrap(source.files.first { $0.size > 0 }?.offset)
+        changed[Int(offset)] ^= 1
+        let writer = try regularFile(target, writable: true)
+        try writer.seek(toOffset: offset)
+        try writer.write(contentsOf: Data([changed[Int(offset)]]))
+        try writer.close()
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: target.path)
+        _ = try LibraryScanner.scan(folder)
+        XCTAssertThrowsError(try ArchiveRepair.correctOnOpen(source, context: JobContext()))
+        XCTAssertEqual(try Data(contentsOf: target), changed)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["changed.nup"])
+    }
+
     func testMetadataTransactionsOnRequestedSMBFolder() throws {
         guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
             throw XCTSkip("Set NUP_STUDIO_SMB_TEST_FOLDER to run the optional network-volume integration test.")

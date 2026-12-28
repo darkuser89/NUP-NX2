@@ -131,7 +131,7 @@ struct ArchiveContentJournal {
                             L10n.text("Ungültiger Wiederherstellungsbereich."))
                 // Recompute the exact same layout from the saved prefix, even
                 // after a torn write. Only verified duplicate pairs may vanish.
-                expectedTOC = try NUPArchive.appendedLayout(input, offset: 176 + 128, blob: oldBlob, active: oldTOC)
+                expectedTOC = try NUPArchive.appendedLayout(input, offset: 176 + 128, blob: oldBlob, active: oldTOC).toc
             }
             let pc = try integer(expectedTOC.uint(4, 4)), dc = try integer(expectedTOC.uint(8, 8))
             let fc = try integer(expectedTOC.uint(16, 8))

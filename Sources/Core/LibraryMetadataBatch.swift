@@ -4,6 +4,69 @@ import CryptoKit
 /// Only keep a small description of each preview. Even a single archive's
 /// file table and language artwork can occupy hundreds of megabytes.
 struct LibraryMetadataBatch: Sendable {
+    enum Field: CaseIterable, Hashable, Sendable {
+        case title, publisher, version, cover, nacp
+
+        func label(_ language: AppLanguage) -> String {
+            switch self {
+            case .title: language.text("Titel")
+            case .publisher: language.text("Publisher")
+            case .version: language.text("Angezeigte Version")
+            case .cover: language.text("Cover")
+            case .nacp: "NACP"
+            }
+        }
+
+        fileprivate var tags: [UInt16] {
+            switch self {
+            case .title: [5, 9]
+            case .publisher: [6]
+            case .version: [4]
+            case .cover: [3, 10]
+            case .nacp: [2]
+            }
+        }
+    }
+
+    enum Policy: Sendable, Equatable {
+        case missing(Set<Field>)
+        case full
+        static let standard = Self.missing(Set(Field.allCases))
+
+        /// Project the verified proposal onto the original records, never the
+        /// reverse. A legacy field mapping is indivisible and requires opt-in.
+        func projected(_ report: ArchiveRepairReport) throws -> ArchiveRepairReport {
+            guard case let .missing(fields) = self, let source = report.source else { return report }
+            var result = report
+            result.metadataRepairs = [:]
+            guard !fields.isEmpty, !source.packages.contains(where: ArchiveMetadataEvidence.isCandidate) else {
+                return result
+            }
+            // A new base icon could hide a custom update or language icon.
+            let hasArtwork = source.packages.contains {
+                $0.metadata[3]?.isEmpty == false || $0.metadata[10]?.isEmpty == false
+            }
+            let tags = fields.filter { $0 != .cover || !hasArtwork }.flatMap(\.tags)
+            for (index, proposal) in report.metadataRepairs {
+                let old = source.packages[index].metadata
+                var next = old
+                for key in tags {
+                    guard let bytes = proposal[key], !bytes.isEmpty, bytes != old[key] else { continue }
+                    if old[key]?.isEmpty != false {
+                        next[key] = bytes
+                    } else if key == 9, let existing = old[key] {
+                        let titles = try MetadataCodec.localized(existing)
+                        let additions = try MetadataCodec.localized(bytes).filter { titles[$0.key] == nil }
+                        // Keep the original language bytes (including tag spelling) intact.
+                        if !additions.isEmpty { next[key] = existing + (try MetadataCodec.localizedData(additions)) }
+                    }
+                }
+                if next != old { result.metadataRepairs[index] = next }
+            }
+            return result
+        }
+    }
+
     enum State: Sendable {
         case current, unavailable, ready, repaired, failed
     }
@@ -14,6 +77,24 @@ struct LibraryMetadataBatch: Sendable {
         var state: State
         var detail: String
         fileprivate var approval: Approval?
+        fileprivate var missing: Set<Field> = []
+        fileprivate var advice = ""
+
+        func eligible(for policy: Policy) -> Bool {
+            guard state == .ready else { return false }
+            if case let .missing(fields) = policy { return !fields.isDisjoint(with: missing) }
+            return true
+        }
+
+        func detail(for policy: Policy, language: AppLanguage) -> String {
+            guard state == .ready, case let .missing(fields) = policy else { return detail }
+            let names = Field.allCases.filter { missing.contains($0) && fields.contains($0) }
+                .map { $0.label(language) }.joined(separator: ", ")
+            let summary = if !names.isEmpty { names }
+                else if missing.isEmpty { language.text("Nur bei vollständiger Reparatur ändern.") }
+                else { language.text("Keine der gewählten Angaben fehlt.") }
+            return advice.isEmpty ? summary : summary + " · " + advice
+        }
     }
 
     fileprivate struct Approval: Sendable {
@@ -114,12 +195,19 @@ struct LibraryMetadataBatch: Sendable {
             }
             return (count > 0 ? "\(count) " : "") + L10n.text(label)
         }
-        var details = [L10n.text("\(String(changes.count)) Paket(e)"), fields.joined(separator: ", ")]
+        let additions = try Policy.standard.projected(report).metadataRepairs
+        let missing = Set(Field.allCases.filter { field in
+            additions.contains { index, records in
+                field.tags.contains { records[$0] != source.packages[index].metadata[$0] }
+            }
+        })
+        var advice: [String] = []
         let paths = Set(findings.flatMap(\.evidence).filter { $0.hasPrefix("/") })
-        if paths.count == 1, let path = paths.first { details.append(path) }
-        if !notice.isEmpty { details.append(notice) }
+        if paths.count == 1, let path = paths.first { advice.append(path) }
+        if !notice.isEmpty { advice.append(notice) }
+        let details = [L10n.text("\(String(changes.count)) Paket(e)"), fields.joined(separator: ", ")] + advice
         return Item(entry: entry, state: .ready, detail: details.filter { !$0.isEmpty }.joined(separator: " · "),
-                    approval: try Approval(source, changes: changes))
+                    approval: try Approval(source, changes: changes), missing: missing, advice: advice.joined(separator: " · "))
     }
 
     static func check(_ entries: [LibraryEntry], context: JobContext) -> Self {
@@ -157,20 +245,22 @@ struct LibraryMetadataBatch: Sendable {
 
     /// Re-read just the requested item. A large library must never retain an
     /// archive and its covers for each row or display unapproved changes.
-    static func validatedReport(_ item: Item, context: JobContext) throws -> ArchiveRepairReport {
+    static func validatedReport(_ item: Item, policy: Policy = .standard, context: JobContext) throws -> ArchiveRepairReport {
         let report = try ArchiveDiagnosis.inspect(item.id, context: context)
         let fresh = try preview(item.entry, report)
         if fresh.state == .failed { throw NUPError(fresh.detail) }
-        guard item.state == .ready, let previous = item.approval,
+        guard item.eligible(for: policy), let previous = item.approval,
               let approval = fresh.approval, approval.matches(previous) else {
             throw NUPError(L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
         }
-        return report
+        let projected = try policy.projected(report)
+        try require(!projected.metadataRepairs.isEmpty, L10n.text("Keine Änderung"))
+        return projected
     }
 
-    func repair(opened: NUPArchive?, context: JobContext) -> Result {
+    func repair(opened: NUPArchive?, selected: Set<URL>? = nil, policy: Policy = .standard, context: JobContext) -> Result {
         var result = Result(batch: self)
-        let candidates = items.indices.filter { items[$0].state == .ready }
+        let candidates = items.indices.filter { items[$0].eligible(for: policy) && selected?.contains(items[$0].id) != false }
         result.batch.cancelled = false
         for (i, index) in candidates.enumerated() {
             let item = items[index]
@@ -179,10 +269,10 @@ struct LibraryMetadataBatch: Sendable {
                                    .localized("Datei \(String(i + 1))/\(String(candidates.count)): \(item.entry.name)"), force: true)
                 try autoreleasepool {
                     let job = JobContext(parent: context)
-                    let report = try Self.validatedReport(item, context: job)
+                    let report = try Self.validatedReport(item, policy: policy, context: job)
                     // Do not run any structural, UUID or title-ID repairs here.
                     let targets = Set(report.metadataRepairs.keys.map(ArchiveRepairTarget.metadata))
-                    let updated = try ArchiveRepair.apply(report, selection: targets, context: job)
+                    let updated = try ArchiveRepair.apply(report, selection: targets, metadataPolicy: policy, context: job)
                     var metadata = LibraryMetadataReader.metadata(from: updated.packages, compression: updated.compression)
                     metadata.item.revision = updated.revision
                     metadata.item.archiveHeader = updated.header
@@ -192,6 +282,7 @@ struct LibraryMetadataBatch: Sendable {
                         result.opened = updated
                     }
                 }
+                result.batch.items[index].detail = item.detail(for: policy, language: L10n.language)
                 result.batch.items[index].state = .repaired
             } catch {
                 let cause = (error as? ArchiveEditFailure)?.underlying ?? error

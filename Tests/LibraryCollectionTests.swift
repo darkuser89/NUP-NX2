@@ -141,8 +141,9 @@ final class LibraryCollectionTests: XCTestCase {
         let b = try make("B/second.nup")
         func finish(_ store: WorkspaceStore) async throws {
             let deadline = Date().addingTimeInterval(5)
-            while store.busy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            while store.busy || store.isRefreshingLibrary, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertFalse(store.busy)
+            XCTAssertFalse(store.isRefreshingLibrary)
         }
         let store = WorkspaceStore(defaults: defaults)
         store.scanFolders([a.deletingLastPathComponent(), b.deletingLastPathComponent()])

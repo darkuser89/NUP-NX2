@@ -25,6 +25,8 @@ struct LibraryInsights: Sendable {
     private var comparableBytes: Int64? = 0
     private(set) var comparisons: [Game] = []
     private(set) var largest: [LibraryEntry] = []
+    private(set) var conditions: [LibraryCondition: Int] = [:]
+    private(set) var repeatedIDs = 0
 
     var savedBytes: Int64? {
         guard comparable > 0, let unpackedBytes, let comparableBytes else { return nil }
@@ -36,15 +38,28 @@ struct LibraryInsights: Sendable {
         return total + bytes
     }
 
-    init(entries: [LibraryEntry], metadata: [URL: LibraryItemMetadata]) {
+    init(entries: [LibraryEntry], metadata: [URL: LibraryItemMetadata], checks: LibraryCheckIndex? = nil,
+         overview: Bool = false) {
         count = entries.count
-        largest = entries.filter { ($0.size ?? 0) > 0 }.sorted {
+        largest = overview ? [] : entries.filter { ($0.size ?? 0) > 0 }.sorted {
             let a = $0.size ?? 0, b = $1.size ?? 0
             return a == b ? $0.url.path < $1.url.path : a > b
         }
         var titles: [UInt64: [Version]] = [:]
+        var games = Set<UInt64>()
+        var seen = [UInt64: Int]()
         for entry in entries {
             let item = metadata[entry.url]
+            if overview, let id = item?.titleID, id != 0 {
+                seen[id, default: 0] += 1
+                if seen[id] == 2 { repeatedIDs += 1 }
+            }
+            if let checks {
+                for condition in LibraryCondition.allCases where !condition.needsHistory {
+                    if condition.matches(entry, item: item, checks: checks) { conditions[condition, default: 0] += 1 }
+                }
+                if let status = checks.status(entry, item) { conditions[status, default: 0] += 1 }
+            }
             let size = item?.revision?.size ?? entry.size
             totalBytes = Self.adding(size, to: totalBytes)
             guard let item, item.notice == nil else { continue }
@@ -57,8 +72,10 @@ struct LibraryInsights: Sendable {
             dlcs += item.dlcCount
             guard item.includesGame else { continue }
             guard let id = item.titleID, id != 0 else { missingID += 1; continue }
-            titles[id, default: []].append(Version(entry: entry, item: item))
+            if overview { games.insert(id) }
+            else { titles[id, default: []].append(Version(entry: entry, item: item)) }
         }
+        if overview { gameCount = games.count; return }
         gameCount = titles.count
         for (id, versions) in titles where versions.count > 1 {
             // Use one ordering for the whole group even when a dump lacks an internal version.

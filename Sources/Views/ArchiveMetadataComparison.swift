@@ -109,6 +109,7 @@ struct BatchMetadataComparison: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.dismiss) private var dismiss
     let item: LibraryMetadataBatch.Item
+    let policy: LibraryMetadataBatch.Policy
     @State private var report: ArchiveRepairReport?
     @State private var error: String?
 
@@ -137,15 +138,14 @@ struct BatchMetadataComparison: View {
             }
             Spacer(minLength: 0)
             Button(language.text("Schließen")) { dismiss() }.keyboardShortcut(.cancelAction)
-                .studioDialogActions()
         }
         .padding(22).frame(width: 630, height: 472)
         .task {
-            let context = JobContext(), target = item
+            let context = JobContext(), target = item, selection = policy
             do {
                 let result = try await withTaskCancellationHandler {
                     try await Task.detached(priority: .userInitiated) {
-                        try LibraryMetadataBatch.validatedReport(target, context: context)
+                        try LibraryMetadataBatch.validatedReport(target, policy: selection, context: context)
                     }.value
                 } onCancel: { context.cancel() }
                 if !Task.isCancelled { report = result }

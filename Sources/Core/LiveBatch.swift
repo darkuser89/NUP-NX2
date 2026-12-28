@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// The worker and the drop handler serialize only journal transitions. They
 /// never hold this lock during a transfer, file inspection or a save panel.
@@ -12,6 +13,126 @@ final class LiveBatch: @unchecked Sendable {
     private var jobCount = 0
     private var meter: TransferMeter?
     private var finishedWork = 0.0
+    private let retained: [SavedBatch.Item]
+    private var order: [URL] = []
+    private var current: URL?
+    private var worker: JobContext?
+    private var decisions = [URL: SavedBatch.Action]()
+    private var offline = Set<String>()
+
+    init(retaining items: [SavedBatch.Item] = []) { retained = items }
+
+    struct State: Sendable {
+        let order: [URL]
+        let current: URL?
+        let decisions: [URL: SavedBatch.Action]
+        let receipts: Set<URL>
+        let appended: Set<URL>
+        let queued: Set<URL>
+    }
+
+    func state() -> State {
+        lock.withLock {
+            State(order: order, current: current, decisions: decisions,
+                  receipts: Set(remaining?.items.filter { $0.pendingOutput != nil }.map(\.source) ?? []),
+                  appended: Set(waiting.map(\.source.id)), queued: Set(remaining?.items.map(\.source) ?? []))
+        }
+    }
+
+    // Persist the decision before notifying an encoder. Once the worker has
+    // published an output, its receipt always wins over a late skip.
+    func change(_ url: URL, action: SavedBatch.Action) throws {
+        try lock.withLock {
+            guard let journal, var updated = remaining,
+                  let index = order.firstIndex(of: url), updated.items.contains(where: { $0.source == url }),
+                  decisions[url] == nil else { return }
+            switch action {
+            case .up, .down:
+                let other = index + (action == .up ? -1 : 1)
+                // Appended jobs use a separate preflight and never inherit
+                // permission to delete. Keep both groups separate in the UI.
+                let boundary = order.count - waiting.count
+                guard order.indices.contains(other), (index < boundary) == (other < boundary),
+                      current != url, order[other] != current,
+                      let i = updated.items.firstIndex(where: { $0.source == url }),
+                      let j = updated.items.firstIndex(where: { $0.source == order[other] }) else { return }
+                updated.items.swapAt(i, j)
+                try journal.save(updated)
+                order.swapAt(index, other)
+            case .hold, .skip:
+                if action == .skip && updated.items.contains(where: { $0.source == url && $0.pendingOutput != nil }) { return }
+                // A running transfer can cross the publication boundary at
+                // any moment. Only the worker may drop its journal entry.
+                if action == .hold || current != url { updated.change(url, action: action) }
+                try journal.save(updated)
+                decisions[url] = action
+                if current == url { worker?.cancel() }
+            }
+            remaining = updated
+        }
+    }
+
+    func claim(_ tasks: [ConversionTask], fallback: Int) -> Int {
+        lock.withLock {
+            guard let url = order.first, let index = tasks.firstIndex(where: { $0.source.id == url }) else { return fallback }
+            current = url
+            return index
+        }
+    }
+
+    func attach(_ child: JobContext, to url: URL) {
+        lock.withLock {
+            worker = child
+            if decisions[url] != nil { child.cancel() }
+        }
+    }
+
+    func decision(_ url: URL) -> SavedBatch.Action? { lock.withLock { decisions[url] } }
+
+    func finish(_ url: URL, failed: Bool) throws {
+        try lock.withLock {
+            defer {
+                current = nil
+                worker = nil
+                order.removeAll { $0 == url }
+                decisions.removeValue(forKey: url)
+            }
+            guard let journal, var updated = remaining,
+                  let index = updated.items.firstIndex(where: { $0.source == url }) else { return }
+            if failed { updated.items[index].failed = true }
+            else if decisions[url] == .skip && updated.items[index].pendingOutput == nil { updated.items.remove(at: index) }
+            else { return }
+            try journal.save(updated)
+            remaining = updated
+        }
+    }
+
+    private func volumes(_ task: ConversionTask) -> Set<String> {
+        Set([task.source.id, task.destination].compactMap {
+            let parts = $0.pathComponents
+            return parts.count > 2 && parts[1] == "Volumes" ? parts[2] : nil
+        })
+    }
+
+    // Worker-only. Don't probe an unresponsive volume again for each sibling.
+    func unavailable(_ task: ConversionTask) {
+        var candidates = volumes(task)
+        guard !candidates.isEmpty else { return }
+        // A transfer may also involve a local external drive. Use the cached
+        // kernel mount table, without asking the failed share for attributes.
+        var mounts: UnsafeMutablePointer<statfs>?
+        let count = getmntinfo_r_np(&mounts, MNT_NOWAIT)
+        if let mounts {
+            defer { free(mounts) }
+            for var mount in UnsafeBufferPointer(start: mounts, count: Int(max(0, count)))
+                where mount.f_flags & UInt32(MNT_LOCAL) != 0 {
+                let path = withUnsafeBytes(of: &mount.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+                if path.hasPrefix("/Volumes/") { candidates.remove(String(path.dropFirst(9))) }
+            }
+        }
+        offline.formUnion(candidates)
+    }
+    func deferred(_ task: ConversionTask) -> Bool { !offline.isDisjoint(with: volumes(task)) }
 
     private static func keys(_ tasks: [ConversionTask], _ options: ArchiveConversionOptions) -> [String] {
         tasks.flatMap { task -> [String] in
@@ -26,7 +147,8 @@ final class LiveBatch: @unchecked Sendable {
 
     func begin(_ tasks: [ConversionTask], options: ArchiveConversionOptions, resuming: SavedBatch?,
                journal: BatchJournal, meter: TransferMeter? = nil) throws -> [URL: PendingOutput] {
-        let batch = SavedBatch(tasks: tasks, options: options, resuming: resuming)
+        var batch = SavedBatch(tasks: tasks, options: options, resuming: resuming)
+        batch.items.append(contentsOf: retained)
         let keys = Self.keys(tasks, options)
         let work = Self.work(tasks, options: options)
         try journal.save(batch)
@@ -34,6 +156,11 @@ final class LiveBatch: @unchecked Sendable {
             self.journal = journal
             remaining = batch
             occupied = Set(keys)
+            for item in retained {
+                occupied.insert(item.source.path.precomposedStringWithCanonicalMapping.lowercased())
+                occupied.insert(item.destination.path.precomposedStringWithCanonicalMapping.lowercased())
+            }
+            order = tasks.map(\.source.id)
             acceptedWork = work
             jobCount = tasks.count
             self.meter = meter
@@ -62,6 +189,7 @@ final class LiveBatch: @unchecked Sendable {
             jobCount += tasks.count
             meter?.queueAdditional(bytes: work)
             waiting.append(contentsOf: tasks)
+            order.append(contentsOf: tasks.map(\.source.id))
         }
     }
 
@@ -116,11 +244,11 @@ final class LiveBatch: @unchecked Sendable {
                     try self.update(url, output: output)
                 }, position: { index in
                     self.lock.withLock { "\(completed + index + 1)/\(self.jobCount)" }
-                }, context: child) { url in try self.update(url, output: nil) }
+                }, control: self, context: child) { url in try self.update(url, output: nil) }
             result.items.append(contentsOf: report.items)
             result.cancelled = report.cancelled
-            result.stoppedForNetwork = report.stoppedForNetwork
-            let stop = report.cancelled || report.stoppedForNetwork || report.items.count < group.count
+            result.stoppedForNetwork = result.stoppedForNetwork || report.stoppedForNetwork
+            let stop = report.cancelled || report.items.count < group.count
             group = next(after: work, stopped: stop)
             // The original deletion confirmation never covers a later drop.
             mayDelete = false

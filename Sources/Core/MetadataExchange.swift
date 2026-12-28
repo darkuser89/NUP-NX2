@@ -1,25 +1,14 @@
 import Foundation
-import Darwin
 
 /// Write to a sibling first. Neither a cancelled export nor an existing file
 /// (including the source NUP) may be replaced by a partial report or image.
 enum ExchangeOutput {
-    static func write(to destination: URL, _ body: (FileHandle) throws -> Void) throws {
-        try requireNewDestination(destination)
-        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".nup-export-\(UUID().uuidString).partial")
-        let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        do {
-            try body(handle)
-            try handle.synchronize()
-            try handle.close()
-            try publishFile(temporary, to: destination)
-        } catch {
-            try? handle.close()
-            unlink(temporary.path)
-            throw error
-        }
+    static func write(to destination: URL, bytes: UInt64, context: JobContext,
+                      _ body: (FileHandle) throws -> Void) throws {
+        let stage = try StagedOutput(target: destination, prefix: "export", required: bytes, context: context)
+        try body(stage.handle)
+        try stage.handle.synchronize()
+        try stage.publish()
     }
 }
 
@@ -78,7 +67,7 @@ struct MetadataExchange: Codable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(self)
         try require(data.count <= Self.limit, L10n.text("Die JSON-Datei darf höchstens 1 MiB groß sein."))
-        try ExchangeOutput.write(to: url) { file in
+        try ExchangeOutput.write(to: url, bytes: UInt64(data.count), context: context) { file in
             try file.write(contentsOf: data)
             try context.check()
         }
@@ -126,7 +115,7 @@ struct MetadataExchange: Codable, Sendable {
     static func exportCover(_ data: Data, to url: URL, context: JobContext) throws {
         try require(LibraryMetadataReader.makeThumbnail(data) != nil,
                     L10n.text("Das Cover ist kein unterstütztes PNG-/JPEG-Bild oder überschreitet die Bildgrenzen."))
-        try ExchangeOutput.write(to: url) { file in
+        try ExchangeOutput.write(to: url, bytes: UInt64(data.count), context: context) { file in
             try file.write(contentsOf: data)
             try context.check()
         }

@@ -15,6 +15,27 @@ extension NUPCoreTests {
         try writer.output.synchronize()
     }
 
+    @MainActor func testManualFolderDefersCleanupUntilConfirmedAndCancellationDoesNotClaimSuccess() async throws {
+        let suite = "OutputRetry-\(UUID())", preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let path = root.resolvingSymlinksInPath().path
+        preferences.set([path], forKey: "libraryFolderPaths")
+        preferences.set([path], forKey: "libraryManualFolders.v1")
+        let store = WorkspaceStore(defaults: preferences)
+        let target = root.appendingPathComponent("interrupted.nup")
+        try interruptOutput(target)
+        await store.recoverIncompleteOutputs(using: recovery)
+        XCTAssertTrue(store.cleanupPending)
+        XCTAssertTrue(fm.fileExists(atPath: target.path))
+        await store.recoverIncompleteOutputs(using: recovery, includeManual: true)
+        XCTAssertFalse(store.cleanupPending)
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+        store.perform(.verbatim("Cancel")) { _ in throw CancellationError() }
+        try await waitForWorkspaceJob(store)
+        XCTAssertEqual(store.outcome, .cancelled)
+        XCTAssertEqual(store.status.text(in: .de), "Abgebrochen")
+    }
+
     func testOutputRecoverySkipsActiveWriterAndNormalCancellationClearsTicket() throws {
         let target = root.appendingPathComponent("active.nup")
         let writer = try NUPOutput(target: target, publication: .direct, recovery: recovery)

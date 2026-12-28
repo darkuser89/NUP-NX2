@@ -25,8 +25,12 @@ struct NUPStudioApp: App {
     @AppStorage(AppLanguage.preferenceKey) private var languageChoice: AppLanguage = .system
     @AppStorage("largerControls") private var largerControls = false
 
-    init() {
-        StudioPreferences.migrateLiquidGlass(in: .standard)
+    private var isTestHost: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        false
+        #endif
     }
 
     var body: some Scene {
@@ -43,18 +47,28 @@ struct NUPStudioApp: App {
                 .environment(\.appLanguage, language)
                 .environment(\.locale, language.locale)
                 .task {
+                    guard !isTestHost else { return }
                     updates.checkIfEnabled()
-                    await store.recoverIncompleteOutputs()
                     if !appDelegate.selectingFinderDestination { store.restoreLibraryIfNeeded() }
+                    await store.recoverIncompleteOutputs()
+                }
+                .task(id: store.pendingBatch?.scheduledAt) {
+                    guard !isTestHost, store.pendingBatch?.scheduledAt != nil else { return }
+                    while !Task.isCancelled {
+                        if !appDelegate.selectingFinderDestination { store.startDueBatch() }
+                        guard let start = store.pendingBatch?.scheduledAt else { return }
+                        do { try await Task.sleep(for: .seconds(max(3, min(15, start.timeIntervalSinceNow)))) }
+                        catch { return }
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    updates.checkIfEnabled()
+                    if !isTestHost { updates.checkIfEnabled() }
                 }
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
-                    Task { await store.recoverIncompleteOutputs() }
+                    if !isTestHost { Task { await store.recoverIncompleteOutputs() } }
                 }
                 .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
-                    Task { await store.recoverIncompleteOutputs() }
+                    if !isTestHost { Task { await store.recoverIncompleteOutputs() } }
                 }
                 // SwiftUI owns URL delivery once its scene is running; cold
                 // Launch Services requests can arrive at the delegate earlier.

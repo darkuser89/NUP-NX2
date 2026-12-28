@@ -2,15 +2,14 @@ import SwiftUI
 
 struct PackView: View {
     @Environment(\.appLanguage) private var language
-    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceHeading(title: language.text("Container erstellen"), symbol: "shippingbox.fill",
                              subtitle: language.text("Basis, Updates und DLC in einer NUP-Datei bündeln."))
                 .tint(.studioAccent)
-                .studioWindowHeader(glass)
-            Divider().opacity(glass ? 0 : 1)
+                .studioWindowHeader()
+            Divider()
             Form {
                 Section(language.text("Quelle")) {
                     HStack {
@@ -74,13 +73,12 @@ struct PackView: View {
                 Section(language.text("Sprachen · optional")) { LocalizationEditor(store: store, entries: $store.packLanguages) }
                     .disabled(store.readingDumpMetadata)
             }.formStyle(.grouped).textFieldStyle(.roundedBorder)
-                .scrollContentBackground(glass ? .hidden : .automatic)
             Divider()
             HStack {
                 Label(store.sourceFolder == nil ? language.text("Dump-Ordner auswählen") : language.text("Zieldatei außerhalb des Quellordners speichern."), systemImage: store.sourceFolder == nil ? "folder" : "info.circle").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button(language.text("Container erstellen …"), action: store.pack)
-                    .studioPrimaryAction().controlSize(.large).disabled(store.sourceFolder == nil || store.readingDumpMetadata)
+                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(store.sourceFolder == nil || store.readingDumpMetadata)
             }.padding(.horizontal, 22).padding(.vertical, 12)
         }.disabled(store.busy)
     }

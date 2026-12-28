@@ -15,7 +15,11 @@ Un container `.nup` poate conține jocul de bază, actualizări și conținut su
 
 Pentru o previzualizare fără modificări, alege **Container → Diagnostichează sau repară un NUP…** cu **⇧⌘D** înainte de a deschide jocul. Închide fereastra dacă dorești doar să consulți rezultatul.
 
-Deschiderea obișnuită poate corecta automat un UUID incorect, anumite probleme de sortare și ID-uri de titlu confirmate de `main.npdm`. Repararea metadatelor cere o confirmare separată.
+În **Configurări → Deschiderea fișierelor NUP**, opțiunea implicită este **Întreabă înainte de reparare**. Verifică propunerea și confirmă repararea sau închide previzualizarea. Recuperarea unei modificări întrerupte necesită de asemenea confirmare.
+
+**Repară automat doar referințele DLC** corectează cuprinsul fișierului original la deschidere. Funcționează pentru orice joc dacă un al doilea cuprins include fișiere suplimentare în jocul de bază și toate modificările corespund fără echivoc unui singur DLC existent. Aplicația compară căile interne și înregistrările fișierelor din ambele tabele. Celelalte reparații necesită confirmare. Scanarea bibliotecii lasă fișierul neschimbat.
+
+**Doar citire** blochează editarea la următoarea deschidere. Poți verifica și extrage în continuare fișierele lizibile. Acțiunile separate din bibliotecă rămân disponibile. **Repară automat** permite recuperarea și corectarea în original a structurii, UUID-ului pachetului, ordinii și ID-urilor de titlu confirmate de `main.npdm`. Modificarea metadatelor necesită confirmare separată.
 
 **Aplică modificările** scrie în original. **Salvează ca…** creează un NUP nou. La conversia în serie există o opțiune separată pentru ștergerea definitivă a originalelor.
 
@@ -26,6 +30,8 @@ Caută **De revizuit**, **NAS** sau **LZ4B** în stânga. Căutarea include titl
 ### Acces offline și detectarea schimbărilor
 
 Cu memoria cache activată, ultimele nume de fișiere, detalii și coperți mici rămân vizibile după deconectarea unității. Marcajul Offline indică datele salvate. Folosește filtrul pentru fișiere disponibile dacă vrei să lucrezi numai cu jocurile accesibile. Poți reîmprospăta manual după reconectare.
+
+La pornire, elementele din cache apar inițial offline. Dosarele se actualizează independent. Meniul dosarului arată ultima actualizare reușită. **Doar manual** omite actualizările automate chiar și după revenirea din repaus. Dosarele imbricate folosesc aceeași opțiune. Alege **Actualizează acum** pentru a citi dosarul la cerere. Statisticile se actualizează pe măsură ce se încarcă metadatele.
 
 În **Configurări → Bibliotecă și rețea** alege un interval între 2 și 60 de minute pentru unitățile de rețea. Valoarea implicită este de 10 minute. După verificări lente sau eșuate, pauza crește până la două ore. Poți actualiza manual oricând. Chiar dacă dezactivezi monitorizarea, biblioteca salvată se încarcă la pornire. Sarcinile în curs au prioritate.
 
@@ -61,11 +67,29 @@ Alege **Conținut identic → Compară conținutul**. Tipurile pachetelor, căil
 
 În **Acțiuni → Anulează redenumirea** poți alege dintre ultimele zece operații pentru fișiere și dosare. Verifică numele originale și confirmă. Istoricul păstrează doar căi și atribute. Fișierele modificate și destinațiile ocupate sunt omise.
 
+### Prezentarea și compararea bibliotecilor
+
+Alege **Prezentarea bibliotecii** din stânga comenzilor pentru listă și coperte. Fiecare ID de titlu este numărat o singură dată. Dimensiunea totală include toate fișierele NUP. Economia se calculează pentru fișierele cu dimensiune extrasă cunoscută. Apasă o stare, ID-urile duplicate sau un dosar pentru a înlocui căutarea, filtrele și selecția cu fișierele respective. **Reparare posibilă** necesită o verificare completă a versiunii încărcate cu o corecție propusă și fără erori de fișier.
+
+Adaugă două dosare separate prin pictograma dosarului. Alege **Compară bibliotecile…** în prezentare sau în **Acțiuni**. Selectează sursa și destinația. Săgeata dublă inversează direcția. Previzualizarea folosește catalogul încărcat. Extinde un rând pentru căi și pachete. Sunt detectate ID-uri și versiuni diferite de DLC chiar și când numărul lor coincide. Aceleași versiuni ale pachetelor nu garantează un conținut identic.
+
+Alege titlurile lipsă individual sau împreună. **Copiază selecția…** arată spațiul necesar și destinația înainte de confirmare. Copiile păstrează numele și sunt plasate direct în dosarul de destinație. Titlurile ambigue, conflictele de nume și versiunile existente sunt omise. Copierea este blocată pentru dosare offline sau date incomplete la destinație. Apasă **⌘R** pentru a rescana dosarele după modificări.
+
+Înainte de scriere se verifică fișierele de la destinație și spațiul liber raportat. NUP Studio compară sumele SHA-256 ale sursei și copiei recitite, apoi verifică fișierele extrase înainte de a publica fiecare copie. Verificarea fișierelor mari pe NAS poate dura. Anularea păstrează copiile finalizate. Originalele și fișierele existente la destinație rămân intacte.
+
+**Adăugate recent** în meniul de sortare și coloana **Adăugat** folosesc data la care calea a fost înregistrată prima dată în cache-ul local. Intrările vechi fără dată apar la sfârșit. Redenumirea sau adăugarea după eliminare poate atribui o dată nouă. Golirea cache-ului elimină aceste date.
+
 ### Găsește un joc
 
 Numele și dimensiunile fișierelor apar primele. Titlurile, copertele și compresia se încarcă în fundal. O liniuță poate indica faptul că încă se citesc datele. Așteaptă puțin dacă folosești o unitate de rețea.
 
-Apasă **⌘F** pentru a căuta după titlu, nume de fișier sau cale. Poți alterna între listă și coperte. După modificări în Finder, apasă **⌘R** pentru a scana din nou.
+Apasă **⌘F** pentru a căuta după titlu, nume de fișier, cale relativă, editor, versiune sau ID de titlu. Toți termenii trebuie să se potrivească. De exemplu, `Racing 1.10` poate găsi „Racing” în titlu și „1.10” în versiune. Introdu cel puțin patru cifre hexazecimale consecutive din ID-ul principal. Un ID complet găsește și actualizări sau DLC-uri în detaliile încărcate ale pachetelor.
+
+Folosește **săgețile de lângă Filtru** pentru a sorta lista și grila cu coperte după cale, titlu, dimensiune, data modificării, versiune, număr de DLC-uri sau editor. Alege direcția în același meniu. În listă, folosește **Coloane** pentru câmpuri suplimentare sau **Resetează coloanele** pentru configurația inițială.
+
+În **Filtru → Stare** poți găsi jocuri fără copertă, fișiere NUP cu erori sau elemente offline. Apasă pictograma graficului și alege un rând cu rezultate din **Starea bibliotecii** pentru a vedea fișierele respective. Acțiunea înlocuiește căutarea, filtrele și selecția. Pentru o selecție parțială se afișează doar numerele.
+
+Starea provine din istoricul local. **Verificate complet** necesită o verificare reușită pentru versiunea încărcată a fișierului. **Verificare în așteptare** poate include fișiere noi sau modificate. **Cu erori de fișier** necesită o verificare încheiată care a găsit erori. Metadatele lipsă și unitățile indisponibile apar separat. Apasă **⌘R** după modificări în Finder.
 
 Combină căutarea cu **Filtru**. RAW arată doar fișiere complet necomprimate. Zstandard și LZ4B includ și containerele mixte care folosesc metoda aleasă.
 
@@ -128,7 +152,8 @@ Dacă vezi **89/89** verificate, 0 reparabile, 0 reparate și 31 de revizuit, ve
 1. În **Bibliotecă**, selectează fișierele NUP și apasă **Verifică metadatele**. Verificarea lasă fișierele intacte.
 2. Alege **Ascunde intrările fără modificări** pentru a vedea mai ușor problemele. Filtrul schimbă doar afișarea.
 3. Verifică propunerile. Butonul de reparare apare dacă există cel puțin un NUP reparabil. Aplică sau elimină modificările în așteptare și verifică din nou.
-4. **Repară tot** scrie corecturile confirmate direct în originalele eligibile. Numărul din paranteze indică fișierele NUP vizate. Datele jocului rămân la locul lor. Anularea păstrează reparațiile deja încheiate.
+4. Selectează fișierele NUP și câmpurile dorite. **Completează doar câmpurile lipsă** păstrează textele și coperțile existente. **Completează** scrie modificările în originalele selectate.
+5. **Reparare completă** poate corecta și asocierea câmpurilor și poate înlocui coperțile personalizate. Verifică și confirmă modificările. Numărul din paranteze indică fișierele NUP. Anularea păstrează schimbările deja încheiate.
 
 ## Titluri, limbi și coperte <!-- metadata -->
 
@@ -200,11 +225,19 @@ Exportă CSV pentru foi de calcul sau HTML pentru browser. Raportul include toat
 
 **Verifică metadatele** în bibliotecă compară titluri și coperte. Chiar și un joc cu 0 erori de fișier poate avea metadate incomplete.
 
+### Recuperează fișiere deteriorate din alt NUP
+
+1. Deschide fișierul NUP deteriorat și alege **Verifică toate fișierele (⇧⌘R)**. În raportul bibliotecii, **Verifică din nou și repară din alt NUP…** pornește aceeași verificare.
+2. Dacă apar erori de fișier, apasă **Alege al doilea NUP…** și selectează o copie intactă. Tabelul arată dacă ID-ul titlului, tipul pachetului, versiunea internă, calea, dimensiunea și suma SHA-256 corespund pentru fiecare fișier. NUP Studio citește datele de înlocuire pentru a le verifica. Compresia poate fi diferită.
+3. Când toate fișierele deteriorate au înlocuitori verificați, alege **Salvează copia reparată…**. Folosește un nume nou și asigură spațiu pentru întregul NUP. Ambele fișiere sursă rămân neschimbate. Copia păstrează metadatele și coperțile originalului. NUP Studio verifică toate fișierele din copie înainte de finalizare.
+
+Repararea necesită un tabel de conținut lizibil și verificat, cu sumele de control originale. Fără acestea, aplicația nu poate identifica în siguranță datele potrivite.
+
 ### Analizează un rezultat
 
 1. Alege **Container → Diagnostichează sau repară un NUP…** cu **⇧⌘D**. Poți folosi comanda și când deschiderea obișnuită eșuează.
 2. Compară pachetul, calea și propunerea. `exefs/main.npdm` poate confirma ID-ul programului. `meta/*.cnmt` poate confirma tipul pachetului și versiunea internă. Numele fișierului singur nu este suficient.
-3. Finalizează modificările în așteptare și repetă verificarea. **Repară selecția** scrie corecturile în original. Repararea nu poate reconstrui date de joc lipsă sau deteriorate.
+3. Finalizează modificările în așteptare și repetă verificarea. **Repară selecția** scrie corecturile în original. Pentru fișiere deteriorate, folosește opțiunea separată de reparare din alt NUP.
 4. Verifică apoi cu **⇧⌘R**. Consultă **Raport de verificare** și folosește **Selectează în lista de fișiere** pentru a localiza fișierele afectate fără a le șterge.
 
 UUID identifică containerul, iar ID-ul de titlu identifică programul. Intrările RomFS existente pot fi reconectate când asocierea este unică. Dosarele cu adevărat goale rămân goale. Dovezile contradictorii blochează modificările nesigure.
@@ -212,6 +245,12 @@ UUID identifică containerul, iar ID-ul de titlu identifică programul. Intrări
 ## Extragerea unui NUP <!-- extract -->
 
 **Extrage întregul fișier NUP… (⇧⌘E)** scrie toate pachetele într-un dosar nou. Alege o destinație cu spațiu pentru datele decomprimate. Aplicația verifică SHA-256 în timpul extragerii.
+
+Înainte de extragere, salvarea unei copii sau export, NUP Studio verifică destinația și spațiul disponibil dacă unitatea îl raportează. Pe SMB poate rezerva temporar numele destinației. Lasă numele neschimbat pe toate dispozitivele până la finalizare.
+
+### Extrage selecția
+
+Selectează fișiere sau dosare în pachetul activ. Folosește **Extrage selecția…** din bara de instrumente, meniul contextual sau meniul **…** pentru a salva selecția într-un dosar nou cu căile originale. Un dosar selectat include toate subdosarele și fișierele, chiar și în timpul căutării. Selecțiile suprapuse sunt scrise o singură dată. Se folosește arhiva salvată. Aplică întâi adăugările de fișiere în așteptare.
 
 ### De ce dosarul este mic?
 
@@ -317,11 +356,29 @@ Zstandard poate comprima în paralel fișiere individuale de la 16 MiB, respecti
 
 **Elimină** în zona cozii șterge doar lista de sarcini salvată. Rezultatele terminate rămân disponibile.
 
+### Sarcini și istoric
+
+Alege ora de pornire direct din pictograma calendarului în fereastra de conversie. Deschide pictograma listei din dreapta jos. Alege **Salvează pentru mai târziu** la conversie pentru a pregăti coada. Mută intrările cu săgețile. **Omite** elimină sarcina și păstrează originalul. **Suspendă pentru mai târziu** oprește sarcina într-un punct sigur. La reluare poate porni de la început. Un rezultat deja scris rămâne în așteptarea verificării. Folosește simbolul de redare pentru a reactiva sarcina.
+
+**Programează pornirea** rulează o singură dată intrările active. Mac-ul trebuie să fie treaz, cu fereastra principală deschisă. Modificările nesalvate și alte sarcini amână pornirea. Dacă ora a trecut, coada pornește când este posibil. **Pornește acum**, **Reîncearcă sarcinile eșuate** și pornirea programată păstrează originalele. Pornirea manuală anulează programarea.
+
+**Istoric sarcini** arată ora pornirii, durata și viteza medie de transfer, inclusiv așteptarea și verificarea. Dacă reconectarea eșuează, sarcinile afectate rămân în coadă și cele independente continuă.
+
+### Restaurarea metadatelor anterioare
+
+Alege **Istoric modificări** din meniul contextual al jocului sau în container. Istoricul include modificările, reparațiile și verificările complete reușite pentru calea respectivă începând cu versiunea 1.6.2. **Coperta anterioară** afișează imaginea veche dacă este disponibilă.
+
+**Anulează modificarea…** restaurează ultimele metadate salvate ale pachetelor afectate, inclusiv coperțile. Verifică mai întâi calea. Aplicația verifică din nou fișierul înainte de scriere și refuză versiunile depășite. Salvează întâi modificările în așteptare. Modificările conținutului jocului și reparațiile structurale nu pot fi anulate aici.
+
+Cele două istorice păstrează local până la 1.000 de evenimente cu căile fișierelor. Metadatele anterioare ocupă cel mult 32 MiB per modificare și 128 MiB în total. Copiile vechi sunt eliminate automat. **Șterge istoricul…** elimină ambele istorice și copiile. Fișierele NUP și sarcinile în așteptare sunt păstrate.
+
 ### Conexiune NAS întreruptă
 
 Pentru erori de conexiune recunoscute, aplicația așteaptă și reîncearcă de cel mult cinci ori. Reconectează dosarul partajat în Finder la aceeași cale. Aplicația nu păstrează datele de autentificare NAS.
 
 Pe SMB, fișierul rezultat poate fi vizibil în timpul scrierii. Așteaptă verificarea înainte să îl deschizi sau să îl muți. Anularea obișnuită curăță rezultatele incomplete. După o întrerupere neașteptată, aplicația verifică toate căile înregistrate la pornire, la conectarea unei unități și la revenirea din repaus. Elimină doar rezultatele incomplete pe care le poate identifica sigur ca fiind proprii.
+
+**Curățare în așteptare …** indică rezultate care trebuie verificate. Reconectează unitatea și apasă pe mesaj pentru a reîncerca. Confirmarea include și dosarele manuale.
 
 ## Rezolvarea problemelor <!-- troubleshooting -->
 
@@ -374,5 +431,3 @@ Fă clic dreapta pe unul sau mai multe NUP-uri în Finder și alege **Servicii**
 **⌘?** sau **Ajutor → Ajutor NUP Studio** deschide ghidul. Semnul întrebării de la verificarea metadatelor deschide explicația rezultatelor.
 
 **⌘,** deschide configurările. Activează **Comenzi mai mari** sau alege **Limba aplicației**. Ghidul funcționează offline și urmează limba aplicației, în română, germană sau engleză.
-
-Începând cu macOS 26, comutatorul **Liquid Glass** din **Vizualizare** controlează simultan fereastra principală, bara laterală, ferestrele pop-up și dialogurile. Modificarea se aplică imediat. Apasă pe **Previzualizare** pentru a vedea un exemplu de fereastră pop-up. În bibliotecă se pot distinge culorile unei coperte deja încărcate, fără citiri suplimentare de fișiere. Aspectul standard rămâne activ când transparența este redusă sau contrastul este mărit.

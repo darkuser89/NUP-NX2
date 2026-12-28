@@ -114,6 +114,11 @@ extension NUPCoreTests {
             XCTAssertNil(store.error)
             return try XCTUnwrap(store.archive)
         }
+        _ = try await open()
+        XCTAssertTrue(try XCTUnwrap(store.repairReport).canRepair)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        store.repairReport = nil
+        preferences.set(ArchiveOpenMode.automatic.rawValue, forKey: ArchiveOpenMode.key)
         try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)
         let locked = try await open()
         XCTAssertEqual(locked.packages[0].titleID, 0x0100A00019DE0000)
@@ -259,6 +264,29 @@ extension NUPCoreTests {
         let corrupted = try Data(contentsOf: url), report = try ArchiveDiagnosis.inspect(url)
         XCTAssertFalse(report.canRepair); XCTAssertFalse(report.blockers.isEmpty)
         XCTAssertEqual(try Data(contentsOf: url), corrupted); noRepairJournal(url)
+    }
+
+    func testOverviewShowsConfirmedRepairOnlyForCurrentRevision() throws {
+        let url = try repairFixture(broken: false)
+        var data = try Data(contentsOf: url)
+        data[80] ^= 1
+        try data.write(to: url)
+        let history = IntegrityHistory(url: root.appendingPathComponent("checks.sqlite"))
+        let report = try ArchiveInspection.inspect(url, deep: true)
+        XCTAssertTrue(report.canRepair, report.blockers.joined())
+        let source = try XCTUnwrap(report.source)
+        let entry = LibraryEntry(url: url, relativePath: "game.nup", revision: source.revision)
+        let item = try LibraryMetadataReader.read(url, context: JobContext()).item
+        LibraryIntegrity.record(report, history: history)
+        let checks = LibraryCheckIndex(entries: [entry], history: history)
+        XCTAssertEqual(checks.status(entry, item), .repairable)
+        XCTAssertEqual(LibraryInsights(entries: [entry], metadata: [entry.url: item], checks: checks,
+                                       overview: true).conditions[.repairable], 1)
+        XCTAssertFalse(try XCTUnwrap(history.last(entry.url)).matches(entry.url))
+        data[80] ^= 1
+        try data.write(to: entry.url)
+        let fixed = try LibraryMetadataReader.read(entry.url, context: JobContext()).item
+        XCTAssertEqual(checks.status(entry, fixed), .unchecked)
     }
 
     func testUUIDOnlyAndStandaloneFlagRepairs() throws {

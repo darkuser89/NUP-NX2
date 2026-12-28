@@ -67,14 +67,21 @@ func bounded(_ offset: UInt64, _ size: UInt64, by limit: UInt64) throws {
     try require(offset <= limit && size <= limit - offset, L10n.text("Dateibereich außerhalb des Containers."))
 }
 
+// FileHandle bridges through Foundation. The surrounding worker's pool can
+// live for an entire archive, so drain temporary objects at the I/O boundary.
+func readChunk(_ handle: FileHandle, upTo count: Int) throws -> Data {
+    try autoreleasepool { try handle.read(upToCount: count) ?? Data() }
+}
+
 func readExactly(_ handle: FileHandle, _ count: Int) throws -> Data {
     guard count > 0 else { return Data() }
     // Regular files usually satisfy the entire request in one read.
-    guard var result = try handle.read(upToCount: count), !result.isEmpty else {
+    var result = try readChunk(handle, upTo: count)
+    guard !result.isEmpty else {
         throw NUPError(L10n.text("Unerwartetes Dateiende; Datei wurde möglicherweise verändert."))
     }
     while result.count < count {
-        let chunk = try handle.read(upToCount: count - result.count) ?? Data()
+        let chunk = try readChunk(handle, upTo: count - result.count)
         try require(!chunk.isEmpty, L10n.text("Unerwartetes Dateiende; Datei wurde möglicherweise verändert."))
         result.append(chunk)
     }
@@ -136,6 +143,25 @@ struct FileRevision: Equatable, Sendable, Codable {
         permissions == other.permissions && modifiedSeconds == other.modifiedSeconds &&
         modifiedNanoseconds == other.modifiedNanoseconds &&
         (changedSeconds != other.changedSeconds || changedNanoseconds != other.changedNanoseconds)
+    }
+
+    static func isSMB(_ descriptor: Int32) -> Bool {
+        var volume = statfs()
+        return fstatfs(descriptor, &volume) == 0 &&
+            withUnsafeBytes(of: volume.f_fstypename) { $0.prefix(6).elementsEqual("smbfs\0".utf8) }
+    }
+
+    // Directory enumeration can replace macOS's provisional mode (0644)
+    // with the share's synthetic mode (0777). Only a fresh, separately
+    // validated open may use this hint. Never use it for commit checks.
+    func isSMBModeRefresh(from previous: Self, handle: FileHandle) -> Bool {
+        guard permissions != previous.permissions, permissions & previous.permissions == previous.permissions,
+              previous.permissions & 0o600 == 0o600, device == previous.device,
+              inode == previous.inode, size == previous.size,
+              modifiedSeconds == previous.modifiedSeconds, modifiedNanoseconds == previous.modifiedNanoseconds,
+              changedSeconds == previous.changedSeconds, changedNanoseconds == previous.changedNanoseconds
+        else { return false }
+        return Self.isSMB(handle.fileDescriptor)
     }
 
     private init(_ info: stat) {
@@ -200,13 +226,8 @@ func publishFile(_ temporary: URL, to destination: URL,
     }
 }
 
-func publishDirectory(_ temporary: URL, to destination: URL) throws {
-    guard renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-        throw NUPError(L10n.text("Zielordner konnte nicht angelegt werden; vorhandene Ordner werden nicht ersetzt."))
-    }
-}
-
 final class JobContext: @unchecked Sendable {
+    let history: StudioHistory?
     let workers: ZstandardWorkers
     let meter: TransferMeter?
     let network: NetworkBudget?
@@ -214,6 +235,7 @@ final class JobContext: @unchecked Sendable {
     let requiresReadback: Bool
     let followingReadbackBytes: Double
     let capacity: OutputSpace.Capacity
+    let outputOperations: StagedOutput.Operations
     private let lock = NSCondition()
     private var paused = false
     private var cancelled = false
@@ -224,7 +246,8 @@ final class JobContext: @unchecked Sendable {
     init(parent: JobContext? = nil, followingBytes: Double? = nil,
          requiresReadback: Bool = false, followingReadbackBytes: Double = 0,
          workers: ZstandardWorkers? = nil, meter: TransferMeter? = nil, network: NetworkBudget? = nil,
-         capacity: OutputSpace.Capacity = OutputSpace.available,
+         history: StudioHistory? = nil, capacity: OutputSpace.Capacity = OutputSpace.available,
+         outputOperations: StagedOutput.Operations = .init(),
          progress: @escaping @Sendable (Double, AppMessage) -> Void = { _, _ in }) {
         self.parent = parent
         self.followingBytes = followingBytes
@@ -233,7 +256,9 @@ final class JobContext: @unchecked Sendable {
         self.workers = parent?.workers ?? workers ?? ZstandardWorkers()
         self.meter = parent?.meter ?? meter
         self.network = parent?.network ?? network
+        self.history = parent?.history ?? history
         self.capacity = parent?.capacity ?? capacity
+        self.outputOperations = parent?.outputOperations ?? outputOperations
         callback = progress
     }
     func cancel() {
@@ -260,7 +285,18 @@ final class JobContext: @unchecked Sendable {
         if value { throw CancellationError() }
     }
     func waitForRetry(_ delay: TimeInterval) throws {
-        if let parent { return try parent.waitForRetry(delay) }
+        // Poll the ancestors as well as this item's cancellation. A skip must
+        // be able to interrupt a reconnect without cancelling the whole batch.
+        if parent != nil {
+            let end = Date(timeIntervalSinceNow: delay)
+            repeat {
+                try check()
+                lock.lock()
+                if !cancelled { _ = lock.wait(until: min(end, Date(timeIntervalSinceNow: 0.2))) }
+                lock.unlock()
+            } while end.timeIntervalSinceNow > 0
+            return try check()
+        }
         let deadline = Date(timeIntervalSinceNow: delay)
         lock.lock()
         while !cancelled && deadline.timeIntervalSinceNow > 0 { _ = lock.wait(until: deadline) }

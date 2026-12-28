@@ -11,6 +11,39 @@ extension NUPCoreTests {
         return try MetadataTransaction(archive: archive, package: package, metadata: metadata, input: input)
     }
 
+    @MainActor func testInterruptedMetadataNeedsExplicitConsentWhenOpening() async throws {
+        let archive = try packed(), url = archive.url
+        let original = try Data(contentsOf: url)
+        let interrupted = try transaction(archive, package: 0)
+        try interrupted.prepare(url: url)
+        let file = try regularFile(url, writable: true)
+        try interrupted.writePayload(to: file)
+        try file.close()
+        let partial = try Data(contentsOf: url)
+        XCTAssertNotEqual(original, partial)
+        let suite = "ResumeMode-\(UUID())", preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: preferences)
+        preferences.set(ArchiveOpenMode.readOnly.rawValue, forKey: ArchiveOpenMode.key)
+        store.open(url)
+        try await waitForWorkspaceJob(store)
+        XCTAssertNil(store.recoveryRequest)
+        XCTAssertFalse(try XCTUnwrap(store.repairReport).canRepair)
+        XCTAssertEqual(try Data(contentsOf: url), partial)
+        store.repairReport = nil
+        preferences.removeObject(forKey: ArchiveOpenMode.key)
+        store.open(url)
+        try await waitForWorkspaceJob(store)
+        XCTAssertEqual(store.recoveryRequest, url)
+        XCTAssertEqual(try Data(contentsOf: url), partial)
+        store.confirmRecovery(url)
+        try await waitForWorkspaceJob(store)
+        XCTAssertNil(store.recoveryRequest)
+        XCTAssertEqual(store.archive?.url, url)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        try ArchiveRepairJournal.requireNoPendingChanges(at: url)
+    }
+
     func testInterruptedMetadataWritesRecoverOriginalAtEveryStage() throws {
         let source = try fixture()
         for package in [0, 2] {

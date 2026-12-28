@@ -20,10 +20,134 @@ final class LibraryRestoreTests: XCTestCase {
 
     @MainActor private func completed(_ store: WorkspaceStore) async throws {
         let deadline = Date().addingTimeInterval(5)
-        while store.busy {
+        while store.busy || store.isRefreshingLibrary {
             if Date() > deadline { XCTFail("Bibliotheksvorgang wurde nicht beendet."); return }
             try await Task.sleep(for: .milliseconds(5))
         }
+    }
+
+    @MainActor func testInsightsAllowOutstandingMetadataToFinish() async throws {
+        let store = WorkspaceStore(defaults: preferences, libraryCacheURL: root.appendingPathComponent("test.sqlite"))
+        try Data([1]).write(to: root.appendingPathComponent("game.nup"))
+        store.showingInsights = true
+        store.libraryMetadata.load(try LibraryScanner.scanFolders([root]))
+        let deadline = Date().addingTimeInterval(5)
+        while store.libraryMetadata.loading && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(store.libraryMetadata.loading)
+        XCTAssertEqual(store.libraryMetadata.completed, 1)
+        store.showingInsights = false
+        store.libraryMetadata.cancel()
+    }
+
+    func testCachedInventoryDoesNotAdmitUnconfirmedFiles() throws {
+        let cache = LibraryDiskCache(url: root.appendingPathComponent("cache.sqlite"), defaults: preferences)
+        let file = root.appendingPathComponent("Old.nup")
+        try Data([1]).write(to: file)
+        let catalog = try LibraryScanner.scanFolders([root])
+        cache.remember(catalog)
+        try FileManager.default.removeItem(at: file)
+        try Data([2]).write(to: root.appendingPathComponent("New.nup"))
+        let snapshot = try XCTUnwrap(LibraryScanner.cached(catalog.folders, cache: cache))
+        XCTAssertEqual(snapshot.entries.map(\.name), ["Old.nup"])
+        XCTAssertTrue(snapshot.entries.allSatisfy(\.isOffline))
+        XCTAssertEqual(snapshot.offlineFolders, [catalog.folder])
+        XCTAssertTrue(LibraryFilter(onlineOnly: true).apply(to: snapshot, search: "", metadata: [:]).isEmpty)
+        preferences.set(true, forKey: LibraryDiskCache.disabledKey)
+        XCTAssertTrue(try XCTUnwrap(LibraryScanner.cached(catalog.folders, cache: cache)).entries.isEmpty)
+    }
+
+    @MainActor func testManualRootStaysCachedOnLaunchAndWakeUntilExplicitRefresh() async throws {
+        let database = root.appendingPathComponent("test.sqlite")
+        let rootA = root.appendingPathComponent("A", isDirectory: true)
+        let rootB = root.appendingPathComponent("B", isDirectory: true)
+        for dir in [rootA, rootB] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data([1]).write(to: dir.appendingPathComponent("Old.nup"))
+        }
+        let original = WorkspaceStore(defaults: preferences, libraryCacheURL: database)
+        original.scanFolders([rootA, rootB])
+        try await completed(original)
+        let first = try XCTUnwrap(original.libraryFolders.first)
+        let second = try XCTUnwrap(original.libraryFolders.last)
+        let previous = try XCTUnwrap(original.lastLibraryScan[first.path])
+        // Waiting for metadata also waits for inventory persistence.
+        let deadline = Date().addingTimeInterval(5)
+        while original.libraryMetadata.loading && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(original.libraryMetadata.loading)
+        XCTAssertEqual(original.libraryMetadata.location.connect().inventory(first).map(\.name), ["Old.nup"])
+        original.setLibraryManual(true, for: first)
+        original.libraryMetadata.cancel()
+        for dir in [rootA, rootB] {
+            try Data([2]).write(to: dir.appendingPathComponent("New.nup"))
+        }
+        let next = WorkspaceStore(defaults: preferences, libraryCacheURL: database)
+        next.restoreLibraryIfNeeded()
+        XCTAssertFalse(next.busy)
+        XCTAssertTrue(next.isRefreshingLibrary)
+        try await completed(next)
+        XCTAssertEqual(next.manualLibraryFolders, [first])
+        XCTAssertEqual(next.library?.offlineFolders, [first])
+        XCTAssertEqual(next.library?.entries.filter(\.isOffline).map(\.name), ["Old.nup"])
+        XCTAssertEqual(next.library?.entries.filter { !$0.isOffline }.count, 2)
+        XCTAssertEqual(next.lastLibraryScan[first.path], previous)
+        let wake = try XCTUnwrap(next.scheduleRefresh(next.libraryFolders, only: [first, second]))
+        XCTAssertEqual(wake.count, 1)
+        XCTAssertNil(next.libraryScans[first])
+        try await completed(next)
+        XCTAssertEqual(next.library?.entries.count, 3)
+        next.refreshLibraryFolder(first)
+        XCTAssertNotNil(next.libraryScans[first])
+        XCTAssertNil(next.libraryScans[second])
+        XCTAssertFalse(next.busy)
+        try await completed(next)
+        XCTAssertEqual(next.library?.entries.count, 4)
+        XCTAssertTrue(next.library?.offlineFolders.isEmpty == true)
+        XCTAssertEqual(next.manualLibraryFolders, [first])
+        next.libraryMetadata.cancel()
+    }
+
+    @MainActor func testLateAutomaticScanCannotRestoreManualOrForgottenFolder() async throws {
+        let folders = ["One", "Two"].map { root.appendingPathComponent($0, isDirectory: true) }
+        for dir in folders {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data([3]).write(to: dir.appendingPathComponent("A.nup"))
+        }
+        let store = WorkspaceStore(defaults: preferences)
+        store.scanFolders(folders)
+        try await completed(store)
+        let first = try XCTUnwrap(store.libraryFolders.first)
+        let second = try XCTUnwrap(store.libraryFolders.last)
+        let pending = try XCTUnwrap(store.scheduleRefresh(store.libraryFolders))
+        XCTAssertEqual(pending.count, 2)
+        XCTAssertTrue(try XCTUnwrap(store.scheduleRefresh(store.libraryFolders)).isEmpty)
+        store.setLibraryManual(true, for: first)
+        store.forgetLibraryFolder(second)
+        for job in pending { await job.value }
+        XCTAssertEqual(store.libraryFolders, [first])
+        XCTAssertEqual(store.library?.entries.count, 1)
+        XCTAssertTrue(store.library?.entries.first?.isOffline == true)
+        XCTAssertTrue(store.libraryScans.isEmpty)
+        store.libraryMetadata.cancel()
+    }
+
+    @MainActor func testInitialScanResumesAfterForegroundWorkButDoesNotNavigate() async throws {
+        try Data([1]).write(to: root.appendingPathComponent("One.nup"))
+        preferences.set(root.resolvingSymlinksInPath().path, forKey: "libraryFolderPath")
+        let store = WorkspaceStore(defaults: preferences)
+        store.restoreLibraryIfNeeded()
+        store.busy = true
+        store.section = .pack
+        let deadline = Date().addingTimeInterval(5)
+        while store.loadingInventory && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(store.libraryScans.isEmpty)
+        XCTAssertTrue(store.isRefreshingLibrary)
+        XCTAssertEqual(store.library?.offlineFolders, Set(store.libraryFolders))
+        store.busy = false
+        try await completed(store)
+        XCTAssertEqual(store.section, .pack)
+        XCTAssertEqual(store.library?.entries.map(\.name), ["One.nup"])
+        XCTAssertTrue(store.library?.offlineFolders.isEmpty == true)
+        store.libraryMetadata.cancel()
     }
 
     @MainActor func testSuccessfulSelectionRestoresFreshListAndOnlyOnce() async throws {

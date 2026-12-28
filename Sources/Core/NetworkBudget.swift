@@ -58,6 +58,6 @@ final class NetworkBudget: @unchecked Sendable {
 extension JobContext {
     func write(_ data: Data, to output: FileHandle) throws {
         try network?.charge(output, count: data.count, context: self)
-        try output.write(contentsOf: data)
+        try autoreleasepool { try output.write(contentsOf: data) }
     }
 }

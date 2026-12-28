@@ -6,8 +6,6 @@ struct ContentView: View {
     @ObservedObject var store: WorkspaceStore
     let applicationDelegate: WorkspaceApplicationDelegate
     @Environment(\.openWindow) private var openWindow
-    private var glassPreference = StudioGlass()
-    @State private var libraryArt: NSImage?
     @State private var targeted = false
 
     init(store: WorkspaceStore, applicationDelegate: WorkspaceApplicationDelegate) {
@@ -16,31 +14,29 @@ struct ContentView: View {
     }
 
     var body: some View {
-        let glass = glassPreference.active
         NavigationSplitView {
             VStack(spacing: 0) {
                 List {
                     Section(language.text("Arbeitsbereich")) {
                         ForEach(WorkspaceSection.allCases) { section in
                             let selected = store.section == section
-                            let filled = selected && !glass
                             Button { store.section = section } label: {
                                 Label {
                                     Text(section.title(in: language))
                                         .fontWeight(selected ? .semibold : .regular)
-                                        .foregroundStyle(filled ? Color.white : .primary)
+                                        .foregroundStyle(selected ? Color.white : .primary)
                                         .lineLimit(1).padding(.trailing, selected ? 18 : 0)
                                 } icon: {
                                     Image(systemName: section.symbol)
-                                        .foregroundStyle(filled ? Color.white : (glass && !selected ? .primary : .studioAccent))
+                                        .foregroundStyle(selected ? Color.white : .studioAccent)
                                 }
                                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                                 .overlay(alignment: .trailing) {
-                                    if selected { Image(systemName: "checkmark").font(.callout.bold()).foregroundStyle(filled ? Color.white : .primary).accessibilityHidden(true) }
+                                    if selected { Image(systemName: "checkmark").font(.callout.bold()).foregroundStyle(.white).accessibilityHidden(true) }
                                 }
                                 .padding(.horizontal, 6)
-                                .background(selected ? (glass ? Color.primary.opacity(0.13) : .studioAccent) : .clear,
-                                            in: RoundedRectangle(cornerRadius: glass ? 18 : 8))
+                                .background(selected ? Color.studioAccent : .clear,
+                                            in: RoundedRectangle(cornerRadius: 8))
                                 .contentShape(Rectangle())
                                 .padding(.horizontal, -6)
                             }
@@ -68,8 +64,6 @@ struct ContentView: View {
                         }
                     }
                 }.listStyle(.sidebar)
-                .scrollContentBackground(glass ? .hidden : .automatic)
-                .padding(.top, glass ? 6 : 0)
                 .onKeyPress(keys: [.upArrow, .downArrow]) { key in
                     let sections = WorkspaceSection.allCases
                     guard let current = store.section, let index = sections.firstIndex(of: current) else { return .ignored }
@@ -78,7 +72,7 @@ struct ContentView: View {
                     store.section = sections[next]
                     return .handled
                 }
-                Divider().padding(.horizontal, 12).opacity(glass ? 0 : 1)
+                Divider().padding(.horizontal, 12)
                 HStack(spacing: 8) {
                     Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
                         .accessibilityHidden(true)
@@ -92,52 +86,19 @@ struct ContentView: View {
                     SettingsLink {
                         Label(language.text("NUP Studio-Einstellungen"), systemImage: "gearshape").frame(width: 30, height: 30)
                     }.labelStyle(.iconOnly).buttonStyle(.borderless)
-                        .tint(glass ? Color.primary : .studioAccent)
+                        .tint(Color.studioAccent)
                         .help(language.text("NUP Studio-Einstellungen"))
                 }
-                .padding(.horizontal, glass ? 8 : 15).padding(.vertical, glass ? 5 : 12)
-                .padding(glass ? 7 : 0)
-            }
-            .studioGlassSurface(glass, radius: 20, clear: true)
-            .padding(glass ? 6 : 0)
-            .background {
-                if glass, let libraryArt {
-                    StudioCoverLight(image: libraryArt).opacity(0.19)
-                }
+                .padding(.horizontal, 15).padding(.vertical, 12)
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 280)
         } detail: {
             VStack(spacing: 0) {
                 WorkspaceDetail(store: store)
-                Divider().opacity(glass ? 0 : 1)
-                VStack(spacing: 0) {
-                    ArchiveEditBar(store: store)
-                    StatusBar(store: store)
-                }
-                .studioGlassSurface(glass, radius: 20, clear: true)
-                .padding(.horizontal, glass ? 10 : 0)
-                .padding(.vertical, glass ? 5 : 0)
+                Divider()
+                ArchiveEditBar(store: store)
+                StatusBar(store: store)
             }
-            .background(alignment: .top) {
-                if glass {
-                    // Restrict desktop blending to the controls. A table
-                    // needs consistent contrast even over a bright desktop.
-                    StudioWindowBackdrop(material: .underWindowBackground)
-                        .overlay {
-                            if let libraryArt {
-                                StudioCoverLight(image: libraryArt).opacity(0.24)
-                            }
-                        }
-                        .overlay {
-                            LinearGradient(colors: [Color(nsColor: .windowBackgroundColor).opacity(0.36), Color(nsColor: .windowBackgroundColor)],
-                                           startPoint: .top, endPoint: .bottom)
-                        }
-                        .frame(height: 230)
-                        .allowsHitTesting(false)
-                }
-            }
-            .onPreferenceChange(LibraryBackdropKey.self) { libraryArt = $0 }
-            .environment(\.studioWindowGlass, glass)
         }
         .onAppear {
             let action = openWindow
@@ -164,6 +125,9 @@ struct ContentView: View {
                 } label: { Label(language.text("Diagnose / Reparatur"), systemImage: "wrench.and.screwdriver") }
                     .disabled(store.busy).help(language.text("Diagnose / Reparatur"))
                 if store.archive != nil && store.section == .archive {
+                    Button { store.showJobs(for: store.archive?.url) } label: {
+                        Label(language.text("Änderungsverlauf"), systemImage: "clock.arrow.circlepath")
+                    }.help(language.text("Änderungsverlauf"))
                     Button { store.verify(deep: true) } label: { Label(language.text("Prüfen"), systemImage: "checkmark.shield") }
                         .disabled(store.busy).help(language.text("Vollständig mit SHA-256 prüfen"))
                     Button(action: store.extractAll) { Label(language.text("Gesamte NUP entpacken …"), systemImage: "square.and.arrow.down") }
@@ -187,7 +151,7 @@ struct ContentView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(28)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
                 }
                 .padding(8)
                 .allowsHitTesting(false)
@@ -196,6 +160,15 @@ struct ContentView: View {
         .background(WorkspaceWindowGuard(store: store))
         .modifier(LibraryObservation(store: store))
         .onDrop(of: [UTType.fileURL], isTargeted: $targeted, perform: store.receiveDrop)
+        .alert(language.text("Unterbrochene Änderung wiederherstellen?"), isPresented: Binding(
+            get: { store.recoveryRequest != nil }, set: { if !$0 { store.recoveryRequest = nil } }
+        ), presenting: store.recoveryRequest) { url in
+            Button(language.text("Wiederherstellen")) { store.confirmRecovery(url) }
+            Button(language.text("Abbrechen"), role: .cancel) { store.recoveryRequest = nil }
+        } message: { url in
+            Text(url.lastPathComponent + "\n" + language.text("NUP Studio prüft das Protokoll und kann die Originaldatei wiederherstellen."))
+        }
+        .onChange(of: store.recoveryRequest) { store.drainPendingOpenIfPossible() }
         .alert(language.text("Vorgang fehlgeschlagen"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button(language.text("OK")) { store.error = nil }
         } message: { Text(store.error ?? "") }
@@ -210,7 +183,7 @@ struct ContentView: View {
         }) { plan in
             LibraryNamingView(store: store, plan: plan)
         }
-        .sheet(item: $store.integrityReport, onDismiss: store.drainPendingOpenIfPossible) { report in
+        .sheet(item: $store.integrityReport, onDismiss: store.finishIntegritySheet) { report in
             LibraryIntegrityView(store: store, report: report)
         }
         .sheet(item: $store.libraryCoverDraft) { draft in
@@ -223,6 +196,9 @@ struct ContentView: View {
             if !$0 && !store.busy { store.metadataBatch = nil }
         })) {
             LibraryMetadataBatchView(store: store)
+        }
+        .sheet(isPresented: $store.showingJobs, onDismiss: store.dismissJobs) {
+            JobHistoryView(store: store)
         }
         .sheet(isPresented: $store.showingConversion) {
             if !store.batchEntries.isEmpty {
@@ -261,9 +237,8 @@ struct WorkspaceDetail: View {
 
 private struct StatusBar: View {
     @Environment(\.appLanguage) private var language
-    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
-    @State private var showActivity = false
+    @State private var confirmCleanup = false
     @AppStorage(TaskMonitor.enabledKey) private var charts = true
     var body: some View {
         HStack(spacing: 12) {
@@ -291,39 +266,35 @@ private struct StatusBar: View {
                     TaskCharts()
                 }
             }
-            Spacer(minLength: 8).frame(maxWidth: glass && !store.busy ? 12 : nil)
+            Spacer(minLength: 8)
             if store.busy, !store.showingConversion, store.context?.meter != nil { PauseControl(store: store) }
             if store.busy, !store.showingConversion { CompactJobButton(store: store) }
             if store.busy { Button(language.text("Abbrechen"), action: store.cancel) }
             else if store.lastOutput != nil { Button(language.text("Im Finder"), action: store.reveal) }
-            Button { showActivity.toggle() } label: { Label(language.text("Sitzungsprotokoll"), systemImage: "list.bullet.rectangle").labelStyle(.iconOnly).frame(width: 30, height: 28) }
-                .buttonStyle(.borderless).tint(glass ? Color.primary : .studioAccent)
-                .help(language.text("Sitzungsprotokoll"))
-                .popover(isPresented: $showActivity) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(language.text("Diese Sitzung")).font(.headline)
-                        if store.activity.isEmpty { Text(language.text("Noch keine Vorgänge.")).foregroundStyle(.secondary) }
-                        else {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ForEach(Array(store.activity.enumerated()), id: \.offset) { index, message in
-                                        if index > 0 { Divider() }
-                                        Text(message.text(in: language)).font(.callout).textSelection(.enabled)
-                                    }
-                                }
-                            }.frame(maxHeight: 320)
+            if !store.busy && store.cleanupPending {
+                Button(language.text("Bereinigung ausstehend …")) { confirmCleanup = true }
+                    .disabled(store.recovering || store.readingDumpMetadata)
+                    .alert(language.text("Bereinigung erneut versuchen?"), isPresented: $confirmCleanup) {
+                        Button(language.text("Erneut versuchen")) {
+                            Task { await store.recoverIncompleteOutputs(includeManual: true) }
                         }
-                    }.padding(20).frame(width: 420)
-                        .studioPopover()
-                }
-        }.padding(.horizontal, glass ? 8 : 18).padding(.vertical, glass ? 5 : 10)
+                        Button(language.text("Abbrechen"), role: .cancel) {}
+                    } message: {
+                        Text(language.text("NUP Studio prüft vorgemerkte Ausgaben auch in manuellen Ordnern und entfernt nur eigene, nachweislich unvollständige Dateien."))
+                    }
+            }
+            Button { store.showJobs() } label: {
+                Label(language.text("Aufträge und Verlauf"), systemImage: "list.bullet.rectangle")
+                    .labelStyle(.iconOnly).frame(width: 30, height: 28)
+            }.buttonStyle(.borderless).tint(Color.studioAccent)
+                .help(language.text("Aufträge und Verlauf"))
+        }.padding(.horizontal, 18).padding(.vertical, 10)
     }
 }
 
 private struct WelcomeView: View {
     @AppStorage(StudioShortcuts.key) private var shortcutData = Data()
     @Environment(\.appLanguage) private var language
-    @Environment(\.studioWindowGlass) private var glass
     @ObservedObject var store: WorkspaceStore
     var body: some View {
         let shortcuts = StudioShortcuts(shortcutData)
@@ -341,13 +312,10 @@ private struct WelcomeView: View {
                 Divider().padding(.leading, 54)
                 action(language.text("Container erstellen"), symbol: "plus.square", shortcut: shortcuts[.pack].label) { store.section = .pack }
             }
-            .background {
-                if !glass { RoundedRectangle(cornerRadius: 15).fill(.background) }
-            }
+            .background(.background, in: RoundedRectangle(cornerRadius: 15))
             .overlay {
-                if !glass { RoundedRectangle(cornerRadius: 15).strokeBorder(.separator).allowsHitTesting(false) }
+                RoundedRectangle(cornerRadius: 15).strokeBorder(.separator).allowsHitTesting(false)
             }
-            .studioGlassSurface(glass, radius: 15)
             .frame(maxWidth: 440)
         }
         .padding(32).disabled(store.busy)

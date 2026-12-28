@@ -7,6 +7,7 @@ struct AppSettingsView: View {
     @AppStorage(LibraryDiskCache.disabledKey) private var cacheDisabled = false
     @AppStorage(LibraryNaming.useFolderKey) private var useFolderName = false
     @AppStorage(LibraryNaming.templateKey) private var template = LibraryNaming.standard
+    @AppStorage(ArchiveOpenMode.key) private var openMode = ArchiveOpenMode.ask
     @State private var cacheNotice = ""
     @AppStorage(TransferActivity.preference) private var keepAwake = true
     @AppStorage(PerformanceProfile.energyKey) private var followEnergy = true
@@ -17,7 +18,6 @@ struct AppSettingsView: View {
     var body: some View {
         Form {
             Section(language.text("Darstellung")) {
-                StudioGlassSettings()
                 if FinderCoverPreference.isAvailable {
                     FinderCoverControls()
                 } else {
@@ -38,6 +38,13 @@ struct AppSettingsView: View {
                 }
             }
             LabeledContent(language.text("Aktive Sprache"), value: language.name(in: language))
+            Section(language.text("NUP-Dateien öffnen")) {
+                Picker(language.text("Beim Öffnen"), selection: $openMode) {
+                    ForEach(ArchiveOpenMode.allCases, id: \.self) { mode in Text(mode.title(language)).tag(mode) }
+                }
+                Text(openMode.explanation(language))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             StudioIntegrationControls(updates: updates, refreshJobs: refreshJobs)
             LibraryAndNetworkSettings(language: language)
             Section(language.text("Bibliothekscache")) {
@@ -89,48 +96,6 @@ struct AppSettingsView: View {
         .frame(width: 550)
         .frame(minHeight: 420, idealHeight: 620, maxHeight: 900)
         .background(SettingsWindowTitle(title: language.text("NUP Studio-Einstellungen")))
-    }
-}
-
-struct StudioGlassSettings: View {
-    @Environment(\.appLanguage) private var language
-    private var glass = StudioGlass()
-    @State private var preview = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Toggle(language.text("Liquid Glass"), isOn: glass.$requested)
-                    .disabled(!StudioGlass.supported)
-                Spacer()
-                Button(language.text("Vorschau")) { preview = true }
-                    .popover(isPresented: $preview) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Label(language.text("Darstellung"), systemImage: "paintpalette")
-                                .font(.headline)
-                            Text(glass.active ? language.text("Liquid Glass ist aktiv.") :
-                                    language.text("Die Standarddarstellung ist aktiv."))
-                            HStack {
-                                Spacer()
-                                Button(language.text("Schließen")) { preview = false }
-                                    .keyboardShortcut(.cancelAction)
-                            }
-                        }
-                        .padding(16).frame(width: 290)
-                        .studioPopover()
-                    }
-            }
-            Text(hint)
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var hint: String {
-        if !StudioGlass.supported { return language.text("Liquid Glass benötigt macOS 26 oder neuer.") }
-        if glass.requested && !glass.active {
-            return language.text("Bei reduzierter Transparenz oder erhöhtem Kontrast bleibt die Standarddarstellung aktiv.")
-        }
-        return language.text("Gilt für Hauptfenster, Seitenleiste, Pop-ups und Dialoge.")
     }
 }
 

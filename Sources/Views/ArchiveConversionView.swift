@@ -54,10 +54,9 @@ struct ArchiveConversionView: View {
                 if store.busy { Button(language.text("Abbrechen"), action: store.cancel) }
                 else {
                     Button(language.text("Konvertierte NUP speichern …")) { store.convert(options: options) }
-                        .studioPrimaryAction().keyboardShortcut(.defaultAction).disabled(store.hasPendingEdits)
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(store.hasPendingEdits)
                 }
             }
-            .studioDialogActions()
         }.padding(24).frame(width: 650).interactiveDismissDisabled(store.busy)
     }
 }
@@ -204,7 +203,6 @@ private struct PreviewResult: View {
             }
         }
         .padding(18).frame(width: 320)
-        .studioPopover()
         .task {
             let job = JobContext(), input = source
             do {

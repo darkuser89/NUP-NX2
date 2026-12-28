@@ -117,9 +117,15 @@ struct OutputRecovery: Sendable {
         return try Ticket(directory: directory, record: Record(id: id, path: path))
     }
 
+    /// Consult local tickets only. Checking the status must never wake a share.
+    var hasPendingOutputs: Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return false }
+        return names.contains { $0.hasSuffix(".json") && UUID(uuidString: String($0.dropLast(5))) != nil }
+    }
+
     /// Only the application support directory is enumerated. A missing mount,
     /// busy file or failed unlink leaves the ticket available for another try.
-    func recover(only target: URL? = nil) -> [URL] {
+    func recover(only target: URL? = nil, excluding manual: Set<URL> = []) -> [URL] {
         let requested = target.map(ConversionTask.path)
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
             includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return [] }
@@ -136,6 +142,7 @@ struct OutputRecovery: Sendable {
                   let record = try? JSONDecoder().decode(Record.self, from: first),
                   record.id == id, let working = record.url else { continue }
             if let requested, working.path != requested { continue }
+            if Self.isManual(working, folders: manual) { continue }
             var seal: StagedSeal?
             if working.lastPathComponent == ".nup-convert-\(id.uuidString).partial",
                let separator = data.firstIndex(of: 0x0a) {
@@ -149,6 +156,16 @@ struct OutputRecovery: Sendable {
             if (try? FileRevision(at: url)) == revision { _ = Darwin.unlink(url.path) }
         }
         return removed
+    }
+
+    private static func isManual(_ working: URL, folders: Set<URL>) -> Bool {
+        guard !folders.isEmpty else { return false }
+        if folders.contains(where: { LibrarySnapshot.contains(working, in: $0) }) { return true }
+        // realpath stores /private/var and /private/tmp. Foundation may use
+        // the shorter aliases. Do not resolve symlinks on a sleeping share.
+        guard working.path.hasPrefix("/private/var/") || working.path.hasPrefix("/private/tmp/") else { return false }
+        let alias = URL(fileURLWithPath: String(working.path.dropFirst("/private".count)), isDirectory: false)
+        return folders.contains { LibrarySnapshot.contains(alias, in: $0) }
     }
 
     private enum Result { case removed, unrelated, retry }

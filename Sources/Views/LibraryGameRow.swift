@@ -49,7 +49,7 @@ struct LibraryOfflineIcon: View {
 
     var body: some View {
         Image(systemName: "externaldrive.badge.exclamationmark")
-            .foregroundStyle(.primary).padding(4).background(.regularMaterial, in: Circle())
+            .foregroundStyle(.primary).padding(4).background(Color(nsColor: .controlBackgroundColor), in: Circle())
             .accessibilityLabel(language.text("Offline · Gespeicherter Stand"))
             .help(language.text("Offline · Gespeicherter Stand"))
     }
@@ -60,20 +60,8 @@ struct LibraryFavoriteIcon: View {
 
     var body: some View {
         Image(systemName: "star.fill").foregroundStyle(.yellow)
-            .padding(4).background(.regularMaterial, in: Circle())
+            .padding(4).background(Color(nsColor: .controlBackgroundColor), in: Circle())
             .accessibilityLabel(language.text("Favorit"))
-    }
-}
-
-private struct WarningActionStyle: ViewModifier {
-    private var glass = StudioGlass()
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if glass.active {
-            content.tint(nil as Color?)
-        } else {
-            content.buttonStyle(.bordered).tint(Color.studioAccent)
-        }
     }
 }
 
@@ -91,7 +79,7 @@ struct LibraryMetadataWarning: View {
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.black, .yellow)
                     .frame(width: 24, height: 24)
-                    .background(.regularMaterial, in: Circle())
+                    .background(Color(nsColor: .controlBackgroundColor), in: Circle())
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -132,7 +120,7 @@ struct LibraryMetadataWarning: View {
                                 Label(language.text("Automatisch aus NUP ergänzen"), systemImage: "wand.and.stars")
                                     .frame(maxWidth: .infinity)
                             }
-                            .studioPrimaryAction()
+                            .buttonStyle(.borderedProminent)
                             .tint(Color.studioAccent)
                             .help(language.text("Ergänzt nur fehlende Angaben im Entwurf. Erst „Übernehmen“ speichert die Änderungen."))
                         }
@@ -144,14 +132,13 @@ struct LibraryMetadataWarning: View {
                                   systemImage: editable ? "pencil" : "stethoscope")
                                 .frame(maxWidth: .infinity)
                         }
-                        .modifier(WarningActionStyle())
+                        .buttonStyle(.bordered).tint(Color.studioAccent)
                     }
                 }
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
                 .frame(width: 310)
                 .padding(16)
-                .studioPopover()
             }
         }
     }
@@ -198,24 +185,15 @@ struct LibraryArtwork: View {
 // tint. Keep native column resizing, range selection and keyboard navigation.
 struct WorkspaceRowHighlight: NSViewRepresentable {
     let selected: Bool
-    var color = Color.studioAccent
 
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ marker: Marker, context: Context) {
-        marker.color = color
         marker.selected = selected
     }
     static func dismantleNSView(_ marker: Marker, coordinator: ()) { marker.selected = false }
 
     final class Marker: NSView {
         private let fill = Fill()
-        var color = Color.studioAccent {
-            didSet {
-                guard oldValue != color else { return }
-                fill.color = NSColor(color)
-                fill.needsDisplay = true
-            }
-        }
         var selected = false { didSet { updateHighlight() } }
 
         override func viewDidMoveToWindow() {
@@ -238,7 +216,7 @@ struct WorkspaceRowHighlight: NSViewRepresentable {
     }
 
     private final class Fill: NSView {
-        var color = NSColor(Color.studioAccent)
+        private let color = NSColor(Color.studioAccent)
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func draw(_ dirtyRect: NSRect) {
             color.setFill()

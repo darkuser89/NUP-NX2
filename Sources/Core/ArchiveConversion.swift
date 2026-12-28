@@ -112,6 +112,31 @@ extension NUPArchive {
             try revision.requireCurrent(at: url)
         }
         try monitor?.checkMetadata()
+        let result = try previewCopy(input: input, writer: writer, toc: &newTOC, blob: blob, context: context)
+        var verified = 0.0
+        context.meter?.beginVerification()
+        for (index, file) in result.files.enumerated() {
+            if options.codec == .raw {
+                try require(file.codec == NUPCompressionCodec.raw.rawValue && file.storedSize == file.size,
+                            L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
+            }
+            let message = AppMessage.localized("Prüfe konvertierte Datei \(String(index + 1))/\(String(files.count)): \(file.name)")
+            try StreamCodec.consume(file, input: output, context: context) { data in
+                verified += Double(data.count)
+                context.meter?.record(data.count)
+                try context.report(0.85 + 0.15 * verified / total, message)
+            }
+        }
+        try revision.requireCurrent(at: url)
+        try willPublish(result)
+        return try writer.publish(result, context: context)
+    }
+
+    /// Conversion and file recovery both use the original package metadata.
+    /// No field or image is imported from a replacement payload's container.
+    func previewCopy(input: FileHandle, writer: NUPOutput, toc newTOC: inout Data,
+                     blob: UInt64, context: JobContext) throws -> NUPArchive {
+        let output = writer.output
         for package in packages {
             try context.check()
             let offset = package.metaSize == 0 ? 0 : try output.offset()
@@ -139,23 +164,7 @@ extension NUPArchive {
         let result = try writer.preview(header: newHeader, toc: newTOC, context: context)
         try require(zip(packages, result.packages).allSatisfy { $0.metadata == $1.metadata },
                     L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
-        var verified = 0.0
-        context.meter?.beginVerification()
-        for (index, file) in result.files.enumerated() {
-            if options.codec == .raw {
-                try require(file.codec == NUPCompressionCodec.raw.rawValue && file.storedSize == file.size,
-                            L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
-            }
-            let message = AppMessage.localized("Prüfe konvertierte Datei \(String(index + 1))/\(String(files.count)): \(file.name)")
-            try StreamCodec.consume(file, input: output, context: context) { data in
-                verified += Double(data.count)
-                context.meter?.record(data.count)
-                try context.report(0.85 + 0.15 * verified / total, message)
-            }
-        }
-        try revision.requireCurrent(at: url)
-        try willPublish(result)
-        return try writer.publish(result, context: context)
+        return result
     }
 
     private func conversionSpace(prefix: UInt64, targetCodec: (Int) -> NUPCompressionCodec,

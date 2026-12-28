@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 struct ArchiveFileMutation: Sendable {
     let package: Int
@@ -80,25 +79,60 @@ extension NUPArchive {
         try source.requireCurrent(at: url)
         for (source, revision) in request.sourceRevisions { try revision.requireCurrent(at: source) }
         try context.check()
-        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".nup-draft-\(UUID().uuidString).partial")
-        let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        try require(fd >= 0, L10n.text("Temporäre Datei kann nicht angelegt werden."))
-        defer {
-            for paths in [MetadataTransaction.journals(for: temporary), ArchiveContentJournal.journals(for: temporary)] {
-                try? FileManager.default.removeItem(at: paths.pending); try? FileManager.default.removeItem(at: paths.committed)
-            }
-            try? FileManager.default.removeItem(at: temporary)
+        try ArchiveContentJournal.requireNoPendingChanges(at: destination)
+        let required = try copySpace(for: request, context: context)
+        let stage = try StagedOutput(target: destination, prefix: "draft", required: required, context: context)
+        try source.requireCurrent(at: url)
+        try StreamCodec.copy(input, output: stage.handle, context: context)
+        try stage.finishWriting()
+        try source.requireCurrent(at: url)
+        let copy = try NUPArchive(url: stage.url, context: context, recoverPendingMetadata: false)
+        try stage.validate()
+        let updated = try copy.applyEdits(request, context: context, recordHistory: false)
+        try stage.publish {
+            try ArchiveContentJournal.requireNoPendingChanges(at: destination)
+            try source.requireCurrent(at: url)
+            try updated.revision.requireCurrent(at: stage.url)
         }
-        let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? output.close() }
-        try source.requireCurrent(at: url)
-        try StreamCodec.copy(input, output: output, context: context); try output.synchronize()
-        try source.requireCurrent(at: url)
-        let copy = try NUPArchive(url: temporary, context: context, recoverPendingMetadata: false)
-        _ = try copy.applyEdits(request, context: context)
-        try source.requireCurrent(at: url); try context.check()
-        try publishFile(temporary, to: destination)
         // The destination is already published. A late cancellation cannot undo it.
         return try NUPArchive(url: destination, recoverPendingMetadata: false)
+    }
+
+    /// The original is copied first. Include the peak cost of the undo record,
+    /// displaced extents and both staged and appended versions of additions.
+    private func copySpace(for request: ArchiveEditRequest, context: JobContext) throws -> UInt64 {
+        let changes = request.metadata.filter { packages.indices.contains($0.key) && $0.value != packages[$0.key].metadata }
+        let mutations = request.files.filter { !$0.additions.isEmpty || !$0.removing.isEmpty }
+        if mutations.isEmpty && changes.isEmpty { return fileSize }
+        if mutations.isEmpty && changes.count == 1, let entry = changes.first {
+            let block = try MetadataCodec.serialize(entry.value)
+            try require(block.count <= MetadataTransaction.metadataLimit, L10n.text("Metadaten überschreiten das Paketlimit."))
+            let old = packages[entry.key]
+            let atEnd = old.metaOffset >= blobOffset && old.metaOffset + UInt64(old.metaSize) == fileSize
+            let tail = atEnd ? old.metaSize : 0
+            let extra = UInt64(480 + tail + block.count + max(0, block.count - tail))
+            try bounded(fileSize, extra, by: UInt64(Int64.max))
+            return fileSize + extra
+        }
+        var staging: UInt64 = 0
+        let groups = try mutations.map { mutation in
+            let additions = try mutation.additions.map { file -> NUPFile in
+                try context.check()
+                let source = try request.sourceRevisions[file] ?? FileRevision(at: file)
+                staging = try aligned(staging)
+                let bytes = UInt64(clamping: source.size)
+                try bounded(staging, bytes, by: UInt64(Int64.max))
+                staging += bytes
+                return NUPFile(name: file.lastPathComponent.precomposedStringWithCanonicalMapping)
+            }
+            return ArchiveFilePlanGroup(package: mutation.package, directory: mutation.directory,
+                                        additions: additions, removing: mutation.removing)
+        }
+        let plan = try ArchiveFilePlan(archive: self, groups: groups, stageSize: staging, metadata: changes)
+        let result = try plan.header.uint(64, 8)
+        let journal = 208 + plan.prefixSize + UInt64(plan.toc.count)
+        try bounded(result, staging, by: UInt64(Int64.max))
+        try bounded(result + staging, journal, by: UInt64(Int64.max))
+        return result + staging + journal
     }
 }

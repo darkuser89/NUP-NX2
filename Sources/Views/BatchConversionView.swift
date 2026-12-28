@@ -18,6 +18,9 @@ struct BatchConversionView: View {
     @State private var appending = false
     @State private var dropError: String?
     @State private var saveOnly = false
+    @State private var showingPlan = false
+    @State private var scheduled: Date?
+    @State private var plannedDate = Date(timeIntervalSinceNow: 3600)
     @State private var confirmReplacement = false
     @State private var confirmDeletion = false
 
@@ -27,6 +30,7 @@ struct BatchConversionView: View {
 
     private var subtitle: String {
         if let report = store.batchReport { return report.summary.text(in: language) }
+        if store.busy { return language.text("Warteschlange") }
         if sources.isEmpty { return language.text("Dateien werden vorbereitet …") }
         let count = conversionCount
         if count == 0 { return language.text("Alle Dateien sind bereits unkomprimiert.") }
@@ -53,7 +57,16 @@ struct BatchConversionView: View {
         destination == .individual && sources.contains { !$0.alreadyMatches(options.codec) && individual[$0.id] == nil }
     }
 
-    private func start(save: Bool = false) {
+    private func move(_ source: ConversionSource, by offset: Int) {
+        guard !store.busy, sources.map(\.id) == store.batchEntries.map(\.url),
+              let index = sources.firstIndex(where: { $0.id == source.id }),
+              sources.indices.contains(index + offset) else { return }
+        sources.swapAt(index, index + offset)
+        store.batchEntries.swapAt(index, index + offset)
+    }
+
+    private func start(save: Bool = false, at date: Date? = nil) {
+        scheduled = date
         guard conversionCount > 0 else { return }
         saveOnly = save
         if needsTargets {
@@ -80,7 +93,7 @@ struct BatchConversionView: View {
             return target(source).map { ConversionTask(source: source, destination: $0) }
         }
         guard tasks.count == entries.count else { return }
-        if saveOnly { store.saveBatch(tasks, options: options) }
+        if saveOnly { store.saveBatch(tasks, options: options, start: scheduled) }
         else { store.convertBatch(tasks, options: options, deleteOriginals: deleteOriginals) }
     }
 
@@ -132,7 +145,8 @@ struct BatchConversionView: View {
                 }
                 if !store.busy { settings.disabled(sources.isEmpty) }
                 if let error = store.conversionError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-                queue
+                if store.busy, let live = store.liveBatch { LiveQueueView(live: live, error: $dropError) }
+                else { queue }
                 if store.busy {
                     Label(appending ? language.text("Dateien werden vorbereitet …") :
                           language.text("Weitere NUPs hier ablegen. Nachträglich hinzugefügte Originale bleiben erhalten."),
@@ -162,19 +176,40 @@ struct BatchConversionView: View {
                     Spacer()
                     if store.batchReport == nil {
                         let incomplete = conversionCount == 0 || (destination == .folder && folder == nil)
+                        scheduleButton.disabled(incomplete || needsTargets)
                         Button(language.text("Für später speichern")) { start(save: true) }
                             .disabled(incomplete || needsTargets)
                             .help(language.text("Speichert Ziele und Optionen ohne Löschfreigabe."))
                         Button(needsTargets
                                ? language.text("Ziele auswählen …") : language.text("Konvertieren")) { start() }
-                            .studioPrimaryAction()
+                            .buttonStyle(.borderedProminent)
                             .disabled(incomplete || store.hasPendingEdits)
                     } else if store.batchReport?.items.contains(where: { $0.output != nil }) == true {
                         Button(language.text("Im Finder"), action: store.reveal)
                     }
                 }
             }
-            .studioDialogActions()
+        }
+    }
+
+    private var scheduleButton: some View {
+        Button { showingPlan = true } label: {
+            Label(language.text("Start planen"), systemImage: "calendar.badge.clock").labelStyle(.iconOnly)
+        }.help(language.text("Start planen"))
+        .popover(isPresented: $showingPlan) {
+            VStack(alignment: .leading, spacing: 12) {
+                DatePicker(language.text("Startzeit"), selection: $plannedDate, displayedComponents: [.date, .hourAndMinute])
+                Text(language.text("Start bei geöffneter App und freier Warteschlange. Pausierte Aufträge warten. Alle Originale bleiben erhalten."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(language.text("Abbrechen")) { showingPlan = false }
+                    Spacer()
+                    Button(language.text("Start planen")) {
+                        showingPlan = false
+                        start(save: true, at: plannedDate)
+                    }.disabled(plannedDate <= Date()).buttonStyle(.borderedProminent)
+                }
+            }.frame(width: 330).padding(16)
         }
     }
 
@@ -188,11 +223,13 @@ struct BatchConversionView: View {
 
     private func prepare() async {
         if let saved = store.resumedBatch {
+            if let existing = saved.scheduledAt { plannedDate = existing }
             resumedFolders = saved.sourceFolders
             options = saved.options
             destination = .individual
             individual = Dictionary(uniqueKeysWithValues: saved.items.map { ($0.source, $0.destination) })
         }
+        guard !store.busy else { return }
         let saved = store.resumedBatch
         let selection = entries, cached = store.libraryMetadata.items, context = JobContext()
         sources = await withTaskCancellationHandler {
@@ -305,6 +342,16 @@ struct BatchConversionView: View {
                             }
                         }.lineLimit(1).truncationMode(.middle)
                         Spacer()
+                        if !store.busy && sources.count > 1 {
+                            HStack(spacing: 5) {
+                                Button { move(source, by: -1) } label: {
+                                    Label(language.text("Nach oben"), systemImage: "chevron.up")
+                                }.disabled(sources.first?.id == source.id)
+                                Button { move(source, by: 1) } label: {
+                                    Label(language.text("Nach unten"), systemImage: "chevron.down")
+                                }.disabled(sources.last?.id == source.id)
+                            }.labelStyle(.iconOnly).controlSize(.small)
+                        }
                         if !store.busy && !source.alreadyMatches(options.codec) {
                             CompressionPreviewButton(source: .archive(source.id, options))
                                 .labelStyle(.iconOnly).accessibilityHint(source.entry.relativePath)
@@ -341,7 +388,9 @@ struct BatchConversionView: View {
                             if let output = item.output {
                                 Text("→ " + output.path).font(.callout).textSelection(.enabled)
                             }
-                            Text(item.skipped ? language.text("Übersprungen · Bereits RAW (unkomprimiert)") :
+                            Text(item.decision == .hold ? language.text("Für später pausiert") :
+                                item.decision == .skip ? language.text("Übersprungen") :
+                                item.skipped ? language.text("Übersprungen · Bereits RAW (unkomprimiert)") :
                                 (item.deleted ? language.text("Original gelöscht") : language.text("Original nicht gelöscht")))
                                 .font(.callout).foregroundStyle(.secondary)
                             if let error = item.error {

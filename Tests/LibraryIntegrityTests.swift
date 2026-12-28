@@ -42,6 +42,66 @@ extension NUPCoreTests {
         }
     }
 
+    func testCatalogHistoryRequiresMatchingRevisionHeaderAndOnlineMetadata() throws {
+        let archive = try integrityFixture()
+        let url = archive.url
+        let entry = LibraryEntry(url: url, relativePath: url.lastPathComponent, revision: archive.revision)
+        let path = root.appendingPathComponent("status.sqlite")
+        let item = try LibraryMetadataReader.read(url, context: JobContext()).item
+        func index() -> LibraryCheckIndex {
+            LibraryCheckIndex(entries: [entry], history: IntegrityHistory(url: path))
+        }
+        XCTAssertEqual(index().status(entry, item), .unchecked)
+        let success = LibraryIntegrity.check([entry], history: IntegrityHistory(url: path), context: JobContext())
+        let date = try XCTUnwrap(success.items.first?.lastSuccess)
+        let passed = index()
+        XCTAssertEqual(passed.status(entry, item), .verified)
+        var offline = entry
+        offline.isOffline = true
+        XCTAssertNil(passed.status(offline, item))
+        XCTAssertNil(passed.status(entry, nil))
+        var other = item
+        other.archiveHeader = Data(count: 128)
+        XCTAssertEqual(passed.status(entry, other), .unchecked)
+        let handle = try regularFile(url, writable: true)
+        try handle.seek(toOffset: XCTUnwrap(archive.files.first).offset)
+        try handle.write(contentsOf: Data([0xff]))
+        try handle.close()
+        let changed = try LibraryMetadataReader.read(url, context: JobContext()).item
+        XCTAssertEqual(passed.status(entry, changed), .unchecked)
+        let failure = try ArchiveInspection.inspect(url, deep: true)
+        LibraryIntegrity.record(failure, history: IntegrityHistory(url: path))
+        let failed = index()
+        XCTAssertEqual(failed.status(entry, changed), .fileErrors)
+        XCTAssertEqual(failed.status(entry, item), .unchecked)
+        XCTAssertEqual(IntegrityHistory(url: path).last(url)?.date, date)
+        let report = LibraryIntegrity.check([entry], history: IntegrityHistory(url: path), context: JobContext())
+        XCTAssertEqual(report.items.first?.state, .failed)
+        XCTAssertEqual(report.items.first?.checked, 2)
+        XCTAssertEqual(report.items.first?.lastSuccess, date)
+        try fm.removeItem(at: url)
+        let snapshot = LibrarySnapshot(folder: root, entries: [entry], warnings: [])
+        let rows = LibraryFilter(condition: .fileErrors).apply(to: snapshot, search: "", metadata: [url: changed], checks: index())
+        XCTAssertEqual(rows, [entry])
+    }
+
+    func testIntegrityFirstFailureIsNeverRecordedAsSuccessful() throws {
+        let archive = try integrityFixture()
+        let history = IntegrityHistory(url: root.appendingPathComponent("first.sqlite"))
+        let handle = try regularFile(archive.url, writable: true)
+        try handle.seek(toOffset: XCTUnwrap(archive.files.first).offset)
+        try handle.write(contentsOf: Data([0xff]))
+        try handle.close()
+        let entry = LibraryEntry(url: archive.url, relativePath: "verified.nup", revision: try FileRevision(at: archive.url))
+        let item = try LibraryMetadataReader.read(archive.url, context: JobContext()).item
+        for _ in 0..<2 {
+            let check = LibraryIntegrity.check([entry], history: history, context: JobContext())
+            XCTAssertEqual(check.items.first?.state, .failed)
+            XCTAssertNil(check.items.first?.lastSuccess)
+            XCTAssertEqual(LibraryCheckIndex(entries: [entry], history: history).status(entry, item), .fileErrors)
+        }
+    }
+
     func testIntegritySingleCheckReusedAndPendingJournalNeverSkipped() throws {
         let archive = try integrityFixture()
         let entry = LibraryEntry(url: archive.url, relativePath: archive.url.lastPathComponent, revision: archive.revision)

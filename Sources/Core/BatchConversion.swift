@@ -99,12 +99,14 @@ struct ConversionReport: Sendable {
         var output: URL?
         var deleted = false
         var skipped = false
+        var decision: SavedBatch.Action?
         var error: String?
     }
 
     var items: [Item] = []
     var cancelled = false
     var stoppedForNetwork = false
+    var interrupted: Bool { items.contains { $0.decision != nil } }
     var errorCount: Int { items.filter { $0.error != nil }.count }
     var skippedCount: Int { items.filter(\.skipped).count }
     var deleted: Set<URL> { Set(items.filter(\.deleted).map(\.id)) }
@@ -127,6 +129,7 @@ enum BatchConversion {
                     recordOutput: (URL, PendingOutput) throws -> Void = { _, _ in },
                     synchronize: (URL) throws -> Void = MetadataTransaction.requireDirectorySync,
                     position: ((Int) -> String)? = nil,
+                    control: LiveBatch? = nil,
                     context: JobContext,
                     checkpoint: (URL) throws -> Void = { _ in }) -> ConversionReport {
         var report = ConversionReport()
@@ -168,9 +171,13 @@ enum BatchConversion {
         var followingReadbacks = readbacks.reduce(0, +)
         let total = max(1, weights.reduce(0, +))
         var completed = 0.0
-        for (index, task) in tasks.enumerated() {
-            let url = task.source.id
-            let ordinal = position?(index) ?? "\(index + 1)/\(tasks.count)"
+        for step in tasks.indices {
+            if report.cancelled { break }
+            let index = control?.claim(tasks, fallback: step) ?? step
+            let task = tasks[index], url = task.source.id
+            let started = Date(), clock = ProcessInfo.processInfo.systemUptime
+            let baseline = context.meter?.transferred ?? 0
+            let ordinal = position?(step) ?? "\(step + 1)/\(tasks.count)"
             let prefix = ordinal + " · " + url.lastPathComponent
             let start = completed, weight = weights[index]
             completed += weight
@@ -181,14 +188,35 @@ enum BatchConversion {
                 try? context.report((start + weight * progress) / total,
                                     .verbatim(prefix + " · " + message.text(in: L10n.language)), force: true)
             }
+            control?.attach(child, to: url)
             var item = ConversionReport.Item(id: url)
+            defer {
+                do { try control?.finish(url, failed: item.error != nil) }
+                catch {
+                    report.cancelled = true
+                    if report.items.last?.id == url { report.items[report.items.count - 1].error = error.localizedDescription }
+                }
+                let detail = item.error ?? item.output?.path ?? (item.decision == .hold
+                    ? L10n.text("Pausiert") : item.skipped ? L10n.text("Übersprungen") : L10n.text("Abgebrochen"))
+                let outcome: JobOutcome = item.error != nil ? .failed : item.decision != nil ? .warning :
+                    item.output == nil && !item.skipped ? .cancelled : .success
+                context.history?.record(.init(date: started, kind: .conversion, url: url,
+                    title: url.lastPathComponent, detail: detail, outcome: outcome,
+                    seconds: ProcessInfo.processInfo.systemUptime - clock, bytes: (context.meter?.transferred ?? 0) - baseline))
+            }
             do {
                 try context.report(start / total, .verbatim(prefix), force: true)
-                try context.check()
+                try child.check()
                 // A known RAW entry is not a job. Its placeholder destination
                 // is the source itself and it may already be offline.
                 if task.source.alreadyMatches(options.codec) {
                     item.skipped = true
+                    report.items.append(item)
+                    continue
+                }
+                if control?.deferred(task) == true {
+                    item.error = L10n.text("Laufwerk nicht erreichbar. Auftrag für später gespeichert.")
+                    report.stoppedForNetwork = true
                     report.items.append(item)
                     continue
                 }
@@ -223,9 +251,17 @@ enum BatchConversion {
             } catch let failure as TransferRetry.Unavailable {
                 report.stoppedForNetwork = true
                 item.error = failure.localizedDescription
+                control?.unavailable(task)
                 report.items.append(item)
+                if control != nil { continue }
                 break
             } catch is CancellationError {
+                if let decision = control?.decision(url), item.output == nil, (try? context.check()) != nil {
+                    item.decision = decision
+                    item.skipped = true
+                    report.items.append(item)
+                    continue
+                }
                 report.cancelled = true
                 if item.output != nil { report.items.append(item) }
                 break
