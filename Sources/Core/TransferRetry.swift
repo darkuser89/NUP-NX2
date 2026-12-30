@@ -5,9 +5,22 @@ enum TransferRetry {
     static let backoff: [TimeInterval] = [3, 6, 12, 18, 21]
     struct Unavailable: LocalizedError {
         let error: Error
+        var failedPath: URL? = nil
         var errorDescription: String? {
             L10n.text("Verbindung weiterhin unterbrochen. \(error.localizedDescription)")
         }
+    }
+
+    private struct PathFailure: Error {
+        let path: URL
+        let error: Error
+    }
+
+    // Inside a retry, distinguish source-only and target-only operations
+    // from streaming, where a POSIX error may refer to either descriptor.
+    static func at<T>(_ path: URL, _ operation: () throws -> T) throws -> T {
+        do { return try operation() }
+        catch { throw PathFailure(path: path, error: error) }
     }
 
     static func transient(_ error: Error, paths: [URL]) -> Bool {
@@ -50,7 +63,7 @@ enum TransferRetry {
         try retry(paths: [source, target], context: context, delays: delays) { repeated in
             if repeated {
                 _ = OutputRecovery.shared.recover(only: target)
-                try requireNewDestination(target)
+                try at(target) { try requireNewDestination(target) }
             }
             return try operation(repeated)
         }
@@ -71,8 +84,11 @@ enum TransferRetry {
             do {
                 return try operation(attempt > 0)
             } catch {
-                guard !(error is Unavailable), transient(error, paths: paths) else { throw error }
-                guard attempt < delays.count else { throw Unavailable(error: error) }
+                let failure = error as? PathFailure
+                let cause = failure?.error ?? error
+                let path = failure?.path ?? (paths.count == 1 ? paths.first : nil)
+                guard !(cause is Unavailable), transient(cause, paths: path.map { [$0] } ?? paths) else { throw cause }
+                guard attempt < delays.count else { throw Unavailable(error: cause, failedPath: path) }
                 let delay = delays[attempt]
                 attempt += 1
                 try context.report(0, .localized("Warte auf Verbindung · Versuch \(String(attempt))/\(String(delays.count)) in \(String(Int(delay))) s"), force: true)

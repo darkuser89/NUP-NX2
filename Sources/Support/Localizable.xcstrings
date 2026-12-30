@@ -20241,6 +20241,98 @@
         }
       }
     },
+    "Der Zielordner hat sich geändert. Das Original bleibt erhalten. Bitte wähle das Ziel erneut aus.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Zielordner hat sich geändert. Das Original bleibt erhalten. Bitte wähle das Ziel erneut aus."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The destination folder changed. The original was kept. Please select the destination again."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosarul de destinație s-a schimbat. Originalul a fost păstrat. Selectează din nou destinația."
+          }
+        }
+      }
+    },
+    "Der Zielordner konnte vor dem Start nicht geprüft werden. Das Original bleibt erhalten. Bitte starte den Auftrag erneut.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Zielordner konnte vor dem Start nicht geprüft werden. Das Original bleibt erhalten. Bitte starte den Auftrag erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The destination folder could not be verified before starting. The original was kept. Please restart the job."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosarul de destinație nu a putut fi verificat înainte de pornire. Originalul a fost păstrat. Repornește operațiunea."
+          }
+        }
+      }
+    },
+    "Im Ausgabeordner fehlen Dateien oder es wurden Einträge verändert. Bitte erneut entpacken.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im Ausgabeordner fehlen Dateien oder es wurden Einträge verändert. Bitte erneut entpacken."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files are missing or entries have changed in the output folder. Please extract again."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lipsesc fișiere sau s-au modificat elemente în dosarul de ieșire. Extrage din nou fișierele."
+          }
+        }
+      }
+    },
+    "Der Protokollordner enthält weitere Dateien. Sie bleiben erhalten. Wähle einen anderen Speicherort oder prüfe den Ordner im Finder.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Protokollordner enthält weitere Dateien. Sie bleiben erhalten. Wähle einen anderen Speicherort oder prüfe den Ordner im Finder."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The journal folder contains other files. They have been preserved. Choose another location or check the folder in Finder."
+          }
+        },
+        "ro": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dosarul jurnalului conține alte fișiere. Acestea au fost păstrate. Alege altă destinație sau verifică dosarul în Finder."
+          }
+        }
+      }
+    },
     "Ungültiger Zielordner.": {
       "extractionState": "manual",
       "localizations": {

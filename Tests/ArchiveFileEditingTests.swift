@@ -45,6 +45,38 @@ extension NUPCoreTests {
         noFileJournal(updated.url)
     }
 
+    func testFirstFileMakesEmptyContentTreesSelectableForExtraction() throws {
+        try write("dump/base/keep.bin")
+        for path in ["romfs", "exefs/romfs"] {
+            try fm.createDirectory(at: root.appendingPathComponent("dump/base/" + path), withIntermediateDirectories: true)
+        }
+        let url = root.appendingPathComponent("empty-trees.nup")
+        let archive = try NUPWriter.packVerified(source: root.appendingPathComponent("dump"), destination: url,
+                                                 options: PackOptions(), context: JobContext())
+        XCTAssertNil(archive.packages[0].romfs)
+        XCTAssertNil(archive.packages[0].exefs)
+        let children = archive.directories[archive.packages[0].root].children
+        let romfs = try XCTUnwrap(children.first { $0 < archive.directories.count && archive.directories[$0].name == "romfs" })
+        let exefs = try XCTUnwrap(children.first { $0 < archive.directories.count && archive.directories[$0].name == "exefs" })
+        let nested = try XCTUnwrap(archive.directories[exefs].children.first)
+        let program = try write("incoming/main", Data("program".utf8))
+        let first = try archive.editFiles(package: 0, directory: nested, adding: [program])
+        XCTAssertEqual(first.packages[0].exefs, exefs)
+        XCTAssertNil(first.packages[0].romfs)
+        let extra = try write("incoming/extra.bin")
+        _ = try first.editFiles(package: 0, directory: romfs, adding: [extra])
+        let saved = try NUPArchive(url: url)
+        XCTAssertEqual(saved.packages[0].romfs, romfs)
+        XCTAssertEqual(saved.packages[0].exefs, exefs)
+        try saved.verify(deep: true, context: JobContext())
+        for (subtree, path, source) in [("romfs", "extra.bin", extra), ("exefs", "romfs/main", program)] {
+            let destination = root.appendingPathComponent(subtree)
+            try saved.extract(package: 0, subtree: subtree, destination: destination, context: JobContext())
+            XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(path)), try Data(contentsOf: source))
+        }
+        noFileJournal(url)
+    }
+
     func testRemoveSharedFileAndEmptyUpdatePreserveOtherPackages() throws {
         let archive = try packed(), directory = archive.packages[0].root
         let removed = try XCTUnwrap(archive.files.firstIndex { $0.name == "duplicate.bin" })

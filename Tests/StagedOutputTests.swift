@@ -52,6 +52,69 @@ extension NUPCoreTests {
         try checkOutputRoundTrip(in: folder, context: JobContext())
     }
 
+    func testSMBDraftRefreshRequiresIdenticalBytesUnderLock() throws {
+        try checkDraftRefresh(in: root, operations: .init(isSMB: { _ in true }))
+    }
+
+    func testDraftRefreshOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-draft-test-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        try checkDraftRefresh(in: folder, operations: .init())
+    }
+
+    private func checkDraftRefresh(in folder: URL, operations: StagedOutput.Operations) throws {
+        let original = try packed()
+        let bytes = try Data(contentsOf: original.url)
+        let raw = try XCTUnwrap(original.files.first { $0.name == "raw.bin" })
+        var metadata = original.packages[0].metadata
+        metadata[5] = Data("Edited".utf8)
+        for count in 0...2 {
+            var request = ArchiveEditRequest()
+            if count > 0 { request.metadata[0] = metadata }
+            if count == 2 { request.metadata[1] = [5: Data("Edited update".utf8)] }
+            for corrupt in [false, true] {
+                let dest = folder.appendingPathComponent("copy-\(count)-\(corrupt).nup")
+                let changed = expectation(description: "Refresh after the read-only open")
+                let job = JobContext(capacity: .init { _ in UInt64.max }, outputOperations: operations) { _, message in
+                    guard message.text(in: .en) == AppLanguage.en.text("Bereite Änderungen vor …") else { return }
+                    do {
+                        let fm = FileManager.default
+                        let url = try XCTUnwrap(fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                            .first { $0.lastPathComponent.hasPrefix(".nup-draft-") })
+                        if corrupt {
+                            let file = try regularFile(url, writable: true)
+                            try file.seek(toOffset: raw.offset)
+                            try file.write(contentsOf: Data([bytes[Int(raw.offset)] ^ 1]))
+                            try file.close()
+                        }
+                        // A date before creation would also move the birth date on APFS.
+                        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: url.path)
+                        changed.fulfill()
+                    } catch { XCTFail(error.localizedDescription) }
+                }
+                if corrupt {
+                    XCTAssertThrowsError(try original.saveEditsAs(request, destination: dest, context: job)) { error in
+                        XCTAssertEqual(error.localizedDescription, L10n.text("Die SHA-256-Prüfsumme der Kopie stimmt nicht mit der Quelle überein."))
+                    }
+                    XCTAssertFalse(try destinationExists(dest))
+                } else {
+                    let copy = try original.saveEditsAs(request, destination: dest, context: job)
+                    if count == 0 { XCTAssertEqual(try Data(contentsOf: dest), bytes) }
+                    for (package, fields) in request.metadata { XCTAssertEqual(copy.packages[package].metadata, fields) }
+                    try copy.verify(deep: true, context: JobContext())
+                }
+                wait(for: [changed], timeout: 0.1)
+                XCTAssertEqual(try Data(contentsOf: original.url), bytes)
+                XCTAssertFalse(try fm.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix(".nup-") })
+            }
+        }
+    }
+
     func testOutputSpacePreflightIncludesSubtreeAndChangedCopyBeforeWriting() throws {
         let archive = try packed()
         let target = root.appendingPathComponent("insufficient")
@@ -125,6 +188,65 @@ extension NUPCoreTests {
         for name in ["replaced", "other"] {
             XCTAssertEqual(try Data(contentsOf: staging.appendingPathComponent("data/\(name)")), sentinel)
         }
+    }
+
+    func testExtractionPublicationRejectsMissingFilesAndEmptyDirectories() throws {
+        let target = root.appendingPathComponent("result")
+        for job in [JobContext(), smbOutputJob()] {
+            for missing in ["data/file", "data/empty"] {
+                let stage = try StagedOutput(target: target, prefix: "extract", folder: true, required: 1, context: job)
+                try stage.makeDirectory(["data", "empty"])
+                try stage.writeFile(["data", "file"]) { try $0.write(contentsOf: Data([1])) }
+                try fm.removeItem(at: stage.url.appendingPathComponent(missing))
+                XCTAssertThrowsError(try stage.publish())
+                XCTAssertFalse(fm.fileExists(atPath: target.path))
+            }
+        }
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    func testExtractionPublicationRejectsTruncatedAndReplacedFilesWithoutDeletingThem() throws {
+        let target = root.appendingPathComponent("result")
+        for replace in [false, true] {
+            let changed: URL
+            do {
+                let stage = try StagedOutput(target: target, prefix: "extract", folder: true, required: 1, context: smbOutputJob())
+                try stage.writeFile(["data", "file"]) { try $0.write(contentsOf: Data([1])) }
+                changed = stage.url.appendingPathComponent("data/file")
+                if replace { try Data([2]).write(to: changed, options: .atomic) }
+                else {
+                    let output = try regularFile(changed, writable: true)
+                    try output.truncate(atOffset: 0)
+                    try output.close()
+                }
+                XCTAssertThrowsError(try stage.publish())
+            }
+            XCTAssertFalse(fm.fileExists(atPath: target.path))
+            XCTAssertEqual(try Data(contentsOf: changed), replace ? Data([2]) : Data())
+        }
+    }
+
+    func testShortExtractionWriteCannotBePublished() throws {
+        let target = root.appendingPathComponent("result")
+        let stage = try StagedOutput(target: target, prefix: "extract", folder: true, required: 2, context: smbOutputJob())
+        XCTAssertThrowsError(try stage.writeFile(["file"], expectedSize: 2) { try $0.write(contentsOf: Data([1])) })
+        XCTAssertThrowsError(try stage.publish())
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+    }
+
+    func testExtractionPublicationRefusesRedirectedCachedParent() throws {
+        let target = root.appendingPathComponent("result")
+        let moved = root.appendingPathComponent("moved")
+        do {
+            let stage = try StagedOutput(target: target, prefix: "extract", folder: true, required: 1, context: smbOutputJob())
+            try stage.writeFile(["data", "file"]) { try $0.write(contentsOf: Data([1])) }
+            let folder = stage.url.appendingPathComponent("data")
+            try fm.moveItem(at: folder, to: moved)
+            try fm.createSymbolicLink(at: folder, withDestinationURL: moved)
+            XCTAssertThrowsError(try stage.publish())
+        }
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+        XCTAssertEqual(try Data(contentsOf: moved.appendingPathComponent("file")), Data([1]))
     }
 
     func testClosedSMBWriterPreservesOwnershipAndCancellationChecks() throws {

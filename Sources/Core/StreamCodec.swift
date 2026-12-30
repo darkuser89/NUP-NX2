@@ -10,14 +10,19 @@ enum StreamCodec {
         return code
     }
 
-    static func copy(_ input: FileHandle, output: FileHandle, context: JobContext) throws {
+    /// Hash the bytes in transit for SMB drafts. A verification pass uses the
+    /// same bounded reads without writing the bytes a second time.
+    static func transfer(_ input: FileHandle, output: FileHandle?, hash: Bool, context: JobContext) throws -> Data? {
+        var digest = hash ? SHA256() : nil
         while true {
             try context.check()
             let data = try readChunk(input, upTo: chunkSize)
             try context.network?.charge(input, count: data.count, context: context)
             if data.isEmpty { break }
-            try context.write(data, to: output)
+            digest?.update(data: data)
+            if let output { try context.write(data, to: output) }
         }
+        return digest.map { Data($0.finalize()) }
     }
 
     static func encode(_ url: URL, output: FileHandle, codec: NUPCompressionCodec = .zstandard,

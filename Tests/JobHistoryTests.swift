@@ -69,6 +69,47 @@ extension NUPCoreTests {
         XCTAssertNil(queueDB.load())
     }
 
+    func testLateSkipAtEndOfVerificationLeavesNoReceiptOrRunnableJob() throws {
+        let tasks = try jobs(2)
+        for (task, mode) in zip(tasks, [ConversionPublication.staged, .direct]) {
+            let live = LiveBatch()
+            let job = JobContext { fraction, _ in
+                guard fraction >= 1 else { return }
+                do { try live.change(task.source.id, action: .skip) }
+                catch { XCTFail(error.localizedDescription) }
+            }
+            let report = try queueDB.run([task], options: .init(), deleteOriginals: false,
+                                         publication: mode, live: live, context: job)
+            XCTAssertEqual(report.items.first?.decision, .skip)
+            XCTAssertFalse(report.cancelled)
+            XCTAssertFalse(fm.fileExists(atPath: task.destination.path))
+            XCTAssertNil(queueDB.load())
+            try task.source.validate()
+        }
+    }
+
+    func testSkipAndReceiptAreMutuallyExclusiveAtPublication() throws {
+        let tasks = try jobs(2)
+        for (index, task) in tasks.enumerated() {
+            let live = LiveBatch()
+            _ = try live.begin([task], options: .init(), resuming: nil, journal: queueDB)
+            let report = BatchConversion.run([task], options: .init(), recordOutput: { url, receipt in
+                if index == 0 { try live.change(url, action: .skip) }
+                try live.update(url, output: receipt)
+                if index == 1 {
+                    try live.change(url, action: .skip)
+                    XCTAssertNil(live.decision(url))
+                    XCTAssertNotNil(self.queueDB.load()?.items.first?.pendingOutput)
+                }
+            }, control: live, context: JobContext()) { try live.update($0, output: nil) }
+            XCTAssertEqual(report.errorCount, 0)
+            XCTAssertEqual(report.items.first?.decision, index == 0 ? .skip : nil)
+            XCTAssertEqual(fm.fileExists(atPath: task.destination.path), index == 1)
+            XCTAssertNil(queueDB.load())
+            try task.source.validate()
+        }
+    }
+
     func testHistoryJobsOutageContinuesAndRetainsFailedSource() throws {
         let tasks = try jobs(2), live = LiveBatch()
         _ = try live.begin(tasks, options: .init(), resuming: nil, journal: queueDB)
@@ -266,6 +307,33 @@ extension NUPCoreTests {
         XCTAssertTrue(live.deferred(.init(source: tasks[1].source,
             destination: fake.deletingLastPathComponent().appendingPathComponent("b.nup", isDirectory: false))))
         XCTAssertFalse(live.deferred(tasks[1]))
+    }
+
+    func testNetworkOutageDefersOnlyTheIdentifiedShare() throws {
+        let local = try XCTUnwrap(try jobs(1).first)
+        let a = URL(fileURLWithPath: "/Volumes/NUP-A-\(UUID())/source.nup", isDirectory: false)
+        let b = URL(fileURLWithPath: "/Volumes/NUP-B-\(UUID())/target.nup", isDirectory: false)
+        let source = ConversionSource(LibraryEntry(url: a, relativePath: a.lastPathComponent,
+                                                 size: 3, modified: nil, searchKey: "a"))
+        let both = ConversionTask(source: source, destination: b)
+        let onlyA = ConversionTask(source: source, destination: local.destination)
+        let onlyB = ConversionTask(source: local.source, destination: b)
+        let ambiguous = LiveBatch()
+        ambiguous.unavailable(both)
+        XCTAssertFalse(ambiguous.deferred(onlyB))
+        for failed in [a, b] {
+            let live = LiveBatch()
+            XCTAssertThrowsError(try TransferRetry.run(source: a, target: b, context: JobContext(), delays: []) { _ in
+                try TransferRetry.at(failed) { throw POSIXError(.ENETDOWN) }
+            } as Void) { error in
+                let path = (error as? TransferRetry.Unavailable)?.failedPath
+                XCTAssertEqual(path, failed)
+                live.unavailable(both, failedPath: path)
+            }
+            XCTAssertEqual(live.deferred(onlyA), failed == a)
+            XCTAssertEqual(live.deferred(onlyB), failed == b)
+            XCTAssertFalse(live.deferred(local))
+        }
     }
 
     func testHistoryJobsMissingLogCannotFailCommittedEditOrFollowLink() throws {

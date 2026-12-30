@@ -112,22 +112,22 @@ struct MetadataTransaction {
         try require(newHeader == expectedHeader, L10n.text("Metadaten-Protokoll verändert den Containeraufbau."))
     }
 
-    func prepare(url: URL) throws {
+    @discardableResult
+    func prepare(url: URL) throws -> TransactionJournal.Record {
         let paths = Self.journals(for: url)
-        try require(!FileManager.default.fileExists(atPath: paths.pending.path) &&
-                    !FileManager.default.fileExists(atPath: paths.committed.path),
-                    L10n.text("Eine frühere Metadaten-Aktualisierung muss zuerst wiederhergestellt werden."))
+        try TransactionJournal.requireVacant(paths, L10n.text("Eine frühere Metadaten-Aktualisierung muss zuerst wiederhergestellt werden."))
         let temporary = paths.pending.appendingPathExtension(UUID().uuidString)
         let descriptor = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         try require(descriptor >= 0, L10n.text("Metadaten-Protokoll kann nicht angelegt werden."))
         let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? output.close(); try? FileManager.default.removeItem(at: temporary) }
+        defer { try? output.close(); _ = unlink(temporary.path) }
         try output.write(contentsOf: journalData)
         try output.synchronize()
         try output.close()
         try TransactionJournal.publish(temporary, to: paths.pending,
                     failure: L10n.text("Metadaten-Protokoll kann nicht veröffentlicht werden."))
         Self.syncDirectory(url.deletingLastPathComponent())
+        return try TransactionJournal.Record(at: paths.pending)
     }
 
     func writePayload(to file: FileHandle) throws {
@@ -263,6 +263,7 @@ struct MetadataTransaction {
 
     @discardableResult
     static func update(archive: NUPArchive, package index: Int, metadata: [UInt16: Data], context: JobContext,
+                       stagedCopy: StagedEditCopy? = nil,
                        validateLocked: ((FileRevision) throws -> Void)? = nil,
                        didRollback: ((NUPArchive) -> Void)? = nil) throws -> NUPArchive {
         try require(archive.permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nur über die bestätigte Reparatur geschrieben werden."))
@@ -272,12 +273,13 @@ struct MetadataTransaction {
         defer { try? file.close() }
         try lock(file, metadataSave: context)
         try ArchiveContentJournal.requireNoPendingChanges(at: archive.url)
-        let source = try archive.metadataSaveRevision(file: file, context: context)
+        let source = try stagedCopy?.lockedRevision(of: archive, writer: file, context: context)
+            ?? archive.metadataSaveRevision(file: file, context: context)
         try validateLocked?(source)
         if metadata == archive.packages[index].metadata { return archive }
         let transaction = try MetadataTransaction(archive: archive, package: index, metadata: metadata, input: file)
         try context.check()
-        try transaction.prepare(url: archive.url)
+        let record = try transaction.prepare(url: archive.url)
         var mutated = false
         let updated: NUPArchive
         let paths = journals(for: archive.url)
@@ -304,7 +306,7 @@ struct MetadataTransaction {
                     try FileRevision(handle: file).requireCurrent(at: archive.url)
                     recovered = try transaction.restore(url: archive.url, file: file)
                 } else { recovered = nil }
-                try FileManager.default.removeItem(at: paths.pending)
+                try record.remove(at: paths.pending)
                 syncDirectory(archive.url.deletingLastPathComponent())
             } catch {
                 throw NUPError(L10n.text("Metadaten-Aktualisierung unterbrochen. Das Wiederherstellungsprotokoll bleibt neben der NUP erhalten. Bitte die Datei erneut öffnen: \(String(describing: error.localizedDescription))"))
@@ -313,7 +315,7 @@ struct MetadataTransaction {
             throw error
         }
         // After commit, cancellation must not turn a successful edit into a failure.
-        try? FileManager.default.removeItem(at: paths.committed)
+        try? record.remove(at: paths.committed)
         syncDirectory(archive.url.deletingLastPathComponent())
         try? context.report(1, .localized("Metadaten direkt aktualisiert."))
         return try updated.finishingWrite(file)
@@ -321,8 +323,8 @@ struct MetadataTransaction {
 
     static func recoverIfNeeded(url: URL) throws {
         let paths = journals(for: url)
-        let pending = FileManager.default.fileExists(atPath: paths.pending.path)
-        let committed = FileManager.default.fileExists(atPath: paths.committed.path)
+        let pending = try TransactionJournal.hasRecord(at: paths.pending)
+        let committed = try TransactionJournal.hasRecord(at: paths.committed)
         guard pending || committed else { return }
         try require(!(pending && committed), L10n.text("Mehrere Metadaten-Protokolle gefunden. Wiederherstellung abgebrochen."))
         let file = try regularFile(url, writable: true)
@@ -331,6 +333,7 @@ struct MetadataTransaction {
         let journalURL = pending ? paths.pending : paths.committed
         let journalFile = try TransactionJournal.open(journalURL)
         defer { try? journalFile.close() }
+        let published = try TransactionJournal.Record(journalFile)
         let size = try journalFile.seekToEnd()
         try require(size <= UInt64(journalLimit), L10n.text("Metadaten-Protokoll ist zu groß."))
         try journalFile.seek(toOffset: 0)
@@ -347,7 +350,7 @@ struct MetadataTransaction {
             let block = try readRange(file, offset: transaction.writeOffset, count: transaction.newBlock.count)
             try require(block == transaction.newBlock, L10n.text("Abgeschlossene Metadaten stimmen nicht überein."))
         }
-        try FileManager.default.removeItem(at: journalURL)
+        try published.remove(at: journalURL)
         syncDirectory(url.deletingLastPathComponent())
     }
 }

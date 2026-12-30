@@ -7,6 +7,91 @@ import Darwin
 enum TransactionJournal {
     typealias ExclusiveRename = (URL, URL) throws -> Void
     private static let recordName = "record"
+    private static var failure: POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+
+    static func requireVacant(_ paths: (pending: URL, committed: URL), _ message: @autoclosure () -> String) throws {
+        for url in [paths.pending, paths.committed] {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else {
+                if errno == ENOENT { continue }
+                throw failure
+            }
+            if info.st_mode & S_IFMT == S_IFDIR, try !hasRecord(at: url) {
+                throw NUPError(L10n.text("Der Protokollordner enthält weitere Dateien. Sie bleiben erhalten. Wähle einen anderen Speicherort oder prüfe den Ordner im Finder.") + " " + url.path)
+            }
+            throw NUPError(message())
+        }
+    }
+
+    /// A portable journal directory can outlive its record when another client
+    /// has put files in it. Readers can reopen the recovered archive. Writers
+    /// still require the reserved paths to be entirely vacant.
+    static func hasRecord(at url: URL) throws -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            if errno == ENOENT { return false }
+            throw failure
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return true }
+        let directory = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw failure }
+        defer { Darwin.close(directory) }
+        if fstatat(directory, recordName, &info, AT_SYMLINK_NOFOLLOW) == 0 { return true }
+        guard errno == ENOENT else { throw failure }
+        return false
+    }
+
+    /// Pin the record at preparation or recovery. Never remove a replacement,
+    /// follow a link or recursively delete a journal folder, even on rollback.
+    struct Record {
+        private let original: stat
+
+        init(_ file: FileHandle) throws {
+            var info = stat()
+            guard fstat(file.fileDescriptor, &info) == 0 else { throw failure }
+            guard info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+            original = info
+        }
+
+        init(at url: URL) throws {
+            let file = try TransactionJournal.open(url)
+            defer { try? file.close() }
+            try self.init(file)
+        }
+
+        private func sameItem(_ first: stat, _ second: stat) -> Bool {
+            first.st_dev == second.st_dev && first.st_ino == second.st_ino &&
+                first.st_mode & S_IFMT == second.st_mode & S_IFMT &&
+                first.st_birthtimespec.tv_sec == second.st_birthtimespec.tv_sec &&
+                first.st_birthtimespec.tv_nsec == second.st_birthtimespec.tv_nsec
+        }
+
+        private func matches(_ info: stat) -> Bool {
+            sameItem(original, info) && original.st_size == info.st_size &&
+                original.st_mtimespec.tv_sec == info.st_mtimespec.tv_sec &&
+                original.st_mtimespec.tv_nsec == info.st_mtimespec.tv_nsec
+        }
+
+        func remove(at url: URL) throws {
+            var named = stat()
+            guard lstat(url.path, &named) == 0 else { throw failure }
+            if matches(named) {
+                guard unlink(url.path) == 0 else { throw failure }
+                return
+            }
+            guard named.st_mode & S_IFMT == S_IFDIR else { throw POSIXError(.EINVAL) }
+            let directory = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard directory >= 0 else { throw failure }
+            defer { Darwin.close(directory) }
+            var opened = stat(), record = stat()
+            guard fstat(directory, &opened) == 0,
+                  fstatat(directory, recordName, &record, AT_SYMLINK_NOFOLLOW) == 0 else { throw failure }
+            guard sameItem(named, opened), matches(record) else { throw POSIXError(.EINVAL) }
+            guard unlinkat(directory, recordName, 0) == 0 else { throw failure }
+            // rmdir itself enforces emptiness even if new siblings appear.
+            if lstat(url.path, &named) == 0, sameItem(opened, named) { _ = rmdir(url.path) }
+        }
+    }
 
     /// Pausing can leave a verified archive sitting open for hours. Resume
     /// before checking both the writer and its name against that exact
@@ -36,13 +121,16 @@ enum TransactionJournal {
                 .appendingPathComponent(".nup-journal-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
-            defer { try? FileManager.default.removeItem(at: folder) }
             let record = folder.appendingPathComponent(recordName)
             guard Darwin.rename(temporary.path, record.path) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                let error = Self.failure
+                _ = rmdir(folder.path)
+                throw error
             }
             MetadataTransaction.syncDirectory(folder)
-            try moveDirectory(folder, to: destination)
+            let staged = try Record(at: folder)
+            do { try moveDirectory(folder, to: destination) }
+            catch { try? staged.remove(at: folder); throw error }
         } catch { throw NUPError(failure + " " + error.localizedDescription) }
     }
 

@@ -214,21 +214,38 @@ enum LibraryNaming {
         defer { Darwin.close(fd) }
         var initial = stat()
         guard fstat(fd, &initial) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        func unchanged(_ info: stat) -> Bool {
+        func sameTime(_ a: timespec, _ b: timespec) -> Bool {
+            a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec
+        }
+        func sameTimes(_ a: stat, _ b: stat) -> Bool {
+            sameTime(a.st_mtimespec, b.st_mtimespec) && sameTime(a.st_ctimespec, b.st_ctimespec)
+        }
+        func sameItem(_ info: stat) -> Bool {
             info.st_mode & S_IFMT == (folder ? S_IFDIR : S_IFREG) &&
                 info.st_dev == initial.st_dev && info.st_ino == initial.st_ino &&
                 (folder || info.st_size == 0) &&
-                info.st_birthtimespec.tv_sec == initial.st_birthtimespec.tv_sec &&
-                info.st_birthtimespec.tv_nsec == initial.st_birthtimespec.tv_nsec &&
-                info.st_mtimespec.tv_sec == initial.st_mtimespec.tv_sec &&
-                info.st_mtimespec.tv_nsec == initial.st_mtimespec.tv_nsec &&
-                info.st_ctimespec.tv_sec == initial.st_ctimespec.tv_sec &&
-                info.st_ctimespec.tv_nsec == initial.st_ctimespec.tv_nsec
+                sameTime(info.st_birthtimespec, initial.st_birthtimespec)
         }
         func stillReserved() -> Bool {
             var opened = stat(), named = stat()
-            return fstat(fd, &opened) == 0 && unchanged(opened) &&
-                fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0 && unchanged(named)
+            guard fstat(fd, &opened) == 0, sameItem(opened),
+                  fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0, sameItem(named),
+                  sameTimes(opened, named) else { return false }
+            if sameTimes(initial, opened) { return true }
+
+            // SMB initially reports mkdir's requested mode and the birth time
+            // for all three timestamps. Its first refresh can replace those
+            // provisional values even if nobody touched the empty directory.
+            guard folder, initial.st_mode & 0o777 == 0o700, opened.st_mode & 0o777 == 0o777,
+                  sameTime(initial.st_birthtimespec, initial.st_mtimespec),
+                  sameTime(initial.st_birthtimespec, initial.st_ctimespec),
+                  sameTime(opened.st_mtimespec, opened.st_ctimespec),
+                  FileRevision.isSMB(fd), emptyDirectory(fd) else { return false }
+            // Recheck both references after listing, including on cancellation.
+            let refreshed = opened
+            return fstat(fd, &opened) == 0 && sameItem(opened) && sameTimes(opened, refreshed) &&
+                fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+                sameItem(named) && sameTimes(named, refreshed)
         }
         do {
             try recheck()
@@ -240,6 +257,24 @@ enum LibraryNaming {
             // Never recursively remove a directory or unlink a changed file.
             if stillReserved() { _ = unlinkat(directory, name, folder ? AT_REMOVEDIR : 0) }
             throw error
+        }
+    }
+
+    /// Inspect the held directory, including hidden files, without following
+    /// a possibly replaced name. Use a separate directory offset for retries.
+    private static func emptyDirectory(_ descriptor: Int32) -> Bool {
+        let fd = openat(descriptor, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        guard let stream = fdopendir(fd) else { Darwin.close(fd); return false }
+        defer { closedir(stream) }
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else { return errno == 0 }
+            let isDot = withUnsafeBytes(of: entry.pointee.d_name) { bytes in
+                bytes.prefix(Int(entry.pointee.d_namlen)).elementsEqual(".".utf8) ||
+                bytes.prefix(Int(entry.pointee.d_namlen)).elementsEqual("..".utf8)
+            }
+            if !isDot { return false }
         }
     }
 }

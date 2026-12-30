@@ -104,11 +104,40 @@ final class LibraryDiskCache {
         return Data(bytes: bytes, count: size)
     }
 
-    func lookup(_ file: URL, offline: Bool = false) -> LibraryMetadataResult? {
+    // A second reader can already have replaced this row during the stat.
+    // Invalidate only the stale value, never the inventory or first-seen date.
+    private func discard(_ bytes: Data, at file: URL) {
+        guard let db = open() else { return }
+        var query: OpaquePointer?
+        defer { sqlite3_finalize(query) }
+        let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        guard sqlite3_prepare_v2(db, "DELETE FROM items WHERE path=? AND payload=?", -1, &query, nil) == SQLITE_OK,
+              sqlite3_bind_text(query, 1, file.path, -1, copy) == SQLITE_OK else { return }
+        bytes.withUnsafeBytes {
+            if sqlite3_bind_blob(query, 2, $0.baseAddress, Int32($0.count), copy) == SQLITE_OK {
+                _ = sqlite3_step(query)
+            }
+        }
+    }
+
+    func lookup(_ file: URL, offlineEntry: LibraryEntry? = nil) -> LibraryMetadataResult? {
         guard let bytes = payload(file),
               let record = try? PropertyListDecoder().decode(Record.self, from: bytes),
-              record.header.count == 128, record.compression.validForLibrary, (0...4_194_304).contains(record.dlcs),
-              offline || (try? FileRevision(at: file)) == record.revision else { return nil }
+              record.header.count == 128, record.compression.validForLibrary, (0...4_194_304).contains(record.dlcs) else { return nil }
+        if let entry = offlineEntry {
+            // The directory listing may be newer than the last successful read.
+            // Never stat an offline file. Allow for SQLite/Date round-off.
+            let modified = Double(record.revision.modifiedSeconds) + Double(record.revision.modifiedNanoseconds) / 1e9
+            guard entry.isOffline, entry.url == file, entry.size == record.revision.size,
+                  let date = entry.modified, abs(date.timeIntervalSince1970 - modified) < 0.000_001 else { return nil }
+        } else {
+            guard let current = try? FileRevision(at: file) else { return nil }
+            guard current == record.revision else {
+                // Even a same-size replacement can preserve the original timestamp.
+                discard(bytes, at: file)
+                return nil
+            }
+        }
         if let image = record.thumbnail {
             guard let size = LibraryMetadataReader.imageSize(image), size.width <= 128, size.height <= 128 else { return nil }
         }
@@ -126,9 +155,9 @@ final class LibraryDiskCache {
         }
         item.hasDisplayVersion = record.hasDisplayVersion
         item.dlcCount = record.dlcs
-        item.revision = offline ? nil : record.revision
+        item.revision = offlineEntry == nil ? record.revision : nil
         item.compression = record.compression
-        item.archiveHeader = offline ? nil : record.header
+        item.archiveHeader = offlineEntry == nil ? record.header : nil
         return LibraryMetadataResult(item: item, thumbnail: record.thumbnail)
     }
 

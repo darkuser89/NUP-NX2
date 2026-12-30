@@ -8,6 +8,14 @@ Fertige, von GitHub Actions gebaute App: **[Releases herunterladen](https://gith
 
 Die durchsuchbare Offline-Hilfe öffnest du über **Hilfe → NUP Studio-Hilfe** oder **⌘?**. Das Fragezeichen in der Metadatenprüfung erklärt die Ergebnisse direkt. Das Handbuch gibt es auch als Datei auf [Deutsch](Help/de.md), [Englisch](Help/en.md) und [Rumänisch](Help/ro.md).
 
+## Änderungen in v1.7.4 (Build 67)
+
+- **NAS und SMB** – Beim Rückgängigmachen einer Umbenennung erkennt NUP Studio den eigenen leeren Zielordner auch nach einer verzögerten Aktualisierung der Dateizeiten. Beim Speichern einer bearbeiteten Kopie prüft die App bei abweichenden Zeitstempeln die gesamte Kopie per SHA-256. Das kann bei großen Dateien etwas dauern.
+- **Reparaturen** – Mehrdeutige Zuordnungen zwischen Basisspiel und DLC werden abgewiesen. Die Titel-ID aus dem Dateibaum muss aus der richtigen ExeFS-Datei stammen. Automatische Sortierkorrekturen erscheinen im Änderungsverlauf.
+- **Schutz der Originale** – Ändert sich der Zielordner während der Stapelkonvertierung, bleibt das Original erhalten. Bei der Wiederherstellung bleiben fremde Dateien im Protokollordner unangetastet.
+- **Entpacken und Bearbeiten** – Die App prüft vor der Freigabe, ob alle erwarteten Dateien und Ordner vollständig vorhanden sind. Nach der ersten hinzugefügten Datei lassen sich zuvor leere RomFS- und ExeFS-Bereiche einzeln entpacken.
+- **Aufträge und Bibliothek** – Spät übersprungene Aufträge bleiben nicht mehr in der Warteschlange hängen. Ausfälle einer Netzwerkfreigabe blockieren unabhängige Aufträge seltener. Die Offline-Bibliothek verwirft veraltete Titel und Cover, wenn sie eine ersetzte Datei erkennt.
+
 ## Änderungen in v1.7.3
 
 - Hauptfenster, Seitenleiste, Suchfelder, Pop-ups und Dialoge verwenden wieder die Standarddarstellung. NUP Studio blendet weder den Schreibtisch noch Coverfarben in den Fensterhintergrund ein.

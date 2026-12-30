@@ -167,6 +167,32 @@ extension NUPCoreTests {
         noRepairJournal(url)
     }
 
+    func testTitleIDDiagnosisIgnoresMisdirectedAndNestedExeFSReferences() throws {
+        let npdm = repairNPDM(0x0400FF500E34A001)
+        try write("dump/base/romfs/main.npdm", npdm)
+        try write("dump/base/romfs/exefs/main.npdm", npdm)
+        let url = root.appendingPathComponent("misdirected.nup")
+        var options = PackOptions(); options.titleID = "01004D300C5AE000"
+        let source = try NUPWriter.packVerified(source: root.appendingPathComponent("dump"), destination: url,
+                                                options: options, context: JobContext())
+        XCTAssertNil(source.packages[0].metadata[1])
+        let romfs = try XCTUnwrap(source.packages[0].romfs)
+        let nested = try XCTUnwrap(source.directories.firstIndex { $0.name == "exefs" })
+        for directory in [romfs, nested] {
+            try changeRepairTOC(url) { $0.put(UInt64(directory), at: 48 + 12, width: 4) }
+            let before = try Data(contentsOf: url), report = try ArchiveDiagnosis.inspect(url)
+            let finding = try XCTUnwrap(report.packages.first)
+            XCTAssertTrue(finding.evidence.isEmpty)
+            XCTAssertEqual(finding.proposed.titleID, source.packages[0].titleID)
+            XCTAssertFalse(report.canRepair)
+            XCTAssertThrowsError(try ArchiveRepair.apply(report))
+            let opened = try ArchiveRepair.correctTitleIDsOnOpen(NUPArchive(url: url), context: JobContext())
+            XCTAssertEqual(opened.packages[0].titleID, source.packages[0].titleID)
+            XCTAssertEqual(try Data(contentsOf: url), before)
+            noRepairJournal(url)
+        }
+    }
+
     func testAutomaticTitleIDCancellationRestoresOriginal() throws {
         final class Box: @unchecked Sendable { weak var job: JobContext? }
         let url = try repairFixture(broken: false)

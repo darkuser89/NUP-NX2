@@ -233,6 +233,58 @@ extension NUPCoreTests {
         XCTAssertEqual(JobResult(message: report.summary, conversionReport: report).outcome, .warning)
     }
 
+    func testBatchRejectsRedirectedAndReplacedFoldersAfterPreflight() throws {
+        let sources = try ["first", "second", "third"].map { try batchSource($0) }
+        let selected = root.appendingPathComponent("selected", isDirectory: true)
+        let different = root.appendingPathComponent("different", isDirectory: true)
+        let replaced = root.appendingPathComponent("replaced", isDirectory: true)
+        for folder in [selected, different, replaced] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        let tasks = zip(sources, [root!, selected, replaced]).map { source, folder in
+            ConversionTask(source: source, destination: source.destination(options: .init(), folder: folder))
+        }
+        let once = DispatchSemaphore(value: 1)
+        defer { once.signal() }
+        let job = JobContext { _, _ in
+            guard once.wait(timeout: .now()) == .success else { return }
+            let manager = FileManager.default
+            do {
+                for folder in [selected, replaced] {
+                    try manager.moveItem(at: folder, to: folder.appendingPathExtension("previous"))
+                }
+                try manager.createSymbolicLink(at: selected, withDestinationURL: different)
+                try manager.createDirectory(at: replaced, withIntermediateDirectories: false)
+            } catch { XCTFail(error.localizedDescription) }
+        }
+        let report = BatchConversion.run(tasks, options: .init(), deleteOriginals: true, context: job)
+        XCTAssertEqual(report.deleted, [sources[0].id])
+        XCTAssertEqual(report.errorCount, 2)
+        for task in tasks.dropFirst() {
+            try task.source.validate()
+            XCTAssertFalse(fm.fileExists(atPath: task.destination.path))
+        }
+    }
+
+    func testBatchChecksOriginalAliasAgainAfterCheckpointBeforeDeletion() throws {
+        let source = try batchSource("seed")
+        let folder = root.appendingPathComponent("destination", isDirectory: true)
+        let alias = root.appendingPathComponent("selected", isDirectory: true)
+        let other = root.appendingPathComponent("other", isDirectory: true)
+        for url in [folder, other] { try fm.createDirectory(at: url, withIntermediateDirectories: false) }
+        try fm.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let task = ConversionTask(source: source, destination: alias.appendingPathComponent("output.nup", isDirectory: false))
+        let report = BatchConversion.run([task], options: .init(), deleteOriginals: true, context: JobContext()) { _ in
+            try self.fm.removeItem(at: alias)
+            try self.fm.createSymbolicLink(at: alias, withDestinationURL: other)
+        }
+        XCTAssertEqual(report.errorCount, 1)
+        XCTAssertTrue(report.deleted.isEmpty)
+        try source.validate()
+        XCTAssertFalse(fm.fileExists(atPath: task.destination.path))
+        try NUPArchive(url: folder.appendingPathComponent("output.nup")).verify(deep: true, context: JobContext())
+    }
+
     func testConversionRefusesOrphanedTransactionAtTarget() throws {
         let source = try batchSource("source")
         let target = root.appendingPathComponent("target.nup")

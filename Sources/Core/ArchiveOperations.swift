@@ -108,7 +108,7 @@ extension NUPArchive {
                 completed += 1
             } else {
                 let file = files[node - directories.count]
-                try stage.writeFile(parts) { output in
+                try stage.writeFile(parts, expectedSize: file.size) { output in
                     try StreamCodec.consume(file, input: input, context: context) {
                         try context.write($0, to: output)
                         completed += Double($0.count)

@@ -36,6 +36,50 @@ extension NUPCoreTests {
         }
     }
 
+    func testPortableRecoveryPreservesUnrelatedFilesAndAllowsReopening() throws {
+        let original = try Data(contentsOf: packed().url)
+        for committed in [false, true] {
+            let url = try write("extra-\(committed).nup", original)
+            let archive = try NUPArchive(url: url), file = try regularFile(url, writable: true)
+            var metadata = archive.packages[0].metadata
+            metadata[5] = Data("Edited".utf8)
+            let transaction = try MetadataTransaction(archive: archive, package: 0, metadata: metadata, input: file)
+            let paths = MetadataTransaction.journals(for: url)
+            try portableJournal(transaction.journalData, at: paths.pending)
+            try transaction.writePayload(to: file)
+            try transaction.writeRecord(to: file)
+            try transaction.writeHeader(to: file)
+            if committed { try transaction.markCommitted(url: url) }
+            try file.close()
+            let journal = committed ? paths.committed : paths.pending
+            let marker = journal.appendingPathComponent("unrelated.txt")
+            let bytes = Data("Other client".utf8)
+            try bytes.write(to: marker)
+            let recovered = try NUPArchive(url: url)
+            XCTAssertEqual(recovered.packages[0].metadata, committed ? metadata : archive.packages[0].metadata)
+            XCTAssertEqual(try Data(contentsOf: marker), bytes)
+            XCTAssertFalse(fm.fileExists(atPath: journal.appendingPathComponent("record").path))
+            XCTAssertEqual(try NUPArchive(url: url).header, recovered.header)
+            XCTAssertThrowsError(try ArchiveContentJournal.requireNoPendingChanges(at: url)) {
+                XCTAssertTrue($0.localizedDescription.contains(journal.path))
+            }
+        }
+    }
+
+    func testJournalCleanupRefusesReplacedRecordsAndLinkedFolders() throws {
+        let journal = root.appendingPathComponent("pending")
+        try portableJournal(Data([1]), at: journal)
+        let original = try TransactionJournal.Record(at: journal)
+        let alias = root.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: journal)
+        XCTAssertThrowsError(try original.remove(at: alias))
+        let record = journal.appendingPathComponent("record")
+        XCTAssertEqual(try Data(contentsOf: record), Data([1]))
+        try Data([2]).write(to: record, options: .atomic)
+        XCTAssertThrowsError(try original.remove(at: journal))
+        XCTAssertEqual(try Data(contentsOf: record), Data([2]))
+    }
+
     func testPortableJournalPublicationCommitAndLegacyReading() throws {
         let bytes = Data("complete undo record".utf8)
         let pending = root.appendingPathComponent("pending"), committed = root.appendingPathComponent("committed")
@@ -216,6 +260,8 @@ extension NUPCoreTests {
         let local = try packed(), url = folder.appendingPathComponent("test.nup")
         try Data(contentsOf: local.url).write(to: url)
         let original = try NUPArchive(url: url)
+        // Directory enumeration can refresh the provisional mode on SMB.
+        XCTAssertEqual(try LibraryScanner.scan(folder).entries.count, 1)
         var metadata = original.packages[0].metadata; metadata[5] = Data("SMB edited title".utf8)
         let edited = try original.applyEdits(ArchiveEditRequest(metadata: [0: metadata]))
         let beforeCancel = try Data(contentsOf: url)
@@ -224,6 +270,12 @@ extension NUPCoreTests {
         XCTAssertEqual(edited.files.map(\.hash), original.files.map(\.hash))
         XCTAssertEqual(edited.revision.inode, original.revision.inode)
         try edited.verify(deep: true, context: JobContext())
+        // A stale editor must still reject a real metadata change after a scan.
+        XCTAssertEqual(try LibraryScanner.scan(folder).entries.count, 1)
+        var stale = original.packages[0].metadata
+        stale[5] = Data("Stale edit".utf8)
+        XCTAssertThrowsError(try original.applyEdits(.init(metadata: [0: stale])))
+        XCTAssertEqual(try Data(contentsOf: url), beforeCancel)
 
         final class Box: @unchecked Sendable { var context: JobContext? }
         let box = Box()

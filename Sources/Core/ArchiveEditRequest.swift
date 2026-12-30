@@ -41,17 +41,52 @@ struct ArchiveEditRequest: Sendable {
     }
 }
 
+/// Exists only for an unpublished SMB copy, never for in-place edits.
+struct StagedEditCopy {
+    fileprivate let stage: StagedOutput
+    fileprivate let name: String
+    fileprivate let digest: Data
+
+    /// A second open for writing can be the first operation that sees the
+    /// server's final write time. Revalidate every byte under the edit lock
+    /// before accepting this baseline, and only before starting a journal.
+    func lockedRevision(of archive: NUPArchive, writer: FileHandle, context: JobContext) throws -> FileRevision {
+        let current = try FileRevision(handle: writer)
+        let prior = archive.revision
+        let changed = L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen.")
+        try require(archive.url == stage.url && current.device == prior.device && current.inode == prior.inode &&
+                    current.size == prior.size && (current.permissions == prior.permissions ||
+                        current.isSMBModeRefresh(from: prior, handle: writer)), changed)
+        try stage.validate()
+        try current.requireCurrent(at: stage.url)
+        guard current != prior else { return current }
+        try context.report(0, .localized("Prüfe Kopie · \(name)"), force: true)
+        try writer.seek(toOffset: 0)
+        let actual = try StreamCodec.transfer(writer, output: nil, hash: true, context: context)
+        try require(actual == digest, L10n.text("Die SHA-256-Prüfsumme der Kopie stimmt nicht mit der Quelle überein."))
+        try context.check()
+        try stage.validate()
+        try require(try FileRevision(handle: writer) == current, changed)
+        try current.requireCurrent(at: stage.url)
+        return current
+    }
+}
+
 extension NUPArchive {
     /// A document-open event can change ctime without changing the NUP.
     /// The TOC digest does not cover the contents of the metadata blocks.
     func matchesMetadataSnapshot(_ other: NUPArchive) -> Bool {
-        url == other.url &&
         (revision == other.revision || revision.differsOnlyInChangeTime(from: other.revision)) &&
-        header == other.header && toc == other.toc && packages.count == other.packages.count &&
+        matchesMetadataContents(other)
+    }
+
+    private func matchesMetadataContents(_ other: NUPArchive) -> Bool {
+        url == other.url && header == other.header && toc == other.toc && packages.count == other.packages.count &&
         zip(packages, other.packages).allSatisfy { $0.metadata == $1.metadata }
     }
 
-    /// macOS can change ctime alone when recording that a document was opened.
+    /// Opening a document can update ctime. An SMB listing can also refresh
+    /// the provisional mode without changing either timestamp.
     /// Only metadata-only saves may refresh their baseline, before any write.
     /// In-place callers hold the write lock throughout validation and commit.
     func metadataSaveRevision(file: FileHandle, context: JobContext) throws -> FileRevision {
@@ -59,11 +94,12 @@ extension NUPArchive {
         try current.requireCurrent(at: url)
         if current == revision { return current }
         let conflict = L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst.")
-        try require(current.differsOnlyInChangeTime(from: revision), conflict)
+        try require(current.differsOnlyInChangeTime(from: revision) ||
+                    current.isSMBModeRefresh(from: revision, handle: file), conflict)
         try context.check()
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
         let fresh = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
-        try require(fresh.revision == current && fresh.matchesMetadataSnapshot(self), conflict)
+        try require(fresh.revision == current && fresh.matchesMetadataContents(self), conflict)
         try current.requireCurrent(at: url)
         return current
     }
@@ -83,12 +119,14 @@ extension NUPArchive {
         let required = try copySpace(for: request, context: context)
         let stage = try StagedOutput(target: destination, prefix: "draft", required: required, context: context)
         try source.requireCurrent(at: url)
-        try StreamCodec.copy(input, output: stage.handle, context: context)
+        let smb = context.outputOperations.isSMB(stage.handle.fileDescriptor)
+        let digest = try StreamCodec.transfer(input, output: stage.handle, hash: smb, context: context)
         try stage.finishWriting()
         try source.requireCurrent(at: url)
         let copy = try NUPArchive(url: stage.url, context: context, recoverPendingMetadata: false)
         try stage.validate()
-        let updated = try copy.applyEdits(request, context: context, recordHistory: false)
+        let proof = digest.map { StagedEditCopy(stage: stage, name: destination.lastPathComponent, digest: $0) }
+        let updated = try copy.commitEdits(request, context: context, validateLocked: nil, stagedCopy: proof)
         try stage.publish {
             try ArchiveContentJournal.requireNoPendingChanges(at: destination)
             try source.requireCurrent(at: url)

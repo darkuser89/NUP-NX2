@@ -321,7 +321,8 @@ extension NUPCoreTests {
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set(ArchiveOpenMode.automatic.rawValue, forKey: ArchiveOpenMode.key)
-        let store = WorkspaceStore(defaults: preferences)
+        let history = StudioHistory(file: root.appendingPathComponent("order-history.sqlite"))
+        let store = WorkspaceStore(defaults: preferences, history: history)
         func open() async throws {
             store.open(url)
             let deadline = Date().addingTimeInterval(10)
@@ -335,6 +336,7 @@ extension NUPCoreTests {
         try await open()
         XCTAssertNotNil(store.archive); XCTAssertNil(store.editDraft)
         XCTAssertEqual(try Data(contentsOf: url), before)
+        XCTAssertFalse(try history.events().contains { $0.kind == .repair })
         try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         try await open()
         let updated = try XCTUnwrap(store.archive)
@@ -342,9 +344,14 @@ extension NUPCoreTests {
         XCTAssertNotNil(store.editDraft)
         XCTAssertEqual(updated.revision.inode, source.revision.inode)
         XCTAssertEqual(try Data(contentsOf: url), expected)
+        let repairs = try history.events().filter { $0.kind == .repair }
+        XCTAssertEqual(repairs.count, 1)
+        XCTAssertEqual(repairs.first?.url, updated.url)
+        XCTAssertEqual(repairs.first?.detail, L10n.text("Sortierung und UUID automatisch korrigiert · Bearbeitung möglich."))
         try updated.verify(deep: true, context: JobContext())
         try await open()
         XCTAssertEqual(store.archive?.revision, updated.revision)
+        XCTAssertEqual(try history.events().filter { $0.kind == .repair }.count, 1)
     }
 
     func testAutomaticRepairRetriesAttributeChangeOnly() throws {

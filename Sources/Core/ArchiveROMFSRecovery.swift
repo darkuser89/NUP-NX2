@@ -18,14 +18,27 @@ enum ArchiveROMFSRecovery {
     /// data regions. No inferred layout is ever exposed for normal editing.
     static func inspect(toc: Data, packages: [NUPPackage], directories: inout [NUPDirectory],
                         children: [Int], used: [Bool], context: JobContext) throws -> [ArchiveROMFSRepair] {
-        var candidates: [Int: [(Int, Int)]] = [:]
+        let ambiguous = L10n.text("Unbenutzte Kindknotenplätze lassen sich keinem leeren /romfs eindeutig zuordnen.")
+        var candidates: [Int: (package: Int, directory: Int)] = [:]
         for package in packages {
+            try context.check()
             guard let romfs = package.romfs, directories[romfs].name == "romfs",
                   directories[romfs].children.isEmpty,
                   directories[package.root].children.contains(romfs) else { continue }
             let at = 48 + packages.count * 64 + romfs * 24
             let first = try integer(toc.uint(at + 8, 4))
-            candidates[first, default: []].append((package.id, romfs))
+            guard first < used.count, !used[first] else { continue }
+            try require(candidates[first] == nil, ambiguous)
+            candidates[first] = (package.id, romfs)
+        }
+        // Another empty directory may have lost its own count. Never absorb
+        // its children into the first RomFS, even if the merged names sort.
+        for directory in directories.indices where directories[directory].children.isEmpty {
+            try context.check()
+            let at = 48 + packages.count * 64 + directory * 24
+            let first = try integer(toc.uint(at + 8, 4))
+            guard first < used.count, !used[first] else { continue }
+            try require((first == 0 || used[first - 1]) && candidates[first]?.directory == directory, ambiguous)
         }
         var repairs: [ArchiveROMFSRepair] = [], slot = 0
         while slot < children.count {
@@ -33,11 +46,8 @@ enum ArchiveROMFSRecovery {
             if used[slot] { slot += 1; continue }
             let first = slot
             while slot < children.count && !used[slot] { slot += 1 }
-            guard let matches = candidates[first], matches.count == 1 else {
-                throw NUPError(L10n.text("Unbenutzte Kindknotenplätze lassen sich keinem leeren /romfs eindeutig zuordnen."))
-            }
+            guard let (package, directory) = candidates[first] else { throw NUPError(ambiguous) }
             try require(repairs.count < 4096, L10n.text("Mehr als 4096 RomFS-Korrekturen überschreiten das Reparaturlimit."))
-            let (package, directory) = matches[0]
             let nodes = Array(children[first..<slot])
             let dirCount = directories.count, filesStart = 48 + packages.count * 64 + dirCount * 24
             let pool = try integer(toc.uint(24, 8))

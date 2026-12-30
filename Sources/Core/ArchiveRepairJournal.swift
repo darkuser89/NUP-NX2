@@ -43,14 +43,13 @@ struct ArchiveRepairJournal {
                 url.deletingLastPathComponent().appendingPathComponent(name + ".committed"))
     }
     static func requireAbsent(at url: URL) throws {
-        let p = journals(for: url)
-        try require(!FileManager.default.fileExists(atPath: p.pending.path) && !FileManager.default.fileExists(atPath: p.committed.path),
-                    L10n.text("Eine unterbrochene Reparatur muss zuerst durch erneutes Öffnen wiederhergestellt werden."))
+        try TransactionJournal.requireVacant(journals(for: url),
+            L10n.text("Eine unterbrochene Reparatur muss zuerst durch erneutes Öffnen wiederhergestellt werden."))
     }
     static func requireNoOtherChanges(at url: URL) throws {
         for p in [MetadataTransaction.journals(for: url), ArchiveContentJournal.journals(for: url)] {
-            try require(!FileManager.default.fileExists(atPath: p.pending.path) && !FileManager.default.fileExists(atPath: p.committed.path),
-                        L10n.text("Eine frühere Änderung muss zuerst durch erneutes Öffnen wiederhergestellt werden."))
+            try TransactionJournal.requireVacant(p,
+                L10n.text("Eine frühere Änderung muss zuerst durch erneutes Öffnen wiederhergestellt werden."))
         }
     }
     static func requireNoPendingChanges(at url: URL) throws { try requireAbsent(at: url); try requireNoOtherChanges(at: url) }
@@ -133,17 +132,19 @@ struct ArchiveRepairJournal {
         }
     }
 
-    func prepare(url: URL) throws {
+    @discardableResult
+    func prepare(url: URL) throws -> TransactionJournal.Record {
         try Self.requireNoPendingChanges(at: url)
         let pending = Self.journals(for: url).pending, temporary = pending.appendingPathExtension(UUID().uuidString)
         let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         try require(fd >= 0, L10n.text("Reparaturprotokoll kann nicht angelegt werden."))
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close(); try? FileManager.default.removeItem(at: temporary) }
+        defer { try? file.close(); _ = unlink(temporary.path) }
         try file.write(contentsOf: data); try file.synchronize()
         try file.close()
         try TransactionJournal.publish(temporary, to: pending, failure: L10n.text("Reparaturprotokoll kann nicht veröffentlicht werden."))
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
+        return try TransactionJournal.Record(at: pending)
     }
 
     /// Reject unrelated changes before any recovery write. Construct both
@@ -189,25 +190,28 @@ struct ArchiveRepairJournal {
     }
     static func rollback(url: URL, file: FileHandle) throws {
         try FileRevision(handle: file).requireCurrent(at: url)
-        let p = journals(for: url), journal = try read(p.pending)
+        let p = journals(for: url)
+        let (journal, record) = try read(p.pending)
         _ = try journal.layouts(url: url, file: file)
         try journal.writeRecords(to: file, original: true); try journal.writeHeader(to: file, original: true)
         _ = try NUPArchive(url: url, recoverPendingMetadata: false, validation: .packageDiagnosis)
-        try FileManager.default.removeItem(at: p.pending); MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
+        try record.remove(at: p.pending); MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
     static func markCommitted(url: URL) throws {
         let p = journals(for: url)
         try TransactionJournal.commit(p.pending, to: p.committed, failure: L10n.text("Reparatur kann nicht abgeschlossen werden."))
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
-    private static func read(_ url: URL) throws -> Self {
+    private static func read(_ url: URL) throws -> (Self, TransactionJournal.Record) {
         let file = try TransactionJournal.open(url); defer { try? file.close() }
+        let record = try TransactionJournal.Record(file)
         let count = try file.seekToEnd(); try require(count <= UInt64(limit), L10n.text("Reparaturprotokoll ist zu groß."))
-        return try Self(data: readRange(file, offset: 0, count: integer(count)))
+        return (try Self(data: readRange(file, offset: 0, count: integer(count))), record)
     }
     static func recoverIfNeeded(url: URL) throws {
-        let p = journals(for: url), fm = FileManager.default
-        let pending = fm.fileExists(atPath: p.pending.path), committed = fm.fileExists(atPath: p.committed.path)
+        let p = journals(for: url)
+        let pending = try TransactionJournal.hasRecord(at: p.pending)
+        let committed = try TransactionJournal.hasRecord(at: p.committed)
         guard pending || committed else { return }
         try require(!(pending && committed), L10n.text("Mehrere Reparaturprotokolle gefunden."))
         try requireNoOtherChanges(at: url)
@@ -215,10 +219,11 @@ struct ArchiveRepairJournal {
         try MetadataTransaction.lock(file)
         if pending { try rollback(url: url, file: file) }
         else {
-            let journal = try read(p.committed), layouts = try journal.layouts(url: url, file: file)
+            let (journal, record) = try read(p.committed)
+            let layouts = try journal.layouts(url: url, file: file)
             let current = try NUPArchive(url: url, recoverPendingMetadata: false)
             try require(current.header == layouts.new.header && current.toc == layouts.new.toc, L10n.text("Die abgeschlossene Reparatur wurde danach verändert."))
-            try fm.removeItem(at: p.committed); MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
+            try record.remove(at: p.committed); MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
         }
     }
 }

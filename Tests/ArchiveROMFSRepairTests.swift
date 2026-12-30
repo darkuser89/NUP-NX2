@@ -165,6 +165,39 @@ extension NUPCoreTests {
         XCTAssertTrue(report.blockers.contains(L10n.text("Unbenutzte Kindknotenplätze lassen sich keinem leeren /romfs eindeutig zuordnen.")))
     }
 
+    func testROMFSRecoveryRejectsAdjacentBaseAndDLCWithDistinctStarts() throws {
+        try write("dump/base/romfs/a.bin")
+        try write("dump/dlc/01004d300c5af001/0/romfs/z.bin", Data("addon".utf8))
+        let url = root.appendingPathComponent("adjacent.nup")
+        var options = PackOptions(); options.titleID = "01004D300C5AE000"
+        let source = try NUPWriter.packVerified(source: root.appendingPathComponent("dump"), destination: url,
+                                                options: options, context: JobContext())
+        let dirs = 48 + source.packages.count * 64
+        let children = dirs + source.directories.count * 24 + source.files.count * 80
+        let base = try XCTUnwrap(source.packages[0].romfs), dlc = try XCTUnwrap(source.packages[1].romfs)
+        // Place both one-file ranges side by side. Merging them would still pass the sort and hash checks.
+        let order = [source.packages[0].root, source.packages[1].root, base, dlc]
+        try changeROMFS(source) { toc in
+            for (slot, directory) in order.enumerated() {
+                let child = try XCTUnwrap(source.directories[directory].children.first)
+                toc.put(UInt64(slot), at: dirs + directory * 24 + 8, width: 4)
+                toc.put(UInt64(child), at: children + slot * 4, width: 4)
+            }
+        }
+        let healthy = try NUPArchive(url: url)
+        try healthy.verify(deep: true, context: JobContext())
+        try changeROMFS(healthy) { toc in
+            for directory in [base, dlc] { toc.put(0, at: dirs + directory * 24 + 12, width: 4) }
+        }
+        let before = try Data(contentsOf: url), report = try ArchiveDiagnosis.inspect(url)
+        XCTAssertFalse(report.canRepair)
+        XCTAssertTrue(report.blockers.contains(L10n.text("Unbenutzte Kindknotenplätze lassen sich keinem leeren /romfs eindeutig zuordnen.")))
+        XCTAssertTrue(report.romfs.isEmpty)
+        XCTAssertThrowsError(try ArchiveRepair.apply(report))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        absentROMFSJournal(url)
+    }
+
     func testROMFSRecoveryStillRejectsCyclesDuplicateNodesAndUnsortedNames() throws {
         for variant in 0..<3 {
             let healthy = try romfsFixture()

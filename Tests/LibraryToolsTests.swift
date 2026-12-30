@@ -44,8 +44,13 @@ final class LibraryToolsTests: XCTestCase {
         XCTAssertNil(cache.lookup(source))
         defaults.set(false, forKey: LibraryDiskCache.disabledKey)
         let bytes = try Data(contentsOf: source)
+        var offline = LibraryEntry(url: source, relativePath: source.lastPathComponent,
+                                   revision: try FileRevision(at: source))
+        offline.isOffline = true
+        XCTAssertEqual(cache.lookup(source, offlineEntry: offline)?.item.title, "Testspiel")
         try bytes.write(to: source, options: .atomic)
         XCTAssertNil(cache.lookup(source))
+        XCTAssertNil(cache.lookup(source, offlineEntry: offline))
         try cache.clear()
         XCTAssertFalse(FileManager.default.fileExists(atPath: db.path))
         XCTAssertNil(cache.lookup(source))
@@ -201,6 +206,46 @@ extension LibraryToolsTests {
         })
         XCTAssertTrue(try destinationExists(source))
         XCTAssertEqual(try Data(contentsOf: extra), Data([3]))
+    }
+
+    func testReservationRejectsReplacementEvenWhenBothDirectoriesAreEmpty() throws {
+        let fm = FileManager.default
+        let source = directory.appendingPathComponent("source", isDirectory: true)
+        let target = directory.appendingPathComponent("target", isDirectory: true)
+        let previous = directory.appendingPathComponent("previous", isDirectory: true)
+        try fm.createDirectory(at: source, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try LibraryNaming.renameWithReservation(source, to: target, folder: true) {
+            try fm.moveItem(at: target, to: previous)
+            try fm.createDirectory(at: target, withIntermediateDirectories: false)
+        })
+        for item in [source, target, previous] { XCTAssertTrue(try destinationExists(item)) }
+    }
+
+    func testDelayedSMBFolderReservation() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("Set NUP_STUDIO_SMB_TEST_FOLDER for the network rename test.")
+        }
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-delayed-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("new", isDirectory: true)
+        let target = root.appendingPathComponent("old", isDirectory: true)
+        try fm.createDirectory(at: source, withIntermediateDirectories: false)
+        try Data([7]).write(to: source.appendingPathComponent("game.nup"))
+        // Hold the reservation past the SMB attribute cache refresh.
+        try LibraryNaming.renameWithReservation(source, to: target, folder: true) {
+            Thread.sleep(forTimeInterval: 4.2)
+        }
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("game.nup")), Data([7]))
+        let extra = source.appendingPathComponent(".other")
+        XCTAssertThrowsError(try LibraryNaming.renameWithReservation(target, to: source, folder: true) {
+            try Data([9]).write(to: extra, options: .withoutOverwriting)
+            Thread.sleep(forTimeInterval: 4.2)
+        })
+        XCTAssertEqual(try Data(contentsOf: extra), Data([9]))
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("game.nup")), Data([7]))
     }
 
     func testLibraryRenameAndUndoOnRequestedSMBFolder() throws {

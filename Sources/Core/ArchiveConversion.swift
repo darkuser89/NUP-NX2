@@ -39,17 +39,47 @@ enum ConversionPublication {
     }
 }
 
+/// Keep the selected spelling as well as the physical directory. An alias
+/// may be redirected, or the directory replaced at the same physical path.
+struct ConversionDestination: Equatable {
+    let requested: URL
+    let target: URL
+    private let device: dev_t
+    private let inode: ino_t
+
+    init(_ destination: URL) throws {
+        try require(destination.isFileURL, L10n.text("Nur lokale Dateien werden unterstützt."))
+        let folder = destination.deletingLastPathComponent()
+        var info = stat()
+        guard stat(folder.path, &info) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try require(info.st_mode & S_IFMT == S_IFDIR, L10n.text("Ungültiger Zielordner."))
+        requested = destination
+        target = folder.resolvingSymlinksInPath().appendingPathComponent(destination.lastPathComponent, isDirectory: false)
+        device = info.st_dev
+        inode = info.st_ino
+    }
+
+    func requireCurrent() throws {
+        try require(try Self(requested) == self,
+                    L10n.text("Der Zielordner hat sich geändert. Das Original bleibt erhalten. Bitte wähle das Ziel erneut aus."))
+    }
+}
+
 extension NUPArchive {
     /// Writes a new canonical container, preserving the tree, package records,
     /// unknown metadata values and logical hashes. The source is never edited.
     func converted(to destination: URL, options: ArchiveConversionOptions, context: JobContext,
                    publication: ConversionPublication? = nil,
+                   confirmed: ConversionDestination? = nil,
                    willPublish: (NUPArchive) throws -> Void = { _ in }) throws -> NUPArchive {
         try require(url.isFileURL && destination.isFileURL, L10n.text("Nur lokale Dateien werden unterstützt."))
         if options.codec == .zstandard {
             try require((1...19).contains(options.level), L10n.text("Ungültige Zstandard-Stufe."))
         }
-        let target = destination.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(destination.lastPathComponent)
+        let target = confirmed?.target ?? destination.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(destination.lastPathComponent, isDirectory: false)
         try require(target.standardizedFileURL != url.resolvingSymlinksInPath().standardizedFileURL,
                     L10n.text("Die konvertierte NUP benötigt einen neuen Dateinamen."))
         try requireNewDestination(target)
@@ -71,6 +101,7 @@ extension NUPArchive {
         let space = try conversionSpace(prefix: blob, targetCodec: targetCodec, context: context)
         let monitor = try space.prepare(target: target, bytes: total, verification: true, context: context)
         try context.check()
+        try confirmed?.requireCurrent()
         let writer = try NUPOutput(target: target, publication: publication)
         defer { writer.close() }
         let output = writer.output
@@ -128,6 +159,8 @@ extension NUPArchive {
             }
         }
         try revision.requireCurrent(at: url)
+        try context.check()
+        try confirmed?.requireCurrent()
         try willPublish(result)
         return try writer.publish(result, context: context)
     }

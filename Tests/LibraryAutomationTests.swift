@@ -3,6 +3,47 @@ import XCTest
 @testable import NUPStudio
 
 extension NUPCoreTests {
+    func testOfflineMetadataRejectsReplacementEvenIfOnlineReadDidNotFinish() async throws {
+        let folder = root.appendingPathComponent("Library", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let file = folder.appendingPathComponent("one.nup")
+        var options = PackOptions()
+        options.name = "First Game"
+        options.icon = try libraryCoverPNG()
+        try fm.moveItem(at: packed(options: options).url, to: file)
+        let db = root.appendingPathComponent("metadata.sqlite")
+        let cache = LibraryDiskCache(url: db)
+        let loader = LibraryMetadataLoader(cache: LibraryDiskCache(url: db))
+        let initial = try LibraryScanner.scanFolders([folder], cache: cache)
+        cache.remember(initial)
+        let first = try XCTUnwrap(initial.entries.first)
+        let original = try await loader.read(first, context: JobContext())
+        XCTAssertEqual(original.item.title, "First Game")
+        XCTAssertNotNil(original.thumbnail)
+
+        // A listing can finish just before disconnection or a cancelled read.
+        try Data("bad".utf8).write(to: file, options: .atomic)
+        cache.remember(try LibraryScanner.scanFolders([folder], cache: cache))
+        try fm.moveItem(at: folder, to: root.appendingPathComponent("disconnected"))
+        let offline = try LibraryScanner.scanFolders([folder], cache: cache)
+        let current = try XCTUnwrap(offline.entries.first)
+        XCTAssertTrue(current.isOffline)
+        XCTAssertEqual(current.size, 3)
+        let result = try await loader.read(current, context: JobContext())
+        XCTAssertNil(result.item.title)
+        XCTAssertNil(result.item.titleID)
+        XCTAssertNil(result.thumbnail)
+        XCTAssertNotNil(result.item.notice)
+        let modified = try XCTUnwrap(first.modified)
+        for date in [modified.addingTimeInterval(1), nil] {
+            let item = LibraryEntry(url: first.url, relativePath: first.relativePath, size: first.size,
+                                    modified: date, searchKey: first.searchKey, isOffline: true)
+            let stale = try await loader.read(item, context: JobContext())
+            XCTAssertNil(stale.thumbnail)
+            XCTAssertNil(stale.item.title)
+        }
+    }
+
     func testOfflineCacheSurvivesDisconnectAndOnlyStoresCurrentMembers() async throws {
         let path = root.appendingPathComponent("SSD", isDirectory: true)
         let unplugged = root.appendingPathComponent("unplugged", isDirectory: true)

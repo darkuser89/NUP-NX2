@@ -507,6 +507,14 @@ struct NUPArchive: Sendable {
         return nodePackages[node]
     }
 
+    /// File edits keep directory IDs and their parents intact.
+    func packageRootChild(containing node: Int, package: Int) -> Int? {
+        guard owns(node: node, package: package), node != packages[package].root else { return nil }
+        var child = node
+        while nodeParents[child] != packages[package].root { child = nodeParents[child] }
+        return child
+    }
+
     /// Only climb new branches. The tree already has validated ownership,
     /// parent pointers and depth limits, even for read-only archives.
     func extractionAncestors(of selection: Set<Int>, package: Int, context: JobContext) throws -> Set<Int> {

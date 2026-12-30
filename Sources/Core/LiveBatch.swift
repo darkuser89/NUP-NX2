@@ -107,30 +107,42 @@ final class LiveBatch: @unchecked Sendable {
         }
     }
 
+    private func volume(_ url: URL) -> String? {
+        let parts = url.pathComponents
+        return parts.count > 2 && parts[1] == "Volumes" ? parts[2] : nil
+    }
+
     private func volumes(_ task: ConversionTask) -> Set<String> {
-        Set([task.source.id, task.destination].compactMap {
-            let parts = $0.pathComponents
-            return parts.count > 2 && parts[1] == "Volumes" ? parts[2] : nil
-        })
+        Set([task.source.id, task.destination].compactMap(volume))
     }
 
     // Worker-only. Don't probe an unresponsive volume again for each sibling.
-    func unavailable(_ task: ConversionTask) {
+    func unavailable(_ task: ConversionTask, failedPath: URL? = nil) {
         var candidates = volumes(task)
+        if let failedPath {
+            guard let failed = volume(failedPath), candidates.contains(failed) else { return }
+            candidates = [failed]
+        }
         guard !candidates.isEmpty else { return }
         // A transfer may also involve a local external drive. Use the cached
         // kernel mount table, without asking the failed share for attributes.
         var mounts: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&mounts, MNT_NOWAIT)
+        var missing = candidates
         if let mounts {
             defer { free(mounts) }
-            for var mount in UnsafeBufferPointer(start: mounts, count: Int(max(0, count)))
-                where mount.f_flags & UInt32(MNT_LOCAL) != 0 {
+            for var mount in UnsafeBufferPointer(start: mounts, count: Int(max(0, count))) {
                 let path = withUnsafeBytes(of: &mount.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-                if path.hasPrefix("/Volumes/") { candidates.remove(String(path.dropFirst(9))) }
+                guard path.hasPrefix("/Volumes/") else { continue }
+                let name = String(path.dropFirst(9))
+                missing.remove(name)
+                if mount.f_flags & UInt32(MNT_LOCAL) != 0 { candidates.remove(name) }
             }
         }
-        offline.formUnion(candidates)
+        // A mixed read/write error without a path identifies neither share.
+        // Defer siblings only if exactly one endpoint can be singled out.
+        if candidates.count == 1 { offline.formUnion(candidates) }
+        else if missing.count == 1 { offline.formUnion(missing) }
     }
     func deferred(_ task: ConversionTask) -> Bool { !offline.isDisjoint(with: volumes(task)) }
 
@@ -199,8 +211,12 @@ final class LiveBatch: @unchecked Sendable {
                   let index = updated.items.firstIndex(where: { $0.source == source }) else {
                 throw NUPError(L10n.text("Warteschlange konnte nicht gespeichert werden."))
             }
-            if let output { updated.items[index].pendingOutput = output }
-            else { updated.items.remove(at: index) }
+            if let output {
+                // Serialize publication intent with change(). A skip that won
+                // the race must stop publication before a receipt is saved.
+                guard decisions[source] == nil else { throw CancellationError() }
+                updated.items[index].pendingOutput = output
+            } else { updated.items.remove(at: index) }
             try journal.save(updated)
             remaining = updated
         }

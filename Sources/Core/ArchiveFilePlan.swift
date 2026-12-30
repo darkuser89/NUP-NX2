@@ -71,6 +71,7 @@ struct ArchiveFilePlan: Sendable {
             }
         }
         let retainedCount = files.count
+        var packages = archive.packages
         for group in groups {
             let added = Array(files.count..<(files.count + group.additions.count))
             files.append(contentsOf: group.additions)
@@ -82,11 +83,18 @@ struct ArchiveFilePlan: Sendable {
                     return x.utf8.lexicographicallyPrecedes(y.utf8)
                 }
                 dirs[group.directory].children = sorted
+                // Packing omits references to trees without files. The first
+                // addition anywhere below such a root makes it selectable.
+                let index = group.package
+                if let child = archive.packageRootChild(containing: group.directory, package: index) {
+                    if dirs[child].name == "exefs", packages[index].exefs == nil { packages[index].exefs = child }
+                    if dirs[child].name == "romfs", packages[index].romfs == nil { packages[index].romfs = child }
+                }
             }
         }
         addedIndices = Array(retainedCount..<files.count)
         try require(dc + files.count <= Int(UInt32.max), L10n.text("Zu viele Dateiknoten."))
-        var packages = archive.packages, blocks: [Int: Data] = [:], totalMetadata = 0
+        var blocks: [Int: Data] = [:], totalMetadata = 0
         for index in packages.indices {
             if let replacement = metadata[index] {
                 let block = try MetadataCodec.serialize(replacement)

@@ -137,13 +137,13 @@ enum BatchConversion {
         // a later conversion. Check all targets now and again when publishing.
         let weights = tasks.map { $0.source.alreadyMatches(options.codec) ? 0 : $0.source.workBytes }
         var readbacks = Array(repeating: 0.0, count: tasks.count)
-        var destinations: [Result<Void, Error>] = []
+        var destinations: [Result<ConversionDestination?, Error>] = []
         var firstIndex: [String: Int] = [:]
         for (index, task) in tasks.enumerated() {
             do { try context.check() } catch { report.cancelled = true; return report }
             // A skipped entry never claims a destination, even its own name.
             if task.source.alreadyMatches(options.codec) {
-                destinations.append(.success(()))
+                destinations.append(.success(nil))
                 continue
             }
             if deleteOriginals && pending[task.source.id] == nil {
@@ -159,12 +159,19 @@ enum BatchConversion {
             } else {
                 firstIndex[key] = destinations.count
                 destinations.append(Result {
-                    if pending[task.source.id] != nil { return }
-                    do { try requireNewDestination(task.destination) }
+                    let confirmed: ConversionDestination
+                    do { confirmed = try ConversionDestination(task.destination) }
+                    catch {
+                        guard TransferRetry.transient(error, paths: [task.destination]) else { throw error }
+                        return nil
+                    }
+                    if pending[task.source.id] != nil { return confirmed }
+                    do { try requireNewDestination(confirmed.target) }
                     catch {
                         // Recheck transient failures at this item's turn.
                         if !TransferRetry.transient(error, paths: [task.destination]) { throw error }
                     }
+                    return confirmed
                 })
             }
         }
@@ -223,10 +230,11 @@ enum BatchConversion {
                 let pair = try transfer(task, options: options, publication: publication, deleteOriginals: deleteOriginals,
                                         destination: destinations[index], pending: pending[url],
                                         recordOutput: recordOutput, context: child)
-                if let (source, output, readBack) = pair {
+                if let (source, output, readBack, confirmed) = pair {
                     // Keep the receipt until the last required read has passed.
                     // Persist completion before unlink, never retry a deletion.
                     func complete() throws {
+                        try confirmed.requireCurrent()
                         try checkpoint(url)
                         item.output = output.url
                     }
@@ -234,7 +242,8 @@ enum BatchConversion {
                         try require(task.source.revision == source.revision,
                                     L10n.text("Dateikennung geändert. Original bleibt erhalten."))
                         try deleteVerifiedOriginal(source, output: output, readBack: readBack,
-                                                   synchronize: synchronize, context: child, beforeDelete: complete)
+                                                   synchronize: synchronize, context: child, confirmed: confirmed,
+                                                   beforeDelete: complete)
                         item.deleted = true
                     } else if readBack {
                         let reader = try checkedReader(output, check: .resumed, context: child)
@@ -251,7 +260,7 @@ enum BatchConversion {
             } catch let failure as TransferRetry.Unavailable {
                 report.stoppedForNetwork = true
                 item.error = failure.localizedDescription
-                control?.unavailable(task)
+                control?.unavailable(task, failedPath: failure.failedPath)
                 report.items.append(item)
                 if control != nil { continue }
                 break
@@ -275,46 +284,65 @@ enum BatchConversion {
 
     private static func transfer(_ task: ConversionTask, options: ArchiveConversionOptions,
                                  publication: ConversionPublication?, deleteOriginals: Bool,
-                                 destination: Result<Void, Error>, pending: PendingOutput?,
+                                 destination: Result<ConversionDestination?, Error>, pending: PendingOutput?,
                                  recordOutput: (URL, PendingOutput) throws -> Void, context: JobContext)
-        throws -> (source: NUPArchive, output: NUPArchive, readBack: Bool)? {
+        throws -> (source: NUPArchive, output: NUPArchive, readBack: Bool, confirmed: ConversionDestination)? {
         let url = task.source.id
+        func checkDestination() throws -> ConversionDestination {
+            try TransferRetry.at(task.destination) {
+                if let confirmed = try destination.get() {
+                    try confirmed.requireCurrent()
+                    return confirmed
+                }
+                // A share unavailable throughout preflight has no approved
+                // directory identity. A fresh run must authorize deletion.
+                let current = try ConversionDestination(task.destination)
+                try require(!deleteOriginals,
+                            L10n.text("Der Zielordner konnte vor dem Start nicht geprüft werden. Das Original bleibt erhalten. Bitte starte den Auftrag erneut."))
+                return current
+            }
+        }
         func openSource() throws -> NUPArchive {
-            try task.source.validate()
-            try ArchiveContentJournal.requireNoPendingChanges(at: url)
-            let source = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
-            try task.source.validate(opened: source)
-            return source
+            try TransferRetry.at(url) {
+                try task.source.validate()
+                try ArchiveContentJournal.requireNoPendingChanges(at: url)
+                let source = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+                try task.source.validate(opened: source)
+                return source
+            }
         }
         if let pending {
-            try destination.get()
-            _ = OutputRecovery.shared.recover(only: task.destination)
-            let resumed = try TransferRetry.readPublished(target: task.destination, context: context) { _ -> (NUPArchive, NUPArchive)? in
-                guard try destinationExists(task.destination) else { return nil }
+            let resumed = try TransferRetry.readPublished(target: task.destination, context: context) { retry -> (NUPArchive, NUPArchive, ConversionDestination)? in
+                let confirmed = try checkDestination()
+                if !retry { _ = OutputRecovery.shared.recover(only: confirmed.target) }
+                guard try destinationExists(confirmed.target) else { return nil }
                 let source = try openSource()
-                return (source, try pending.reopen(at: task.destination, source: source, context: context))
+                return (source, try pending.reopen(at: task.destination, source: source, context: context), confirmed)
             }
-            if let (source, output) = resumed {
+            if let (source, output, confirmed) = resumed {
                 context.meter?.begin(bytes: task.source.workBytes, verification: true, followingBytes: context.followingBytes,
                                      spaceNotice: nil, followingReadbackBytes: context.followingReadbackBytes)
-                return (source, output, true)
+                return (source, output, true, confirmed)
             }
         }
         return try TransferRetry.run(source: url, target: task.destination, context: context) { _ in
             try autoreleasepool {
                 let source = try openSource()
                 if options.codec == .raw && source.compression.isRawOnly { return nil }
-                try destination.get()
-                let mode = try publication ?? ConversionPublication.mode(in: task.destination.deletingLastPathComponent())
+                let confirmed = try checkDestination()
+                let mode = try publication ?? TransferRetry.at(task.destination) {
+                    try ConversionPublication.mode(in: confirmed.target.deletingLastPathComponent())
+                }
                 let readBack = deleteOriginals && mode == .direct
                 let job = readBack ? JobContext(parent: context, followingBytes: context.followingBytes,
                     requiresReadback: true, followingReadbackBytes: context.followingReadbackBytes) { fraction, message in
                         try? context.report(0.9 * fraction, message, force: true)
                     } : context
-                let output = try source.converted(to: task.destination, options: options, context: job, publication: mode) {
+                let output = try source.converted(to: task.destination, options: options, context: job,
+                                                  publication: mode, confirmed: confirmed) {
                     try recordOutput(url, PendingOutput($0))
                 }
-                return (source, output, readBack)
+                return (source, output, readBack, confirmed)
             }
         }
     }
@@ -363,6 +391,7 @@ enum BatchConversion {
 
     static func deleteVerifiedOriginal(_ source: NUPArchive, output: NUPArchive, readBack: Bool,
                                        synchronize: (URL) throws -> Void, context: JobContext,
+                                       confirmed: ConversionDestination? = nil,
                                        beforeDelete: () throws -> Void = {}) throws {
         try context.check()
         let original = try regularFile(source.url)
@@ -386,6 +415,7 @@ enum BatchConversion {
                         L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
             try output.revision.requireCurrent(at: output.url)
             try source.revision.requireCurrent(at: source.url)
+            try confirmed?.requireCurrent()
         }
         try validate()
         try beforeDelete()

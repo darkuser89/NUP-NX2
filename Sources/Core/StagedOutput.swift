@@ -129,6 +129,11 @@ final class StagedOutput {
         cached = nil
         try context.check()
         try requireNewDestination(target)
+        if folder {
+            // Check the tree before reserving a visible name on SMB. Keep the
+            // source and root checks immediately adjacent to the final rename.
+            try validateEntries()
+        }
         func ready() throws {
             try context.check()
             try recheck()
@@ -158,7 +163,7 @@ final class StagedOutput {
         let device: dev_t
         let inode: ino_t
         let birth: timespec
-        let modification: timespec
+        var modification: timespec
         let size: off_t
         let directory: Bool
 
@@ -174,18 +179,41 @@ final class StagedOutput {
             size = info.st_size
             directory = info.st_mode & S_IFMT == S_IFDIR
         }
-        func matches(_ info: stat) -> Bool {
+        func sameItem(_ info: stat) -> Bool {
             info.st_dev == device && info.st_ino == inode &&
                 info.st_birthtimespec.tv_sec == birth.tv_sec && info.st_birthtimespec.tv_nsec == birth.tv_nsec &&
-                (directory ? info.st_mode & S_IFMT == S_IFDIR :
-                    info.st_mode & S_IFMT == S_IFREG && info.st_size == size &&
-                    info.st_mtimespec.tv_sec == modification.tv_sec && info.st_mtimespec.tv_nsec == modification.tv_nsec)
+                (directory ? info.st_mode & S_IFMT == S_IFDIR : info.st_mode & S_IFMT == S_IFREG && info.st_size == size)
+        }
+        func matches(_ info: stat) -> Bool {
+            sameItem(info) && (directory || (info.st_mtimespec.tv_sec == modification.tv_sec &&
+                                            info.st_mtimespec.tv_nsec == modification.tv_nsec))
         }
     }
 
     private var entries: [Entry] = []
     private var directories: [String: Int] = [:]
     private var cached: (index: Int, file: FileHandle)?
+    private lazy var smbTree = context.outputOperations.isSMB(handle.fileDescriptor)
+    private var unfinishedWrites = 0
+
+    private static var incomplete: NUPError {
+        NUPError(L10n.text("Im Ausgabeordner fehlen Dateien oder es wurden Einträge verändert. Bitte erneut entpacken."))
+    }
+
+    private func validateEntries() throws {
+        guard unfinishedWrites == 0 else { throw Self.incomplete }
+        defer { cached = nil }
+        for entry in entries {
+            try context.check()
+            let location = try directory(entry.parent)
+            var info = stat()
+            guard fstatat(location.fileDescriptor, entry.name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno == ENOENT { throw Self.incomplete }
+                throw Self.failure
+            }
+            guard entry.matches(info) else { throw Self.incomplete }
+        }
+    }
 
     /// Follow only directories created by this job, relative to the held root.
     private func directory(_ index: Int) throws -> FileHandle {
@@ -231,7 +259,9 @@ final class StagedOutput {
         return parent
     }
 
-    func writeFile(_ path: [String], body: (FileHandle) throws -> Void) throws {
+    func writeFile(_ path: [String], expectedSize: UInt64? = nil, body: (FileHandle) throws -> Void) throws {
+        // A failed write is tracked for cleanup only, never for publication.
+        unfinishedWrites += 1
         guard let name = path.last else { throw Self.unsupported }
         try safeName(name)
         let parent = try makeDirectory(path.dropLast())
@@ -239,12 +269,29 @@ final class StagedOutput {
         let fd = openat(location.fileDescriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw Self.failure }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer {
-            if let entry = try? Entry(name, parent: parent, descriptor: file.fileDescriptor) { entries.append(entry) }
-            try? file.close()
+        do {
+            try body(file)
+            try file.synchronize()
+            entries.append(try Entry(name, parent: parent, descriptor: fd))
+        } catch {
+            if let entry = try? Entry(name, parent: parent, descriptor: fd) { entries.append(entry) }
+            throw error
         }
-        try body(file)
-        try file.synchronize()
+        try file.close()
+        let index = entries.count - 1
+        if let expectedSize {
+            try require(entries[index].size == Int64(exactly: expectedSize),
+                        L10n.text("Falsche Dateigröße: \(String(describing: name))"))
+        }
+        if smbTree {
+            // SMB may finalize mtime on close. Only adopt that timestamp
+            // from the same regular file with the original length.
+            var info = stat()
+            guard fstatat(location.fileDescriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw Self.failure }
+            guard entries[index].sameItem(info) else { throw Self.incomplete }
+            entries[index].modification = info.st_mtimespec
+        }
+        unfinishedWrites -= 1
     }
 
     deinit {

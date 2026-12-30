@@ -33,16 +33,12 @@ struct ArchiveContentJournal {
                 url.deletingLastPathComponent().appendingPathComponent(name + ".committed"))
     }
     static func requireAbsent(at url: URL) throws {
-        let paths = journals(for: url)
-        try require(!FileManager.default.fileExists(atPath: paths.pending.path) &&
-                    !FileManager.default.fileExists(atPath: paths.committed.path),
-                    L10n.text("Eine frühere Dateiänderung muss zuerst durch erneutes Öffnen wiederhergestellt werden."))
+        try TransactionJournal.requireVacant(journals(for: url),
+            L10n.text("Eine frühere Dateiänderung muss zuerst durch erneutes Öffnen wiederhergestellt werden."))
     }
     private static func requireNoMetadataJournal(at url: URL) throws {
-        let paths = MetadataTransaction.journals(for: url)
-        try require(!FileManager.default.fileExists(atPath: paths.pending.path) &&
-                    !FileManager.default.fileExists(atPath: paths.committed.path),
-                    L10n.text("Eine frühere Metadatenänderung muss zuerst wiederhergestellt werden."))
+        try TransactionJournal.requireVacant(MetadataTransaction.journals(for: url),
+            L10n.text("Eine frühere Metadatenänderung muss zuerst wiederhergestellt werden."))
     }
     static func requireNoPendingChanges(at url: URL) throws {
         try ArchiveRepairJournal.requireAbsent(at: url)
@@ -58,7 +54,8 @@ struct ArchiveContentJournal {
         return data
     }
 
-    func prepare(url: URL, file: FileHandle, context: JobContext = JobContext()) throws {
+    @discardableResult
+    func prepare(url: URL, file: FileHandle, context: JobContext = JobContext()) throws -> TransactionJournal.Record {
         try Self.requireNoPendingChanges(at: url)
         try require(prefixSize <= UInt64(Self.prefixLimit) && prefixSize <= originalSize,
                     L10n.text("Wiederherstellungsbereich ist zu groß."))
@@ -67,7 +64,7 @@ struct ArchiveContentJournal {
         let fd = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         try require(fd >= 0, L10n.text("Wiederherstellungsprotokoll kann nicht angelegt werden."))
         let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? output.close(); try? FileManager.default.removeItem(at: temporary) }
+        defer { try? output.close(); _ = unlink(temporary.path) }
         var hash = SHA256()
         func write(_ data: Data) throws { hash.update(data: data); try output.write(contentsOf: data) }
         try write(manifest)
@@ -85,6 +82,7 @@ struct ArchiveContentJournal {
         try TransactionJournal.publish(temporary, to: pending,
                     failure: L10n.text("Wiederherstellungsprotokoll kann nicht veröffentlicht werden."))
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
+        return try TransactionJournal.Record(at: pending)
     }
 
     private init(input: FileHandle, url: URL) throws {
@@ -229,10 +227,11 @@ struct ArchiveContentJournal {
         let paths = journals(for: url)
         let input = try TransactionJournal.open(paths.pending)
         defer { try? input.close() }
+        let record = try TransactionJournal.Record(input)
         let journal = try Self(input: input, url: url)
         try journal.restore(url: url, file: file, input: input)
         try input.close()
-        try FileManager.default.removeItem(at: paths.pending)
+        try record.remove(at: paths.pending)
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
     static func markCommitted(url: URL) throws {
@@ -242,8 +241,9 @@ struct ArchiveContentJournal {
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
     static func recoverIfNeeded(url: URL) throws {
-        let paths = journals(for: url), fm = FileManager.default
-        let pending = fm.fileExists(atPath: paths.pending.path), committed = fm.fileExists(atPath: paths.committed.path)
+        let paths = journals(for: url)
+        let pending = try TransactionJournal.hasRecord(at: paths.pending)
+        let committed = try TransactionJournal.hasRecord(at: paths.committed)
         guard pending || committed else { return }
         try require(!(pending && committed), L10n.text("Mehrere Datei-Protokolle gefunden."))
         try requireNoMetadataJournal(at: url)
@@ -252,6 +252,7 @@ struct ArchiveContentJournal {
         try MetadataTransaction.lock(file)
         let input = try TransactionJournal.open(pending ? paths.pending : paths.committed)
         defer { try? input.close() }
+        let record = try TransactionJournal.Record(input)
         let journal = try Self(input: input, url: url)
         try journal.requireIdentity(file)
         if pending { try journal.restore(url: url, file: file, input: input) }
@@ -261,7 +262,7 @@ struct ArchiveContentJournal {
                         L10n.text("Die abgeschlossene Dateiänderung wurde danach verändert."))
         }
         try input.close()
-        try fm.removeItem(at: pending ? paths.pending : paths.committed)
+        try record.remove(at: pending ? paths.pending : paths.committed)
         MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
     }
 }

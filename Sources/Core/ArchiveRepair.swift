@@ -35,7 +35,12 @@ enum ArchiveRepair {
     private static func correctOnce(_ source: NUPArchive, context: JobContext) throws -> NUPArchive {
         if !source.orderRepairs.isEmpty {
             let plan = try ArchiveFilePlan.repair(source, context: context)
-            return try source.repairContainerLayout(plan, context: context)
+            let updated = try source.repairContainerLayout(plan, context: context)
+            let detail = source.hasCanonicalUUID
+                ? L10n.text("Sortierung automatisch korrigiert · Bearbeitung möglich.")
+                : L10n.text("Sortierung und UUID automatisch korrigiert · Bearbeitung möglich.")
+            context.history?.record(.init(kind: .repair, url: updated.url, detail: detail))
+            return updated
         }
         let report = try ArchiveDiagnosis.inspectUUID(source.url, context: context)
         try require(report.uuidOnly && report.source?.revision == source.revision &&
@@ -120,7 +125,7 @@ enum ArchiveRepair {
         try context.check(); try source.revision.requireCurrent(at: report.url)
         let journal = try ArchiveRepairJournal(source: source, layout: proposed)
         _ = try journal.layouts(url: report.url, file: file)
-        try journal.prepare(url: report.url)
+        let record = try journal.prepare(url: report.url)
         var mutated = false, committed = false
         do {
             try context.check(); try source.revision.requireCurrent(at: report.url)
@@ -133,14 +138,14 @@ enum ArchiveRepair {
             try TransactionJournal.validateCommit(current, writer: file, context: context)
             try ArchiveRepairJournal.markCommitted(url: report.url)
             committed = true
-            try? FileManager.default.removeItem(at: ArchiveRepairJournal.journals(for: report.url).committed)
+            try? record.remove(at: ArchiveRepairJournal.journals(for: report.url).committed)
             MetadataTransaction.syncDirectory(report.url.deletingLastPathComponent())
             return try current.finishingWrite(file)
         } catch {
             if !committed {
                 do {
                     if mutated { try ArchiveRepairJournal.rollback(url: report.url, file: file) }
-                    else { try FileManager.default.removeItem(at: ArchiveRepairJournal.journals(for: report.url).pending) }
+                    else { try record.remove(at: ArchiveRepairJournal.journals(for: report.url).pending) }
                 }
                 catch { throw NUPError(L10n.text("Reparatur unterbrochen. Protokoll neben der NUP belassen und erneut öffnen: \(String(describing: error.localizedDescription))")) }
             }

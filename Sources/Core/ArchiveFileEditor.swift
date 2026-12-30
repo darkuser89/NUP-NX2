@@ -116,7 +116,7 @@ extension NUPArchive {
                                repairLayout: ArchiveRepairLayout(header: plan.header, toc: plan.toc))
         }
         let journal = ArchiveContentJournal(archive: current, plan: plan)
-        try journal.prepare(url: url, file: input, context: context)
+        let record = try journal.prepare(url: url, file: input, context: context)
         var mutated = false, committed = false
         do {
             try context.check(); try revision.requireCurrent(at: url)
@@ -138,7 +138,7 @@ extension NUPArchive {
             try TransactionJournal.validateCommit(updated, writer: output, context: context)
             try ArchiveContentJournal.markCommitted(url: url)
             committed = true
-            try? FileManager.default.removeItem(at: ArchiveContentJournal.journals(for: url).committed)
+            try? record.remove(at: ArchiveContentJournal.journals(for: url).committed)
             MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
             try input.close()
             return try updated.finishingWrite(output)
@@ -146,7 +146,7 @@ extension NUPArchive {
             if !committed {
                 do {
                     if mutated { try ArchiveContentJournal.rollback(url: url, file: output) }
-                    else { try FileManager.default.removeItem(at: ArchiveContentJournal.journals(for: url).pending) }
+                    else { try record.remove(at: ArchiveContentJournal.journals(for: url).pending) }
                 } catch {
                     throw NUPError(L10n.text("Aufbaureparatur unterbrochen. Wiederherstellungsprotokoll neben der NUP belassen und erneut öffnen."))
                 }
@@ -174,8 +174,8 @@ extension NUPArchive {
         return updated
     }
 
-    private func commitEdits(_ request: ArchiveEditRequest, context: JobContext,
-                             validateLocked: ((FileRevision) throws -> Void)?) throws -> NUPArchive {
+    func commitEdits(_ request: ArchiveEditRequest, context: JobContext,
+                     validateLocked: ((FileRevision) throws -> Void)?, stagedCopy: StagedEditCopy? = nil) throws -> NUPArchive {
         try require(permitsEditing, L10n.text("Ein Diagnose-Snapshot darf nicht zur normalen Bearbeitung verwendet werden."))
         try context.report(0, .localized("Bereite Änderungen vor …"))
         for (url, revision) in request.sourceRevisions { try revision.requireCurrent(at: url) }
@@ -189,7 +189,7 @@ extension NUPArchive {
         if mutations.isEmpty && metadata.count == 1, let entry = metadata.first {
             var recovered: NUPArchive?
             do { return try MetadataTransaction.update(archive: self, package: entry.key, metadata: entry.value,
-                context: context, validateLocked: validateLocked, didRollback: { recovered = $0 }) }
+                context: context, stagedCopy: stagedCopy, validateLocked: validateLocked, didRollback: { recovered = $0 }) }
             catch {
                 if let recovered { throw ArchiveEditFailure(underlying: error, recovered: recovered) }
                 throw error
@@ -200,10 +200,16 @@ extension NUPArchive {
         defer { try? output.close() }
         try MetadataTransaction.lock(output, metadataSave: metadataOnly ? context : nil)
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
-        let source = try metadataOnly ? metadataSaveRevision(file: output, context: context) : revision
+        let source = try stagedCopy?.lockedRevision(of: self, writer: output, context: context)
+            ?? (metadataOnly ? metadataSaveRevision(file: output, context: context) : revision)
         try source.requireCurrent(at: url)
         try validateLocked?(source)
-        if mutations.isEmpty && metadata.isEmpty { return self }
+        if mutations.isEmpty && metadata.isEmpty {
+            guard stagedCopy != nil, source != revision else { return self }
+            let refreshed = try NUPArchive(url: url, context: context, recoverPendingMetadata: false)
+            try require(refreshed.revision == source, L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))
+            return refreshed
+        }
         let placeholders = mutations.map { mutation in
             ArchiveFilePlanGroup(package: mutation.package, directory: mutation.directory,
                 additions: mutation.additions.map { NUPFile(name: $0.lastPathComponent.precomposedStringWithCanonicalMapping) }, removing: mutation.removing)
@@ -232,7 +238,7 @@ extension NUPArchive {
         let input = try regularFile(url)
         defer { try? input.close() }
         try source.requireCurrent(at: url)
-        try journal.prepare(url: url, file: input, context: context)
+        let record = try journal.prepare(url: url, file: input, context: context)
         var mutated = false, committed = false
         let paths = ArchiveContentJournal.journals(for: url)
         do {
@@ -254,7 +260,7 @@ extension NUPArchive {
             try TransactionJournal.validateCommit(updated, writer: output, context: context)
             try ArchiveContentJournal.markCommitted(url: url)
             committed = true
-            try? FileManager.default.removeItem(at: paths.committed)
+            try? record.remove(at: paths.committed)
             MetadataTransaction.syncDirectory(url.deletingLastPathComponent())
             try? context.report(1, .localized("Dateien direkt aktualisiert."))
             try input.close()
@@ -269,7 +275,7 @@ extension NUPArchive {
                         try output.close()
                         recovered = try NUPArchive(url: url, recoverPendingMetadata: false)
                     }
-                    else { try FileManager.default.removeItem(at: paths.pending) }
+                    else { try record.remove(at: paths.pending) }
                 } catch {
                     throw NUPError(L10n.text("Dateiänderung unterbrochen. Das Wiederherstellungsprotokoll bleibt neben der NUP. Bitte erneut öffnen: \(String(describing: error.localizedDescription))"))
                 }

@@ -140,11 +140,15 @@ enum ArchiveDiagnosis {
             var metadataBytes = archive.packages.reduce(0) { $0 + $1.metaSize }
             for package in archive.packages {
                 try context.check()
+                // A content pointer can refer to any directory in this package.
+                // Only its direct exefs/main.npdm is evidence in either scope.
+                let exefs = package.exefs.flatMap { directory -> Int? in
+                    guard archive.directories[directory].name == "exefs",
+                          archive.packageRootChild(containing: directory, package: package.id) == directory else { return nil }
+                    return directory
+                }
                 if titleIDsOnly {
-                    // Only the package's own direct exefs/main.npdm can authorize an automatic edit.
-                    guard package.kind == 0 || package.kind == 1, let exefs = package.exefs,
-                          archive.directories[exefs].name == "exefs",
-                          archive.directories[package.root].children.contains(exefs) else { continue }
+                    guard package.kind == 0 || package.kind == 1, exefs != nil else { continue }
                 } else {
                     try context.report(Double(package.id) / Double(archive.packages.count), .localized("Prüfe Paketbelege \(String(describing: package.id + 1)) …"))
                 }
@@ -152,7 +156,7 @@ enum ArchiveDiagnosis {
                 var finding = ArchivePackageFinding(id: package.id, before: identity, proposed: identity)
                 do {
                     var program: UInt64?
-                    if let exefs = package.exefs {
+                    if let exefs {
                         let node = archive.directories[exefs].children.first {
                             $0 >= archive.directories.count && archive.files[$0 - archive.directories.count].name == "main.npdm"
                         }
@@ -160,9 +164,7 @@ enum ArchiveDiagnosis {
                             let data = try evidence(archive.files[node - archive.directories.count])
                             program = try ArchivePackageEvidence.programID(data)
                             if let metadata = package.metadata[1], metadata != data {
-                                try require(ArchiveMetadataEvidence.isCandidate(package) && package.metadata[0] == data &&
-                                            archive.directories[exefs].name == "exefs" &&
-                                            archive.directories[package.root].children.contains(exefs),
+                                try require(ArchiveMetadataEvidence.isCandidate(package) && package.metadata[0] == data,
                                             L10n.text("NPDM im Dateibaum und Metadaten-TLV widersprechen sich."))
                                 // No title write is needed in this case. The full diagnosis
                                 // below the open path will check all remaining fields.

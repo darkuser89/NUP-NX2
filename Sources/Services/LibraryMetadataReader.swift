@@ -131,7 +131,7 @@ actor LibraryMetadataLoader {
     private func readCached(_ entry: LibraryEntry, context: JobContext) throws -> LibraryMetadataResult {
         try autoreleasepool {
             if entry.isOffline {
-                return cache.lookup(entry.url, offline: true) ??
+                return cache.lookup(entry.url, offlineEntry: entry) ??
                     LibraryMetadataResult(item: .init(notice: L10n.text("Offline · Keine Metadaten im Cache.")))
             }
             if let cached = cache.lookup(entry.url), cached.item.packages != nil { return cached }
