@@ -84,7 +84,8 @@ extension NUPArchive {
                     L10n.text("Die konvertierte NUP benötigt einen neuen Dateinamen."))
         try requireNewDestination(target)
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
-        try revision.requireCurrent(at: url)
+        // Conversion verifies every source extent as it streams the input.
+        var revision = try self.revision.revalidated(at: url, context: context, verifyPayload: false)
         let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
         try require(current.header == header && current.toc == toc, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
         let input = try regularFile(url); defer { try? input.close() }
@@ -140,7 +141,9 @@ extension NUPArchive {
             newTOC.put(encoded.storedSize, at: at + 24, width: 8)
             newTOC.put(UInt64(encoded.codec), at: at + 64, width: 1)
             completed += Double(file.size)
-            try revision.requireCurrent(at: url)
+            // A first cache refresh can also arrive during a long read.
+            // Recheck already consumed extents before accepting a new baseline.
+            revision = try revision.revalidated(at: url, context: context)
         }
         try monitor?.checkMetadata()
         let result = try previewCopy(input: input, writer: writer, toc: &newTOC, blob: blob, context: context)
@@ -158,11 +161,14 @@ extension NUPArchive {
                 try context.report(0.85 + 0.15 * verified / total, message)
             }
         }
-        try revision.requireCurrent(at: url)
+        revision = try revision.revalidated(at: url, context: context)
         try context.check()
         try confirmed?.requireCurrent()
         try willPublish(result)
-        return try writer.publish(result, context: context)
+        return try writer.publish(result, context: context, recheck: {
+            try revision.requireCurrent(at: url)
+            try confirmed?.requireCurrent()
+        })
     }
 
     /// Conversion and file recovery both use the original package metadata.
@@ -225,6 +231,7 @@ final class NUPOutput {
     private let working: URL
     private let ticket: OutputRecovery.Ticket
     private var committed = false
+    private var needsReadback = false
     let output: FileHandle
 
     init(target: URL, publication: ConversionPublication? = nil, recovery: OutputRecovery = .shared) throws {
@@ -287,22 +294,85 @@ final class NUPOutput {
             ? try ArchiveRepairLayout(header: header, toc: readRange(output, offset: 128, count: toc.count))
             : nil
         let result = try NUPArchive(url: working, context: context, recoverPendingMetadata: false, repairLayout: layout)
-        try require(try result.revision == FileRevision(handle: output) &&
-                    result.header == header && result.toc == toc,
+        try checkPreview(result, input: output, context: context)
+        try require(result.header == header && result.toc == toc,
                     L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
         return result
     }
 
+    /// Only a still-unpublished SMB output may be revalidated. Remember a
+    /// mismatch even if a later cache lookup returns the old attributes.
+    @discardableResult
+    func checkPreview(_ result: NUPArchive, input: FileHandle, context: JobContext) throws -> FileRevision {
+        let prior = result.revision
+        let changed = L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein.")
+        try require(input === output && result.url == working, changed)
+        let opened = try FileRevision(handle: output)
+        let named = try FileRevision(at: working)
+        guard opened != prior || named != prior else { return opened }
+        func sameOutput(_ now: FileRevision) -> Bool {
+            now.device == prior.device && now.inode == prior.inode && now.size == prior.size &&
+                (now.permissions == prior.permissions || (prior.permissions == 0o600 && now.permissions == 0o777))
+        }
+        try require(mode == .direct && sameOutput(opened) && sameOutput(named) &&
+                    context.outputOperations.isSMB(output.fileDescriptor), changed)
+        needsReadback = true
+        return opened
+    }
+
+    /// A correction from the server and a same-size edit can look identical.
+    /// Recheck the actual TOC and metadata, then stream each distinct extent
+    /// against its original hash. The output stays locked until close.
+    private func verifyRefreshedOutput(_ result: NUPArchive, context: JobContext) throws -> FileRevision {
+        let changed = L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein.")
+        try MetadataTransaction.lock(output)
+        let baseline = try checkPreview(result, input: output, context: context)
+        try require(try FileRevision(at: working) == baseline, changed)
+        try require(try readRange(output, offset: 0, count: 128) == ticket.marker, changed)
+        for start in stride(from: 0, to: result.toc.count, by: StreamCodec.chunkSize) {
+            try context.check()
+            let end = min(start + StreamCodec.chunkSize, result.toc.count)
+            let data = try readExactly(output, end - start)
+            try context.network?.charge(output, count: data.count, context: context)
+            try require(data == result.toc[start..<end], changed)
+        }
+        for package in result.packages where package.metaSize > 0 {
+            try context.check()
+            try autoreleasepool {
+                let data = try readRange(output, offset: package.metaOffset, count: package.metaSize)
+                try context.network?.charge(output, count: data.count, context: context)
+                try require(try MetadataCodec.parse(data) == package.metadata, changed)
+            }
+        }
+        var verified = Set<UInt64>()
+        for (index, file) in result.files.enumerated() {
+            try context.check()
+            if file.size > 0 && !verified.insert(file.offset).inserted { continue }
+            try context.report(0.99, .localized("Prüfe Ausgabe \(String(index + 1))/\(String(result.files.count)): \(file.name)"))
+            try StreamCodec.consume(file, input: output, context: context)
+        }
+        return baseline
+    }
+
     func publish(_ result: NUPArchive, context: JobContext,
+                 recheck: () throws -> Void = {},
                  delays: [TimeInterval] = TransferRetry.backoff,
                  reopen: (URL) throws -> FileHandle = { try regularFile($0) }) throws -> NUPArchive {
-        // The last possible pause must precede *all* final identity checks.
         try context.check()
         try ArchiveContentJournal.requireNoPendingChanges(at: target)
-        try result.revision.requireCurrent(at: working)
+        try checkPreview(result, input: output, context: context)
+        var sealed = result.revision
+        if needsReadback {
+            sealed = try verifyRefreshedOutput(result, context: context)
+            // A readback may take minutes or be paused. Recheck the inputs
+            // after the last pause and keep the final comparisons exact.
+            try context.check()
+            try recheck()
+            try ArchiveContentJournal.requireNoPendingChanges(at: target)
+        }
         let expected = mode == .direct ? ticket.marker : result.header
         try require(try readRange(output, offset: 0, count: expected.count) == expected &&
-                    FileRevision(handle: output) == result.revision,
+                    FileRevision(handle: output) == sealed && FileRevision(at: working) == sealed,
                     L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
         if mode == .direct {
             try output.seek(toOffset: 0)
@@ -347,7 +417,6 @@ final class NUPOutput {
                 return published
             }
         }
-        let sealed = result.revision
         try sealed.requireCurrent(at: working)
         try publishFile(working, to: target)
         committed = true

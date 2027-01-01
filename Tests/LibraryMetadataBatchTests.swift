@@ -474,3 +474,101 @@ extension NUPCoreTests {
         store.libraryMetadata.cancel()
     }
 }
+
+extension NUPCoreTests {
+    func testDelayedSMBArchiveAndMetadataOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-snapshot-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let local = try libraryBatchFile("Source")
+        let bytes = try Data(contentsOf: local.url)
+        let url = folder.appendingPathComponent("new.nup")
+        try Data().write(to: url, options: .withoutOverwriting)
+        _ = try LibraryScanner.scan(folder)
+        let output = try regularFile(url, writable: true)
+        Thread.sleep(forTimeInterval: 0.25)
+        try output.write(contentsOf: bytes)
+        try output.synchronize()
+        let reader = try regularFile(url)
+        XCTAssertEqual(try readExactly(reader, 128), local.header)
+        try output.close()
+        try reader.close()
+
+        let source = try NUPArchive(url: url)
+        let entry = LibraryEntry(url: url, relativePath: url.lastPathComponent, revision: source.revision)
+        let batch = LibraryMetadataBatch.check([entry], context: JobContext())
+        let approval = try XCTUnwrap(batch.items.first)
+        XCTAssertEqual(batch.readyCount, 1)
+        XCTAssertNotNil(source.revision.smbContentID)
+        XCTAssertEqual(try FileRevision(at: url), source.revision)
+        Thread.sleep(forTimeInterval: 4.2)
+        let refreshed = try NUPArchive(url: url)
+        print("SMB document attributes refreshed:", refreshed.revision != source.revision)
+        XCTAssertTrue(refreshed.revision.matchesSMBArchive(source.revision))
+        let job = JobContext()
+        let (control, _) = try ApplicationControl.read(from: source, package: 0, context: job)
+        XCTAssertEqual(control.name, "Source")
+        let art = try ArchiveArtwork.preview(archive: source, draft: ArchivePackageDraft(source.packages[0]), donor: nil)
+        XCTAssertNil(art.notice)
+        _ = try LibraryMetadataBatch.validatedReport(approval, context: job)
+        let extracted = root.appendingPathComponent("unpacked")
+        try source.extractAll(destination: extracted, context: job)
+        XCTAssertEqual(try Data(contentsOf: extracted.appendingPathComponent("base/romfs/data")), Data(repeating: 8, count: 4096))
+        let converted = try source.converted(to: root.appendingPathComponent("converted.nup"), options: .init(codec: .raw), context: job)
+        try converted.verify(deep: true, context: job)
+        var fields = source.packages[0].metadata
+        fields[5] = Data("Edited".utf8)
+        let saved = try source.saveEditsAs(.init(metadata: [0: fields]), destination: root.appendingPathComponent("saved.nup"), context: job)
+        try saved.verify(deep: true, context: job)
+        XCTAssertEqual(saved.packages[0].metadata, fields)
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+        let updated = try source.applyEdits(.init(metadata: [0: fields]))
+        XCTAssertEqual(updated.packages[0].metadata, fields)
+        try updated.verify(deep: true, context: job)
+    }
+
+    func testSMBRefreshRejectsSameLengthChangesOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-guard-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let local = try packed(options: .init(name: "Original"))
+        let original = try Data(contentsOf: local.url)
+        let payload = try XCTUnwrap(local.files.first { $0.name == "raw.bin" })
+        let title = try XCTUnwrap(original.range(of: Data("Original".utf8)))
+        for (i, offset) in [Int(payload.offset), title.lowerBound].enumerated() {
+            let url = folder.appendingPathComponent("guard-\(i).nup")
+            try original.write(to: url, options: .withoutOverwriting)
+            let archive = try NUPArchive(url: url)
+            let stamp = IntegrityHistory.Stamp(date: Date(), revision: archive.revision, header: archive.header, files: archive.files.count)
+            var changed = original
+            changed[offset] ^= 1
+            Thread.sleep(forTimeInterval: 0.1)
+            let handle = try regularFile(url, writable: true)
+            try handle.seek(toOffset: UInt64(offset))
+            try handle.write(contentsOf: Data([changed[offset]]))
+            try handle.synchronize()
+            try handle.close()
+            _ = try LibraryScanner.scan(folder)
+            let now = try NUPArchive(url: url)
+            XCTAssertEqual(now.header, archive.header)
+            XCTAssertEqual(now.revision.size, archive.revision.size)
+            XCTAssertEqual(now.revision.inode, archive.revision.inode)
+            XCTAssertEqual(now.revision.smbContentID == archive.revision.smbContentID, i == 0)
+            XCTAssertNotEqual(now.revision, archive.revision)
+            XCTAssertFalse(try stamp.matches(url))
+            XCTAssertThrowsError(try archive.revision.revalidated(at: url, context: JobContext()))
+            var fields = archive.packages[0].metadata
+            fields[5] = Data("Edited".utf8)
+            XCTAssertThrowsError(try archive.applyEdits(.init(metadata: [0: fields])))
+            XCTAssertEqual(try Data(contentsOf: url), changed)
+        }
+    }
+}

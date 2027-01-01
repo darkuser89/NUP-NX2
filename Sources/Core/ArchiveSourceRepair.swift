@@ -50,13 +50,26 @@ struct ArchiveSourceRepair: Sendable {
               check.failed > 0, check.failedIndices.count == check.failed,
               let last = check.failedIndices.last, original.files.indices.contains(last) else { throw stale }
         try ArchiveContentJournal.requireNoPendingChanges(at: original.url)
-        try original.revision.requireCurrent(at: original.url)
+        let observed = try FileRevision(at: original.url)
+        guard observed == original.revision ||
+              (original.revision.smbContentID != nil && observed.isSMBRefreshCandidate(from: original.revision))
+        else { throw stale }
         // Diagnosis also understands malformed package tables. Never copy one
         // of those permissive snapshots without independently validating it.
         let current = try NUPArchive(url: original.url, context: context,
                                      recoverPendingMetadata: false, validation: .browsing)
         guard current.matchesMetadataSnapshot(original), current.layoutTOC == original.layoutTOC else { throw stale }
         try require(current.hasCanonicalUUID, L10n.text("Bitte zuerst die Container-UUID reparieren und erneut vollständig prüfen."))
+        try current.revision.requireCurrent(at: current.url)
+        if current.revision != original.revision {
+            // This input is known to be damaged. A clean readback is not
+            // possible, so confirm exactly the same set of broken files.
+            guard current.revision.matchesSMBArchive(original.revision) else { throw stale }
+            let input = try regularFile(current.url)
+            defer { try? input.close() }
+            let fresh = try ArchiveInspection.verifyFiles(in: current, input: input, context: context)
+            guard fresh.checked == check.checked, fresh.failedIndices == check.failedIndices else { throw stale }
+        }
         return current
     }
 
@@ -168,7 +181,8 @@ struct ArchiveSourceRepair: Sendable {
         try ArchiveContentJournal.requireNoPendingChanges(at: destination)
         let source = try Self.checkedSource(report, context: context)
         let donor = try Self.openDonor(donorURL, original: source, context: context)
-        guard donor.revision == donorRevision, donor.header == donorHeader,
+        guard donor.revision == donorRevision || donor.revision.matchesSMBArchive(donorRevision),
+              donor.header == donorHeader,
               let check = report.fileCheck, check.failedIndices == IndexSet(replacements.keys) else { throw Self.stale }
         let input = try regularFile(source.url)
         defer { try? input.close() }
@@ -179,11 +193,25 @@ struct ArchiveSourceRepair: Sendable {
             try ArchiveContentJournal.requireNoPendingChanges(at: source.url)
             try ArchiveContentJournal.requireNoPendingChanges(at: donorURL)
             try source.revision.requireCurrent(at: source.url)
-            try donorRevision.requireCurrent(at: donorURL)
+            try donor.revision.requireCurrent(at: donorURL)
             guard try FileRevision(handle: input) == source.revision,
-                  try FileRevision(handle: other) == donorRevision else { throw Self.stale }
+                  try FileRevision(handle: other) == donor.revision else { throw Self.stale }
         }
         try validateInputs()
+        if donor.revision != donorRevision {
+            // Only the approved replacement extents are evidence. A second
+            // NUP can itself contain unrelated broken files.
+            var verified = Set<UInt64>()
+            for (position, index) in check.failedIndices.enumerated() {
+                try context.check()
+                guard let replacement = replacements[index], donor.files.indices.contains(replacement) else { throw Self.stale }
+                let file = donor.files[replacement]
+                if file.size > 0 && !verified.insert(file.offset).inserted { continue }
+                try context.report(0, .localized("Prüfe Ersatzdatei \(String(position + 1))/\(String(check.failed)): \(file.name)"))
+                try StreamCodec.consume(file, input: other, context: context)
+            }
+            try validateInputs()
+        }
         var toc = try source.orderedTOC(context: context)
         let blob = try aligned(128 + UInt64(toc.count))
         let fileStart = 48 + source.packages.count * 64 + source.directories.count * 24
@@ -265,9 +293,9 @@ struct ArchiveSourceRepair: Sendable {
         try require(result.files.count == source.files.count && result.packages.count == source.packages.count &&
                     zip(result.files, source.files).allSatisfy { $0.size == $1.size && $0.hash == $1.hash },
                     L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
-        _ = try ArchiveInspection.verifyFiles(in: result, input: output, context: context, creating: true)
+        _ = try ArchiveInspection.verifyFiles(in: result, input: output, context: context, creating: writer)
         try validateInputs()
-        let published = try writer.publish(result, context: context)
+        let published = try writer.publish(result, context: context, recheck: validateInputs)
         if let history = context.history {
             let detail = L10n.text("Aus zweiter NUP wiederhergestellte Dateien · \(String(matched))") +
                 " · " + source.url.lastPathComponent + " ← " + donorURL.lastPathComponent

@@ -1,5 +1,39 @@
 import Foundation
+import CryptoKit
 import Darwin
+
+extension FileRevision {
+    /// Only for a previously opened input, before an operation starts.
+    /// Readers that check the consumed blocks themselves can skip the full
+    /// readback. Callers making an in-place change must hold the write lock.
+    func revalidated(at url: URL, context: JobContext, verifyPayload: Bool = true) throws -> Self {
+        let observed = try FileRevision(at: url)
+        if observed == self { return self }
+        let changed = L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst.")
+        try require(smbContentID != nil && observed.isSMBRefreshCandidate(from: self), changed)
+        try context.check()
+        try ArchiveContentJournal.requireNoPendingChanges(at: url)
+        let input = try regularFile(url)
+        defer { try? input.close() }
+        try require(try Self.isSMB(input.fileDescriptor) && FileRevision(handle: input) == observed, changed)
+        let fresh = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
+        try require(fresh.revision == observed && fresh.revision.matchesSMBArchive(self), changed)
+        if verifyPayload {
+            try context.report(0, .localized("Prüfe Inhalte · \(url.lastPathComponent)"), force: true)
+            var checked = Set<UInt64>()
+            for file in fresh.files {
+                try context.check()
+                if file.size == 0 || checked.insert(file.offset).inserted {
+                    try StreamCodec.consume(file, input: input, context: context)
+                }
+            }
+        }
+        try context.check()
+        try require(try FileRevision(handle: input) == observed, changed)
+        try observed.requireCurrent(at: url)
+        return fresh.revision
+    }
+}
 
 struct NUPArchive: Sendable {
     let snapshotID = UUID()
@@ -16,7 +50,7 @@ struct NUPArchive: Sendable {
     // Keep the exact on-disk TOC for revision checks and rollback. The parsed
     // tree and all canonical outputs use the same validated layout instead.
     let layoutTOC: Data
-    let revision: FileRevision
+    private(set) var revision: FileRevision
     let hasCanonicalUUID: Bool
     let hasCanonicalLayout: Bool
     let hasDLCOverlay: Bool
@@ -30,6 +64,14 @@ struct NUPArchive: Sendable {
         var copy = self
         copy.openedReadOnly = true
         copy.permitsEditing = false
+        return copy
+    }
+
+    /// Preserve the editor's snapshot identity, read-only flags and tree.
+    func refreshedSMBSource(context: JobContext, verifyPayload: Bool = false) throws -> Self {
+        guard revision.smbContentID != nil else { return self }
+        var copy = self
+        copy.revision = try revision.revalidated(at: url, context: context, verifyPayload: verifyPayload)
         return copy
     }
     private(set) var orderRepairs: [Int] = []
@@ -54,7 +96,7 @@ struct NUPArchive: Sendable {
         }
         let input = try regularFile(url)
         defer { try? input.close() }
-        revision = try FileRevision(handle: input)
+        var initial = try FileRevision(handle: input)
         fileSize = try input.seekToEnd()
         try input.seek(toOffset: 0)
         header = try repairLayout?.header ?? readExactly(input, 128)
@@ -97,6 +139,13 @@ struct NUPArchive: Sendable {
             : (raw, false)
         hasDLCOverlay = overlay
         layoutTOC = toc
+        // The header authenticates the on-disk TOC, including offsets, sizes
+        // and logical file digests, but not the external metadata blocks.
+        // Hash those as we parse them, without a second NAS read or retaining
+        // any package payload. A virtual repair layout is never evidence.
+        var identityHash: SHA256? = repairLayout == nil && FileRevision.isSMB(input.fileDescriptor) ? SHA256() : nil
+        identityHash?.update(data: header)
+        if overlay { identityHash?.update(data: toc) }
         let packageCount = try integer(toc.uint(4, 4))
         try require(try packageCount >= 1 && UInt64(packageCount) == header.uint(72, 4), L10n.text("Ungültige Paketanzahl."))
         let dirCount = try integer(toc.uint(8, 8))
@@ -157,7 +206,9 @@ struct NUPArchive: Sendable {
                 // of the file-extents blob. It may occupy the post-TOC gap.
                 try require(package.metaOffset >= metadataStart, L10n.text("Metadaten überlappen den Header oder die TOC."))
                 try bounded(package.metaOffset, UInt64(package.metaSize), by: dataLimit)
-                package.metadata = try MetadataCodec.parse(readRange(input, offset: package.metaOffset, count: package.metaSize))
+                let block = try readRange(input, offset: package.metaOffset, count: package.metaSize)
+                identityHash?.update(data: block)
+                package.metadata = try MetadataCodec.parse(block)
             } else {
                 try require(package.metaOffset == 0, L10n.text("Leere Metadaten mit ungültigem Offset."))
             }
@@ -166,6 +217,8 @@ struct NUPArchive: Sendable {
             parsedPackages.append(package)
             position += 64
         }
+        if let hash = identityHash { initial.smbContentID = Data(hash.finalize()) }
+        revision = initial
         var parsedDirectories: [NUPDirectory] = []
         parsedDirectories.reserveCapacity(dirCount)
         var usedSlots = Array(repeating: false, count: children.count)

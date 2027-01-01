@@ -6,21 +6,26 @@ struct ConversionSource: Sendable, Identifiable {
     let revision: FileRevision?
     let archiveHeader: Data?
     private let compression: ArchiveCompressionSummary?
+    private let catalogRevision: FileRevision?
     var id: URL { entry.url }
 
     // Freeze the whole selection before asking for deletion approval, including
     // files which may spend hours waiting for their turn.
     init(_ entry: LibraryEntry, cached: LibraryItemMetadata? = nil, expectedHeader: Data? = nil, context: JobContext = JobContext()) {
         self.entry = entry
-        revision = try? FileRevision(at: entry.url)
-        if let revision, cached?.revision == revision, let known = cached?.compression {
+        let observed = try? FileRevision(at: entry.url)
+        catalogRevision = cached?.revision
+        if let observed, cached?.revision == observed, let known = cached?.compression {
+            revision = cached?.revision
             archiveHeader = expectedHeader ?? cached?.archiveHeader
             compression = expectedHeader == nil || expectedHeader == cached?.archiveHeader ? known : nil
-        } else if let revision, let archive = try? NUPArchive(url: entry.url, context: context,
-                    recoverPendingMetadata: false, validation: .browsing), archive.revision == revision {
+        } else if let observed, let archive = try? NUPArchive(url: entry.url, context: context,
+                    recoverPendingMetadata: false, validation: .browsing), archive.revision == observed {
+            revision = archive.revision
             archiveHeader = expectedHeader ?? archive.header
             compression = expectedHeader == nil || expectedHeader == archive.header ? archive.compression : nil
         } else {
+            revision = observed
             archiveHeader = expectedHeader
             compression = nil
         }
@@ -39,11 +44,34 @@ struct ConversionSource: Sendable, Identifiable {
     // A remounted share may assign fresh file identifiers. Only accept
     // matching container metadata, size and modification time on that path.
     // Deletion still requires the exact original revision.
-    func validate(opened: NUPArchive? = nil) throws {
+    func validate(opened: NUPArchive? = nil, deleteOriginals: Bool = false, context: JobContext = JobContext()) throws {
         let current = try FileRevision(at: id)
         if let opened {
-            try require(opened.revision == current && (archiveHeader == nil || opened.header == archiveHeader),
+            try require(opened.url == id && opened.revision == current &&
+                        (archiveHeader == nil || opened.header == archiveHeader) &&
+                        (revision?.smbContentID == nil || revision?.smbContentID == opened.revision.smbContentID),
                         L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
+        }
+        let modified = Double(current.modifiedSeconds) + Double(current.modifiedNanoseconds) / 1_000_000_000
+        let knownDate = entry.modified.map { abs($0.timeIntervalSince1970 - modified) < 0.000_001 } ?? true
+        let stale = L10n.text("Datei seit dem Einlesen geändert. Bitte die Bibliothek aktualisieren.")
+        try require(entry.size.map { $0 == current.size } ?? true, stale)
+        if current == revision && knownDate { return }
+
+        // A non-destructive job can refresh a stale SMB listing or selection.
+        // Reopen the exact NUP and compare the TOC and metadata fingerprint.
+        // The conversion verifies the actual payload before publishing it.
+        if !deleteOriginals, let revision, revision.smbContentID != nil,
+           current.isSMBRefreshCandidate(from: revision), let archiveHeader {
+            let fresh = try opened ?? NUPArchive(url: id, context: context,
+                                                 recoverPendingMetadata: false, validation: .browsing)
+            try require(fresh.url == id && fresh.revision == current && fresh.header == archiveHeader &&
+                        fresh.revision.matchesSMBArchive(revision), stale)
+            if !knownDate, let catalogRevision {
+                try require(fresh.revision.matchesSMBArchive(catalogRevision), stale)
+            }
+            try fresh.revision.requireCurrent(at: id)
+            return
         }
         if current != revision {
             let remote = (try? id.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == false
@@ -51,12 +79,7 @@ struct ConversionSource: Sendable, Identifiable {
                         (current.device != revision?.device || current.inode != revision?.inode),
                         L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst."))
         }
-        let revision = current
-        let modified = Double(revision.modifiedSeconds) + Double(revision.modifiedNanoseconds) / 1_000_000_000
-        try require(entry.size.map { $0 == revision.size } ?? true,
-                    L10n.text("Datei seit dem Einlesen geändert. Bitte die Bibliothek aktualisieren."))
-        try require(entry.modified.map { abs($0.timeIntervalSince1970 - modified) < 0.000_001 } ?? true,
-                    L10n.text("Datei seit dem Einlesen geändert. Bitte die Bibliothek aktualisieren."))
+        try require(knownDate, stale)
     }
 }
 
@@ -304,10 +327,9 @@ enum BatchConversion {
         }
         func openSource() throws -> NUPArchive {
             try TransferRetry.at(url) {
-                try task.source.validate()
                 try ArchiveContentJournal.requireNoPendingChanges(at: url)
                 let source = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
-                try task.source.validate(opened: source)
+                try task.source.validate(opened: source, deleteOriginals: deleteOriginals, context: context)
                 return source
             }
         }

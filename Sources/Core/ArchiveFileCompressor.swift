@@ -122,6 +122,7 @@ extension NUPArchive {
         try context.check()
         let samples = try levelSamples(context: context)
         guard !samples.isEmpty else { return ZstandardLevelEstimate(candidates: [], samples: 0) }
+        let revision = try self.revision.revalidated(at: url, context: context, verifyPayload: false)
         let input = try regularFile(url)
         defer { try? input.close() }
         try require(FileRevision(handle: input) == revision, L10n.text("Die NUP wurde verändert. Bitte erneut öffnen."))

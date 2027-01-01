@@ -109,6 +109,7 @@ struct ArchiveArtwork: Sendable {
                         context: JobContext = JobContext()) throws -> Self {
         let package = draft.original
         try context.check()
+        let archive = try archive.refreshedSMBSource(context: context)
         try require(archive.packages.indices.contains(package.id) &&
                     ArchivePackageIdentity(archive.packages[package.id]) == ArchivePackageIdentity(package) &&
                     archive.packages[package.id].metadata == package.metadata, mismatch)

@@ -131,6 +131,7 @@ extension ArchiveEditDraft {
     /// between packages or replace a custom icon, a translation or an opaque tag.
     mutating func fillMissingLibraryMetadata(context: JobContext) throws -> (package: Int?, message: AppMessage) {
         try context.check()
+        let archive = try self.archive.refreshedSMBSource(context: context)
         let input = try regularFile(archive.url)
         defer { try? input.close() }
         try require(FileRevision(handle: input) == archive.revision, L10n.text("Die NUP wurde verändert. Bitte erneut öffnen."))

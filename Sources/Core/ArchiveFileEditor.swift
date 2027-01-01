@@ -105,7 +105,9 @@ extension NUPArchive {
         let output = try regularFile(url, writable: true); defer { try? output.close() }
         try MetadataTransaction.lock(output)
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
-        try revision.requireCurrent(at: url)
+        let revision = try self.revision.revalidated(at: url, context: context)
+        try require(try FileRevision(handle: output) == revision,
+                    L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
         let current = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
         let plan = try ArchiveFilePlan.repair(current, context: context)
         try require(current.header == header && current.toc == toc && plan.header == expected.header && plan.toc == expected.toc,
@@ -201,7 +203,10 @@ extension NUPArchive {
         try MetadataTransaction.lock(output, metadataSave: metadataOnly ? context : nil)
         try ArchiveContentJournal.requireNoPendingChanges(at: url)
         let source = try stagedCopy?.lockedRevision(of: self, writer: output, context: context)
-            ?? (metadataOnly ? metadataSaveRevision(file: output, context: context) : revision)
+            ?? (metadataOnly ? metadataSaveRevision(file: output, context: context)
+                             : revision.revalidated(at: url, context: context))
+        try require(try FileRevision(handle: output) == source,
+                    L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst."))
         try source.requireCurrent(at: url)
         try validateLocked?(source)
         if mutations.isEmpty && metadata.isEmpty {

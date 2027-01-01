@@ -96,6 +96,7 @@ extension NUPArchive {
             total += Double(max(1, bytes))
         }
         let stage = try StagedOutput(target: destination, prefix: "extract", folder: true, required: required, context: context)
+        let revision = try self.revision.revalidated(at: url, context: context, verifyPayload: false)
         let input = try regularFile(url)
         defer { try? input.close() }
         try require(FileRevision(handle: input) == revision, L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
@@ -108,7 +109,7 @@ extension NUPArchive {
                 completed += 1
             } else {
                 let file = files[node - directories.count]
-                try stage.writeFile(parts, expectedSize: file.size) { output in
+                try stage.writeFile(parts, expectedSize: file.size, expectedHash: file.hash) { output in
                     try StreamCodec.consume(file, input: input, context: context) {
                         try context.write($0, to: output)
                         completed += Double($0.count)
@@ -118,7 +119,8 @@ extension NUPArchive {
                 if file.size == 0 { completed += 1 }
             }
         }
-        try stage.publish { try revision.requireCurrent(at: url) }
+        let checked = try revision.revalidated(at: url, context: context)
+        try stage.publish { try checked.requireCurrent(at: url) }
         try? context.report(1, .localized("Entpacken abgeschlossen. Alle geschriebenen Dateien wurden per SHA-256 geprüft."))
     }
 
@@ -133,7 +135,8 @@ extension NUPArchive {
             try require(destination.standardizedFileURL == url.standardizedFileURL,
                         L10n.text("Nur die geöffnete Originaldatei darf mit dieser Aktion ersetzt werden."))
             // MetadataTransaction validates attribute-only differences under its lock.
-            try require(sourceRevision == revision || sourceRevision.differsOnlyInChangeTime(from: revision),
+            try require(sourceRevision == revision || sourceRevision.differsOnlyInChangeTime(from: revision) ||
+                        (revision.smbContentID != nil && sourceRevision.isSMBRefreshCandidate(from: revision)),
                         L10n.text("Die Originaldatei wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
         }
         try verify(deep: false, context: context)

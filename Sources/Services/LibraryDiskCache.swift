@@ -35,6 +35,7 @@ final class LibraryDiskCache {
 
     private struct Record: Codable {
         let revision: FileRevision
+        let supportsSMBRecheck: Bool?
         let title: String?
         let titleID: UInt64?
         let version: String?
@@ -132,6 +133,10 @@ final class LibraryDiskCache {
                   let date = entry.modified, abs(date.timeIntervalSince1970 - modified) < 0.000_001 else { return nil }
         } else {
             guard let current = try? FileRevision(at: file) else { return nil }
+            // Pre-68 network rows lack the metadata proof. Rebuild them on
+            // their next online read, keeping the offline cache available.
+            if record.supportsSMBRecheck != true,
+               (try? file.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == false { return nil }
             guard current == record.revision else {
                 // Even a same-size replacement can preserve the original timestamp.
                 discard(bytes, at: file)
@@ -166,7 +171,7 @@ final class LibraryDiskCache {
         guard item.notice == nil, let revision = item.revision, let header = item.archiveHeader,
               header.count == 128, let compression = item.compression,
               item.hasCover == (result.thumbnail != nil), let db = open() else { return }
-        let record = Record(revision: revision, title: item.title, titleID: item.titleID,
+        let record = Record(revision: revision, supportsSMBRecheck: true, title: item.title, titleID: item.titleID,
                             version: item.displayVersion, internalVersion: item.internalVersion,
                             includesGame: item.includesGame, hasPublisher: item.hasPublisher,
                             publisher: item.publisher, packages: item.packages,

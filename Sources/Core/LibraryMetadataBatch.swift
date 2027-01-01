@@ -119,7 +119,8 @@ struct LibraryMetadataBatch: Sendable {
         }
 
         func matches(_ previous: Self) -> Bool {
-            (revision == previous.revision || revision.differsOnlyInChangeTime(from: previous.revision))
+            (revision == previous.revision || revision.differsOnlyInChangeTime(from: previous.revision) ||
+                revision.matchesSMBArchive(previous.revision))
                 && digest == previous.digest
         }
     }
@@ -252,6 +253,10 @@ struct LibraryMetadataBatch: Sendable {
         guard item.eligible(for: policy), let previous = item.approval,
               let approval = fresh.approval, approval.matches(previous) else {
             throw NUPError(L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
+        }
+        if approval.revision != previous.revision && approval.revision.matchesSMBArchive(previous.revision) {
+            let verified = try previous.revision.revalidated(at: item.id, context: context)
+            try require(verified == approval.revision, L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
         }
         let projected = try policy.projected(report)
         try require(!projected.metadataRepairs.isEmpty, L10n.text("Keine Änderung"))

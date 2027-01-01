@@ -134,6 +134,36 @@ struct FileRevision: Equatable, Sendable, Codable {
     let changedNanoseconds: Int
     let permissions: mode_t
 
+    // Optional evidence from a parsed SMB archive, never part of stat equality.
+    // Old cache entries and bare file descriptors have no such evidence.
+    var smbContentID: Data?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.device == rhs.device && lhs.inode == rhs.inode && lhs.size == rhs.size &&
+        lhs.modifiedSeconds == rhs.modifiedSeconds && lhs.modifiedNanoseconds == rhs.modifiedNanoseconds &&
+        lhs.changedSeconds == rhs.changedSeconds && lhs.changedNanoseconds == rhs.changedNanoseconds &&
+        lhs.permissions == rhs.permissions
+    }
+
+    // SMB can replace a provisional mode and/or move both clocks together
+    // after the last reader releases a newly written file. This only admits
+    // a recheck. It is never permission to commit, delete or replace a file.
+    func isSMBRefreshCandidate(from previous: Self) -> Bool {
+        guard device == previous.device, inode == previous.inode, size == previous.size,
+              permissions == previous.permissions ||
+                (permissions == 0o777 && [0o600, 0o644].contains(previous.permissions))
+        else { return false }
+        if modifiedSeconds == previous.modifiedSeconds && modifiedNanoseconds == previous.modifiedNanoseconds {
+            return changedSeconds == previous.changedSeconds && changedNanoseconds == previous.changedNanoseconds
+        }
+        return modifiedSeconds == changedSeconds && modifiedNanoseconds == changedNanoseconds &&
+            previous.modifiedSeconds == previous.changedSeconds && previous.modifiedNanoseconds == previous.changedNanoseconds
+    }
+
+    func matchesSMBArchive(_ previous: Self) -> Bool {
+        smbContentID != nil && smbContentID == previous.smbContentID && isSMBRefreshCandidate(from: previous)
+    }
+
     // A snapshot hint only. ACLs and network volumes can override mode bits,
     // so the actual write attempt remains authoritative.
     var hasNoWriteBits: Bool { permissions & 0o222 == 0 }

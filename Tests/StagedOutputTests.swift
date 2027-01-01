@@ -1,5 +1,6 @@
 import XCTest
 import Darwin
+import os
 @testable import NUPStudio
 
 extension NUPCoreTests {
@@ -224,6 +225,110 @@ extension NUPCoreTests {
             XCTAssertFalse(fm.fileExists(atPath: target.path))
             XCTAssertEqual(try Data(contentsOf: changed), replace ? Data([2]) : Data())
         }
+    }
+
+    private func checkExtractionRefresh(in folder: URL, context: JobContext) throws {
+        let data = Data(repeating: 0x5a, count: StreamCodec.chunkSize + 7)
+        let hash = data.sha256
+        enum Change: CaseIterable { case timestamp, abortAfterCheck, altered, replaced, changedAfterCheck }
+        for change in Change.allCases {
+            let target = folder.appendingPathComponent("out-\(change)", isDirectory: true)
+            let temp: URL, file: URL
+            var expected = data
+            do {
+                let stage = try StagedOutput(target: target, prefix: "extract", folder: true,
+                                             required: UInt64(data.count), context: context)
+                temp = stage.url
+                file = temp.appendingPathComponent("romfs/data")
+                try stage.writeFile(["romfs", "data"], expectedSize: UInt64(data.count), expectedHash: hash) {
+                    try $0.write(contentsOf: data)
+                }
+                if change == .altered {
+                    expected[expected.count - 1] ^= 1
+                    let other = try regularFile(file, writable: true)
+                    try other.seek(toOffset: UInt64(expected.count - 1))
+                    try other.write(contentsOf: expected.suffix(1))
+                    try other.synchronize()
+                    try other.close()
+                } else if change == .replaced {
+                    // The same bytes under the same name must not justify adopting another file.
+                    try fm.moveItem(at: file, to: folder.appendingPathComponent("moved"))
+                    try data.write(to: file, options: .withoutOverwriting)
+                }
+                try fm.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+                switch change {
+                case .timestamp:
+                    try stage.publish()
+                    XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("romfs/data")), data)
+                case .abortAfterCheck:
+                    XCTAssertThrowsError(try stage.publish { throw CancellationError() }) { XCTAssertTrue($0 is CancellationError) }
+                case .altered, .replaced:
+                    XCTAssertThrowsError(try stage.publish())
+                case .changedAfterCheck:
+                    expected[0] ^= 1
+                    XCTAssertThrowsError(try stage.publish {
+                        try expected.write(to: file)
+                        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(10)], ofItemAtPath: file.path)
+                    })
+                }
+            }
+            if change != .timestamp { XCTAssertFalse(try destinationExists(target)) }
+            if change == .timestamp || change == .abortAfterCheck {
+                XCTAssertFalse(try destinationExists(temp))
+            } else {
+                XCTAssertEqual(try Data(contentsOf: file), expected)
+            }
+        }
+    }
+
+    func testExtractionRefreshRequiresIdenticalBytesAndIdentity() throws {
+        try checkExtractionRefresh(in: root, context: smbOutputJob())
+    }
+
+    func testExtractionRefreshOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path).appendingPathComponent(".nup-extract-refresh-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        // Keep another reader open over the writer's close. The server can
+        // then correct the first file's mtime while the second file is copied.
+        let first = Data(repeating: 65, count: 512 * 1024)
+        let next = Data(repeating: 66, count: 512 * 1024)
+        try write("unique/base/romfs/first.bin", first)
+        try write("unique/base/romfs/next.bin", next)
+        let source = root.appendingPathComponent("test.nup")
+        try NUPWriter.pack(source: root.appendingPathComponent("unique"), destination: source,
+                           options: .init(), context: JobContext())
+        let reader = OSAllocatedUnfairLock(initialState: FileHandle?.none)
+        let observed = expectation(description: "Reader held until the next file")
+        let job = JobContext(network: NetworkBudget(megabytes: 1)) { fraction, _ in
+            do {
+                if fraction > 0.45 && fraction < 0.55 && reader.withLock({ $0 == nil }) {
+                    let dirs = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                    let stage = try XCTUnwrap(dirs.first { $0.lastPathComponent.hasPrefix(".nup-extract-") })
+                    let file = try regularFile(stage.appendingPathComponent("first.bin"))
+                    XCTAssertEqual(try file.read(upToCount: 64), first.prefix(64))
+                    reader.withLock { $0 = file }
+                    Thread.sleep(forTimeInterval: 0.12)
+                } else if let file = reader.withLock({ state in
+                    defer { state = nil }
+                    return state
+                }) {
+                    try file.close()
+                    observed.fulfill()
+                    Thread.sleep(forTimeInterval: 4.2)
+                }
+            } catch { XCTFail(error.localizedDescription) }
+        }
+        let target = folder.appendingPathComponent("part", isDirectory: true)
+        try NUPArchive(url: source).extract(package: 0, subtree: "romfs", destination: target, context: job)
+        wait(for: [observed], timeout: 0.1)
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("first.bin")), first)
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("next.bin")), next)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["part"])
+        try checkExtractionRefresh(in: folder, context: JobContext())
     }
 
     func testShortExtractionWriteCannotBePublished() throws {

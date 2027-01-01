@@ -91,7 +91,9 @@ struct LibraryCopy: Sendable {
         for entry in current.entries {
             try context.check()
             guard let revision = expected[entry.url] else { throw changed }
-            try revision.requireCurrent(at: entry.url)
+            // This inventory only identifies the existing titles. No destination
+            // in it can be overwritten, even after a successful recheck.
+            _ = try revision.revalidated(at: entry.url, context: context, verifyPayload: false)
         }
         if let free = context.capacity.read(destination) {
             try OutputSpace.check(required: required, free: free)
@@ -149,7 +151,8 @@ struct LibraryCopy: Sendable {
         let after = archive.revision
         if after != before {
             guard smb, after.device == before.device, after.inode == before.inode, after.size == before.size,
-                  after.permissions == before.permissions, try FileRevision(handle: reader) == after else {
+                  after.permissions == before.permissions || (before.permissions == 0o600 && after.permissions == 0o777),
+                  try FileRevision(handle: reader) == after else {
                 throw NUPError(L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))
             }
             try stage.validate()
@@ -169,9 +172,12 @@ struct LibraryCopy: Sendable {
         let target = destination.appendingPathComponent(item.entry.name, isDirectory: false)
         guard LibrarySnapshot.contains(url, in: source), LibraryScanner.fileURL(url).path == url.path else { throw changed }
         try ArchiveRepairJournal.requireNoPendingChanges(at: url)
+        // The byte comparison and the full payload verification below cover
+        // this read. Keep the refreshed source pinned until publication.
+        let sourceRevision = try item.revision.revalidated(at: url, context: context, verifyPayload: false)
         let input = try regularFile(url)
         defer { try? input.close() }
-        guard try FileRevision(handle: input) == item.revision, try readExactly(input, 128) == item.header else { throw changed }
+        guard try FileRevision(handle: input) == sourceRevision, try readExactly(input, 128) == item.header else { throw changed }
         try checkDestination(directory)
         let stage = try StagedOutput(target: target, prefix: "copy", required: size, context: context)
         func report(_ fraction: Double, _ message: @autoclosure () -> AppMessage) throws {
@@ -213,7 +219,7 @@ struct LibraryCopy: Sendable {
         }
         try stage.publish {
             try checkDestination(directory)
-            try item.revision.requireCurrent(at: url)
+            try sourceRevision.requireCurrent(at: url)
             try ArchiveRepairJournal.requireNoPendingChanges(at: url)
             try revision.requireCurrent(at: stage.url)
         }

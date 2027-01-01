@@ -228,8 +228,8 @@ enum LibraryFileComparison {
         }
         for id in a.keys { try add(id) }
         for id in b.keys where a.files[id] == nil { try add(id) }
-        try a.revision.requireCurrent(at: report.left)
-        try b.revision.requireCurrent(at: report.right)
+        _ = try a.revision.revalidated(at: report.left, context: context, verifyPayload: deep)
+        _ = try b.revision.revalidated(at: report.right, context: context, verifyPayload: deep)
         try context.check()
         return report
     }

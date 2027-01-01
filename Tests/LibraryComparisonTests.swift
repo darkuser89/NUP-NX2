@@ -154,8 +154,8 @@ extension NUPCoreTests {
         let original = try Data(contentsOf: archive.url)
         let offset = try XCTUnwrap(archive.files.first { $0.size > 0 }?.offset)
         let target = root.appendingPathComponent("new.nup")
-        enum Change { case time, payload, twice, local }
-        for change in [Change.time, .payload, .twice, .local] {
+        enum Change { case time, mode, payload, twice, local }
+        for change in [Change.time, .mode, .payload, .twice, .local] {
             let job = JobContext(outputOperations: .init(isSMB: { _ in change != .local }))
             let stage = try StagedOutput(target: target, prefix: "copy", required: archive.fileSize, context: job)
             try stage.handle.write(contentsOf: original)
@@ -172,7 +172,9 @@ extension NUPCoreTests {
                         try writer.write(contentsOf: Data([original[Int(offset)] ^ 1]))
                         try writer.close()
                     }
-                    if reads == 1 || change == .twice {
+                    if reads == 1 && change == .mode {
+                        try fm.setAttributes([.posixPermissions: 0o777], ofItemAtPath: stage.url.path)
+                    } else if reads == 1 || change == .twice {
                         // Backdating before birth also moves the creation time on APFS.
                         // Simulate SMB publishing a later modification time only.
                         let time = Date().addingTimeInterval(Double(reads) * 10)
@@ -181,7 +183,7 @@ extension NUPCoreTests {
                     return SHA256.hash(data: data)
                 }
             }
-            if change == .time {
+            if change == .time || change == .mode {
                 let verified = try check()
                 XCTAssertEqual(verified.revision, try FileRevision(at: stage.url))
             } else {
@@ -266,6 +268,75 @@ extension NUPCoreTests {
 
     func testLibraryCopyRoundTrip() throws { try checkLibraryRoundTrip(nil) }
 
+    func testDelayedLibrarySelectionOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-library-refresh-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let target = root.appendingPathComponent("empty", isDirectory: true)
+        try fm.createDirectory(at: target, withIntermediateDirectories: false)
+        let local = try packed(options: .init(name: "Refresh", publisher: "Studio", displayVersion: "1.0"))
+        let bytes = try Data(contentsOf: local.url)
+        let url = folder.appendingPathComponent("game.nup")
+        try Data().write(to: url, options: .withoutOverwriting)
+        _ = try LibraryScanner.scan(folder)
+        // Closing a writer before a second reader on SSD12 can defer both
+        // timestamps until after the library selection has already been made.
+        let output = try regularFile(url, writable: true)
+        Thread.sleep(forTimeInterval: 0.25)
+        try output.write(contentsOf: bytes)
+        try output.synchronize()
+        let reader = try regularFile(url)
+        XCTAssertEqual(try readExactly(reader, 128), local.header)
+        try output.close()
+        try reader.close()
+        let archive = try NUPArchive(url: url)
+        XCTAssertNotNil(archive.revision.smbContentID)
+        let entry = LibraryEntry(url: url, relativePath: url.lastPathComponent, revision: archive.revision)
+        var catalog = LibrarySnapshot(folder: folder, entries: [entry], warnings: [])
+        catalog.additionalFolders = [target]
+        let item = try LibraryMetadataReader.read(url, context: JobContext()).item
+        let copy = try plan(catalog, item)
+        let queue = ConversionSource(entry, cached: item)
+        let naming = try LibraryNaming.prepare([entry], catalog: catalog, protected: [], context: JobContext())
+        try archive.verify(deep: true, context: JobContext())
+        let db = IntegrityHistory(url: root.appendingPathComponent("checks.sqlite"))
+        let stamp = IntegrityHistory.Stamp(date: Date(), revision: archive.revision,
+                                           header: archive.header, files: archive.files.count)
+        XCTAssertTrue(db.save(stamp, for: url))
+        Thread.sleep(forTimeInterval: 4.2)
+        let current = try FileRevision(at: url)
+        print("SMB library selection refreshed:", current != archive.revision)
+        XCTAssertTrue(try stamp.matches(url))
+        let checked = LibraryIntegrity.check([entry], history: db, context: JobContext())
+        XCTAssertTrue(checked.items.first?.state == .passed || checked.items.first?.state == .skipped)
+        XCTAssertEqual(db.last(url)?.revision, current)
+        XCTAssertEqual(LibraryIntegrity.check([entry], history: db, context: JobContext()).items.first?.state, .skipped)
+        try queue.validate()
+        try ConversionSource(entry).validate()
+        if current != queue.revision { XCTAssertThrowsError(try queue.validate(deleteOriginals: true)) }
+        let converted = root.appendingPathComponent("converted.nup")
+        let result = BatchConversion.run([.init(source: queue, destination: converted)], options: .init(codec: .raw),
+                                         context: JobContext())
+        XCTAssertEqual(result.errorCount, 0, result.items.first?.error ?? "")
+        try NUPArchive(url: converted).verify(deep: true, context: JobContext())
+        let report = try copy.run(context: JobContext())
+        XCTAssertEqual(report.outcome, .success, report.failures.joined(separator: "\n"))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(report.copied.first?.url)), bytes)
+        let renamed = LibraryNaming.apply(naming.rows(template: "{title}"), context: JobContext())
+        let next = try XCTUnwrap(renamed.changes[url], renamed.rows.first?.reason ?? "")
+        XCTAssertNotNil(renamed.records.first?.revision.smbContentID)
+        let history = LibraryNaming.Batch(id: UUID(), date: Date(), records: renamed.records)
+        let undo = try LibraryNaming.prepareUndo(history, catalog: LibraryScanner.scan(folder),
+                                                 protected: [], context: JobContext())
+        let restored = LibraryNaming.apply(undo.rows(template: ""), context: JobContext())
+        XCTAssertEqual(restored.changes[next], url, restored.rows.first?.reason ?? "")
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+    }
+
     func testLibraryCopyRoundTripOnRequestedSMBFolder() throws {
         guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
             throw XCTSkip("Set NUP_STUDIO_SMB_TEST_FOLDER for the two-way copy test.")
@@ -274,6 +345,48 @@ extension NUPCoreTests {
         try fm.createDirectory(at: target, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: target) }
         try checkLibraryRoundTrip(target)
+    }
+
+    func testLibraryCopyPreflightRefreshOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let target = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-inventory-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: target, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: target) }
+        let (catalog, source) = try copyFixture(target: target)
+        let entry = try XCTUnwrap(catalog.entries.first)
+        let existing = target.appendingPathComponent("unrelated.nup")
+        let local = root.appendingPathComponent("unrelated.nup")
+        try write("unrelated/romfs/file", Data(repeating: 4, count: 8192))
+        try NUPWriter.pack(source: root.appendingPathComponent("unrelated"), destination: local,
+                           options: .init(titleID: "0400123456789000", name: "Unrelated"), context: JobContext())
+        let bytes = try Data(contentsOf: local)
+        try bytes.write(to: existing, options: .withoutOverwriting)
+        // Save the comparison before an SMB enumeration refreshes the mode.
+        let other = try LibraryMetadataReader.read(existing, context: JobContext()).item
+        let revision = try XCTUnwrap(other.revision)
+        XCTAssertNotNil(revision.smbContentID)
+        let inventory = catalog.addingCopies([.init(url: existing, relativePath: existing.lastPathComponent, revision: revision)])
+        let comparison = LibraryComparison(snapshot: inventory, metadata: [entry.url: source, existing: other],
+                                           source: catalog.folder, destination: target)
+        let plan = try XCTUnwrap(LibraryCopy(comparison, selection: [entry.url]))
+        let report = try plan.run(context: JobContext())
+        XCTAssertEqual(report.outcome, .success, report.failures.joined(separator: "\n"))
+        XCTAssertEqual(try Data(contentsOf: existing), bytes)
+        let output = target.appendingPathComponent(entry.name, isDirectory: false)
+        XCTAssertEqual(report.copied.first?.url, output)
+        try fm.removeItem(at: output)
+        // Change just a metadata byte. The size and TOC hash stay the same.
+        var changed = bytes
+        let range = try XCTUnwrap(changed.range(of: Data("Unrelated".utf8)))
+        changed[range.lowerBound] ^= 1
+        try changed.write(to: existing)
+        _ = try LibraryScanner.scan(target)
+        XCTAssertThrowsError(try plan.run(context: JobContext()))
+        XCTAssertFalse(fm.fileExists(atPath: output.path))
+        XCTAssertEqual(try Data(contentsOf: existing), changed)
     }
 }
 

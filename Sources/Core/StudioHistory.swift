@@ -53,7 +53,8 @@ struct StudioHistory: Sendable {
         }
 
         func matches(_ archive: NUPArchive) -> Bool {
-            (archive.revision == revision || archive.revision.differsOnlyInChangeTime(from: revision)) &&
+            (archive.revision == revision || archive.revision.differsOnlyInChangeTime(from: revision) ||
+                archive.revision.matchesSMBArchive(revision)) &&
             header == archive.header && digest == Self.fingerprint(archive)
         }
     }
@@ -223,6 +224,10 @@ struct StudioHistory: Sendable {
         let updated = try current.applyEdits(.init(metadata: saved.metadata), context: context, recordHistory: false) { revision in
             let fresh = try NUPArchive(url: current.url, context: context, recoverPendingMetadata: false)
             try require(revision == fresh.revision && saved.matches(fresh), stale)
+            if current.revision == fresh.revision && saved.revision != revision && fresh.revision.matchesSMBArchive(saved.revision) {
+                let verified = try saved.revision.revalidated(at: current.url, context: context)
+                try require(verified == revision, stale)
+            }
         }
         edited(current, updated, files: false, kind: .restored)
         return updated

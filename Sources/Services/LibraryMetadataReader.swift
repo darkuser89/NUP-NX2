@@ -9,9 +9,8 @@ enum LibraryMetadataReader {
         let archive = try NUPArchive(url: url, context: context, recoverPendingMetadata: false, validation: .browsing)
         try context.check()
         var result = metadata(from: archive.packages, compression: archive.compression)
-        result.item.revision = archive.revision
+        result.item.revision = try archive.revision.revalidated(at: url, context: context, verifyPayload: false)
         result.item.archiveHeader = archive.header
-        try archive.revision.requireCurrent(at: url)
         return result
     }
 

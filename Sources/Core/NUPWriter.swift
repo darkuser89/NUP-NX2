@@ -145,7 +145,7 @@ enum NUPWriter {
         try require(result.packages.count == records.count && result.files.count == files.count &&
                     zip(records, result.packages).allSatisfy { $0.metadata == $1.metadata },
                     L10n.text("Die Ausgabe stimmt nicht mit den geprüften Daten überein."))
-        _ = try ArchiveInspection.verifyFiles(in: result, input: output, context: context, creating: true)
+        _ = try ArchiveInspection.verifyFiles(in: result, input: output, context: context, creating: writer)
         let published = try writer.publish(result, context: context)
         try? context.report(1, .localized("Container erstellt."))
         return published

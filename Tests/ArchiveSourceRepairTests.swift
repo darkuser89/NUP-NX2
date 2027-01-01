@@ -389,6 +389,116 @@ extension NUPCoreTests {
                        ["damaged.nup", "donor.nup", "new.nup"])
     }
 
+    func testSMBOutputRefreshValidatesMarkerTOCMetadataAndPayload() throws {
+        let source = try packed(options: .init(name: "Sample", codec: .raw))
+        let original = try Data(contentsOf: source.url)
+        let payload = try XCTUnwrap(source.files.first { $0.size > 0 }).offset
+        let metadata = try XCTUnwrap(source.packages.first { $0.metaSize > 8 }).metaOffset + 8
+        let job = JobContext(outputOperations: .init(isSMB: { _ in true }))
+        let tickets = OutputRecovery(directory: root.appendingPathComponent("refresh-tickets", isDirectory: true))
+        let offsets: [UInt64?] = [nil, 0, 128, metadata, payload]
+        for offset in offsets {
+            let target = root.appendingPathComponent("refresh-\(UUID()).nup")
+            let writer = try NUPOutput(target: target, publication: .direct, recovery: tickets)
+            defer { writer.close() }
+            try writer.output.write(contentsOf: original.dropFirst(128))
+            let result = try writer.preview(header: source.header, toc: source.toc, context: job)
+            _ = try ArchiveInspection.verifyFiles(in: result, input: writer.output, context: job, creating: writer)
+            if let offset {
+                let other = try regularFile(target, writable: true)
+                let byte = try readRange(other, offset: offset, count: 1)
+                try other.seek(toOffset: offset)
+                try other.write(contentsOf: Data([byte[0] ^ 1]))
+                try other.synchronize()
+                try other.close()
+            }
+            // Trigger the slow path deterministically even with a local test volume.
+            try fm.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: target.path)
+            XCTAssertNotEqual(try FileRevision(at: target), result.revision)
+            if offset == nil {
+                var rechecked = false
+                let published = try writer.publish(result, context: job, recheck: { rechecked = true })
+                XCTAssertTrue(rechecked)
+                try published.verify(deep: true, context: job)
+                XCTAssertEqual(try Data(contentsOf: target), original)
+            } else {
+                XCTAssertThrowsError(try writer.publish(result, context: job))
+                XCTAssertNil(try? NUPArchive(url: target, recoverPendingMetadata: false))
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: source.url), original)
+    }
+
+    func testDelayedOutputPublicationOnRequestedSMBFolder() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path).appendingPathComponent(".output-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        XCTAssertEqual(try ConversionPublication.mode(in: folder), .direct)
+        // Pause once at the first readback, past the SMB attributes cache.
+        func slowCheck() -> JobContext {
+            JobContext { fraction, message in
+                if fraction == 0.85 && message.text(in: .de).hasPrefix("Prüfe Ausgabe 1/") {
+                    Thread.sleep(forTimeInterval: 4.2)
+                }
+            }
+        }
+        // Use different files. Truncating a duplicate extent can itself
+        // refresh the server's mode before verification even begins.
+        try write("unique/base/romfs/a", Data(repeating: 1, count: 512 * 1024))
+        try write("unique/base/romfs/b", Data(repeating: 2, count: 512 * 1024))
+        let packed = try NUPWriter.packVerified(source: root.appendingPathComponent("unique"),
+            destination: folder.appendingPathComponent("new.nup"), options: .init(), context: slowCheck())
+        try packed.verify(deep: true, context: JobContext())
+        let (report, good) = try repairPair()
+        let original = try Data(contentsOf: report.url), donor = try Data(contentsOf: good.url)
+        let converted = try good.converted(to: folder.appendingPathComponent("converted.nup"),
+            options: .init(), context: JobContext(), willPublish: { _ in Thread.sleep(forTimeInterval: 4.2) })
+        try converted.verify(deep: true, context: JobContext())
+        let plan = try ArchiveSourceRepair.prepare(report, donorURL: good.url, context: JobContext())
+        let restored = try plan.save(report, to: folder.appendingPathComponent("restored.nup"), context: slowCheck())
+        try restored.verify(deep: true, context: JobContext())
+        XCTAssertEqual(try Data(contentsOf: report.url), original)
+        XCTAssertEqual(try Data(contentsOf: good.url), donor)
+    }
+
+    func testSourceRepairRechecksBothSMBInputsAfterScan() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path).appendingPathComponent(".repair-inputs-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let (local, good) = try repairPair()
+        let damaged = try Data(contentsOf: local.url), healthy = try Data(contentsOf: good.url)
+        for variant in ["unchanged", "newDamage", "brokenDonor"] {
+            let input = folder.appendingPathComponent("source-\(variant).nup")
+            let donor = folder.appendingPathComponent("donor-\(variant).nup")
+            let target = root.appendingPathComponent("recovered-\(variant).nup")
+            try damaged.write(to: input, options: .withoutOverwriting)
+            try healthy.write(to: donor, options: .withoutOverwriting)
+            let report = try ArchiveInspection.inspect(input, deep: true)
+            XCTAssertNotNil(report.source?.revision.smbContentID)
+            let plan = try ArchiveSourceRepair.prepare(report, donorURL: donor, context: JobContext())
+            XCTAssertTrue(plan.complete)
+            _ = try LibraryScanner.scan(folder)
+            if variant == "unchanged" {
+                XCTAssertTrue(try ArchiveSourceRepair.prepare(report, donorURL: donor, context: JobContext()).complete)
+                let output = try plan.save(report, to: target, context: JobContext())
+                try output.verify(deep: true, context: JobContext())
+                XCTAssertEqual(try Data(contentsOf: input), damaged)
+                XCTAssertEqual(try Data(contentsOf: donor), healthy)
+            } else {
+                if variant == "newDamage" { try damagePayload(NUPArchive(url: input), "update") }
+                else { try damagePayload(NUPArchive(url: donor), "raw.bin") }
+                XCTAssertThrowsError(try plan.save(report, to: target, context: JobContext()))
+                XCTAssertFalse(try destinationExists(target))
+            }
+        }
+    }
+
     func testSourceRepairRequiresFullCheckAndValidTOC() throws {
         let (report, donor) = try repairPair()
         let shallow = try ArchiveInspection.inspect(report.url, deep: false)

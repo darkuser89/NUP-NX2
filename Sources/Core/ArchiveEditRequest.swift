@@ -56,7 +56,7 @@ struct StagedEditCopy {
         let changed = L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen.")
         try require(archive.url == stage.url && current.device == prior.device && current.inode == prior.inode &&
                     current.size == prior.size && (current.permissions == prior.permissions ||
-                        current.isSMBModeRefresh(from: prior, handle: writer)), changed)
+                        (current.permissions == 0o777 && prior.permissions == 0o600 && FileRevision.isSMB(writer.fileDescriptor))), changed)
         try stage.validate()
         try current.requireCurrent(at: stage.url)
         guard current != prior else { return current }
@@ -76,7 +76,8 @@ extension NUPArchive {
     /// A document-open event can change ctime without changing the NUP.
     /// The TOC digest does not cover the contents of the metadata blocks.
     func matchesMetadataSnapshot(_ other: NUPArchive) -> Bool {
-        (revision == other.revision || revision.differsOnlyInChangeTime(from: other.revision)) &&
+        (revision == other.revision || revision.differsOnlyInChangeTime(from: other.revision) ||
+            revision.matchesSMBArchive(other.revision)) &&
         matchesMetadataContents(other)
     }
 
@@ -92,7 +93,13 @@ extension NUPArchive {
     func metadataSaveRevision(file: FileHandle, context: JobContext) throws -> FileRevision {
         let current = try FileRevision(handle: file)
         try current.requireCurrent(at: url)
-        if current == revision { return current }
+        if current == revision { return revision }
+        if revision.smbContentID != nil && current.isSMBRefreshCandidate(from: revision) {
+            let validated = try revision.revalidated(at: url, context: context)
+            try require(try FileRevision(handle: file) == validated,
+                        L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst."))
+            return validated
+        }
         let conflict = L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst.")
         try require(current.differsOnlyInChangeTime(from: revision) ||
                     current.isSMBModeRefresh(from: revision, handle: file), conflict)
@@ -111,7 +118,9 @@ extension NUPArchive {
         let input = try regularFile(url)
         defer { try? input.close() }
         let source = try request.files.isEmpty && !request.metadata.isEmpty
-            ? metadataSaveRevision(file: input, context: context) : revision
+            ? metadataSaveRevision(file: input, context: context) : revision.revalidated(at: url, context: context)
+        try require(try FileRevision(handle: input) == source,
+                    L10n.text("Die Originaldatei wurde inzwischen verändert. Bitte erneut öffnen, bevor du speicherst."))
         try source.requireCurrent(at: url)
         for (source, revision) in request.sourceRevisions { try revision.requireCurrent(at: source) }
         try context.check()
@@ -122,15 +131,17 @@ extension NUPArchive {
         let smb = context.outputOperations.isSMB(stage.handle.fileDescriptor)
         let digest = try StreamCodec.transfer(input, output: stage.handle, hash: smb, context: context)
         try stage.finishWriting()
-        try source.requireCurrent(at: url)
+        let copiedSource = try source.revalidated(at: url, context: context)
         let copy = try NUPArchive(url: stage.url, context: context, recoverPendingMetadata: false)
         try stage.validate()
         let proof = digest.map { StagedEditCopy(stage: stage, name: destination.lastPathComponent, digest: $0) }
         let updated = try copy.commitEdits(request, context: context, validateLocked: nil, stagedCopy: proof)
+        let checkedSource = try copiedSource.revalidated(at: url, context: context)
+        let checkedCopy = try updated.revision.revalidated(at: stage.url, context: context)
         try stage.publish {
             try ArchiveContentJournal.requireNoPendingChanges(at: destination)
-            try source.requireCurrent(at: url)
-            try updated.revision.requireCurrent(at: stage.url)
+            try checkedSource.requireCurrent(at: url)
+            try checkedCopy.requireCurrent(at: stage.url)
         }
         // The destination is already published. A late cancellation cannot undo it.
         return try NUPArchive(url: destination, recoverPendingMetadata: false)

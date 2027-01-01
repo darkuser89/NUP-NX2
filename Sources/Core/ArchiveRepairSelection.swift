@@ -38,7 +38,9 @@ extension ArchiveRepairReport {
 
     func selectedLayout(_ selection: Set<ArchiveRepairTarget>, context: JobContext = JobContext()) throws -> ArchiveRepairLayout {
         try require(metadataRepairs.isEmpty && canRepair && !selection.isEmpty && selection.isSubset(of: repairTargets), L10n.text("Bitte sicher reparierbare Befunde auswählen."))
-        guard let source else { throw NUPError(L10n.text("Reparaturvorschau fehlt.")) }
+        guard let source = try source?.refreshedSMBSource(context: context) else {
+            throw NUPError(L10n.text("Reparaturvorschau fehlt."))
+        }
         if let layoutPlan {
             try require(selection == [.layout], L10n.text("Containeraufbau muss als vollständige Korrektur ausgewählt werden."))
             try source.revision.requireCurrent(at: url)

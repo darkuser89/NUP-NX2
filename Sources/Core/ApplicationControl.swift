@@ -94,6 +94,7 @@ struct ApplicationControl: Sendable {
 
     static func read(from archive: NUPArchive, package: Int, context: JobContext) throws -> (ApplicationControl, String) {
         try context.check()
+        let archive = try archive.refreshedSMBSource(context: context)
         try require(archive.packages.indices.contains(package), L10n.text("Paket existiert nicht."))
         let input = try regularFile(archive.url)
         defer { try? input.close() }

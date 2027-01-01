@@ -27,9 +27,23 @@ enum ArchiveInspection {
         var report = try ArchiveDiagnosis.inspect(url, context: deep ? JobContext(parent: context) : context)
         report.deepInspection = deep
         guard deep, let source = report.source else { return report }
-        let input = try regularFile(url)
-        defer { try? input.close() }
-        let check = try verifyFiles(in: source, input: input, context: context)
+        func inspectContents(_ archive: NUPArchive) throws -> ArchiveFileCheck {
+            let input = try regularFile(url)
+            defer { try? input.close() }
+            return try verifyFiles(in: archive, input: input, context: context)
+        }
+        let check: ArchiveFileCheck
+        do {
+            check = try inspectContents(source)
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            // Never attribute a partially completed check to a newer revision.
+            // Start over once only for a proven SMB attribute refresh.
+            let refreshed = try source.refreshedSMBSource(context: context)
+            guard refreshed.revision != source.revision else { throw error }
+            check = try inspectContents(refreshed)
+            report.source = refreshed
+        }
         report.fileCheck = check
         try context.report(1, .localized("\(String(describing: check.checked)) Dateien geprüft · \(String(describing: check.failed)) Dateifehler."))
         if LibraryIntegrity.stamp(report) != nil {
@@ -42,9 +56,18 @@ enum ArchiveInspection {
     /// On SMB the real header is still withheld, so reopening the name as a
     /// public archive would both fail and defeat the publication barrier.
     static func verifyFiles(in source: NUPArchive, input: FileHandle, context: JobContext,
-                            creating: Bool = false) throws -> ArchiveFileCheck {
+                            creating writer: NUPOutput? = nil) throws -> ArchiveFileCheck {
         let url = source.url
-        try require(FileRevision(handle: input) == source.revision, L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))
+        let creating = writer != nil
+        func validateFile() throws {
+            if let writer {
+                try writer.checkPreview(source, input: input, context: context)
+            } else {
+                try source.revision.requireCurrent(at: url)
+                try require(FileRevision(handle: input) == source.revision, L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))
+            }
+        }
+        try validateFile()
         var check = ArchiveFileCheck()
         // validateRegions guarantees equal stored size, codec, logical size and
         // SHA-256 for shared offsets. Never reuse failures or empty-file hashes.
@@ -94,8 +117,7 @@ enum ArchiveInspection {
             check.checked += 1
             completed += Double(max(1, file.size))
         }
-        try source.revision.requireCurrent(at: url)
-        try require(FileRevision(handle: input) == source.revision, L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))
+        try validateFile()
         try context.check()
         return check
     }

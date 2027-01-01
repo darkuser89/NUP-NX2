@@ -7,23 +7,47 @@ import SQLite3
 final class IntegrityHistory {
     struct Stamp: Codable, Sendable {
         /// Last successful check, including when the latest check failed.
-        let date: Date?
-        let revision: FileRevision
+        var date: Date?
+        var revision: FileRevision
         let header: Data
         let files: Int
         var valid = true
         var failedFiles: Int?
         var repairable: Bool?
 
+        // The view may reuse a mode-only correction without touching the NAS.
+        // A changed clock still requires a complete verification of the bytes.
+        func covers(_ current: FileRevision) -> Bool {
+            if let expected = revision.smbContentID, let observed = current.smbContentID, expected != observed { return false }
+            return revision == current || (current.matchesSMBArchive(revision) &&
+                current.modifiedSeconds == revision.modifiedSeconds &&
+                current.modifiedNanoseconds == revision.modifiedNanoseconds)
+        }
+
         func matches(_ url: URL) throws -> Bool {
-            guard valid, date != nil, failedFiles == nil, repairable != true, files >= 0, header.count == 128,
-                  try FileRevision(at: url) == revision else { return false }
+            try validatedRevision(at: url, context: JobContext()) != nil
+        }
+
+        func validatedRevision(at url: URL, context: JobContext) throws -> FileRevision? {
+            guard valid, date != nil, failedFiles == nil, repairable != true, files >= 0, header.count == 128 else { return nil }
+            let observed = try FileRevision(at: url)
             try ArchiveRepairJournal.requireNoPendingChanges(at: url)
+            var current = revision
+            if observed != revision {
+                guard revision.smbContentID != nil, observed.isSMBRefreshCandidate(from: revision) else { return nil }
+                do {
+                    let changedTime = observed.modifiedSeconds != revision.modifiedSeconds ||
+                        observed.modifiedNanoseconds != revision.modifiedNanoseconds
+                    current = try revision.revalidated(at: url, context: context, verifyPayload: changedTime)
+                    guard current == observed else { return nil }
+                } catch is CancellationError { throw CancellationError() }
+                catch { return nil } // Run the regular inspection to report the actual issue.
+            }
             let input = try regularFile(url)
             defer { try? input.close() }
-            guard try FileRevision(handle: input) == revision, try readExactly(input, 128) == header else { return false }
-            try revision.requireCurrent(at: url)
-            return true
+            guard try FileRevision(handle: input) == current, try readExactly(input, 128) == header else { return nil }
+            try current.requireCurrent(at: url)
+            return current
         }
     }
 
@@ -222,9 +246,19 @@ struct LibraryIntegrity: Identifiable, Sendable {
                                             details: [L10n.text("Bibliothek offline. Verbinde das Laufwerk und lies die Bibliothek erneut ein.")]))
                     continue
                 }
-                if !force, let previous, try previous.matches(entry.url) {
+                if !force, var previous, let current = try previous.validatedRevision(at: entry.url, context: context) {
                     try context.check()
-                    batch.items.append(Item(entry: entry, state: .skipped, lastSuccess: previous.date))
+                    let skipped = previous.covers(current)
+                    var details = [String]()
+                    if current != previous.revision {
+                        previous.revision = current
+                        if !skipped { previous.date = Date() }
+                        if !history.save(previous, for: entry.url) {
+                            details.append(L10n.text("Das Prüfdatum konnte nicht gespeichert werden."))
+                        }
+                    }
+                    batch.items.append(Item(entry: entry, state: skipped ? .skipped : .passed, lastSuccess: previous.date,
+                                            checked: skipped ? 0 : previous.files, details: details))
                     continue
                 }
                 let job = JobContext(parent: context) { fraction, _ in

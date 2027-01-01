@@ -92,8 +92,13 @@ extension LibraryNaming {
                 try require(known.contains(change.after) && catalog.root(containing: change.before) != nil,
                             L10n.text("Datei fehlt in der aktuellen Bibliothek."))
                 try validate(row, locked: locked)
-                try change.revision.requireCurrent(at: change.after)
-            } catch { row.destination = nil; row.reason = error.localizedDescription }
+                let current = try change.revision.revalidated(at: change.after, context: context)
+                if current != change.revision {
+                    row = Row(source: Source(url: change.after, revision: current, values: nil, problem: nil),
+                              destination: change.before, folder: change.folder)
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch { row.destination = nil; row.reason = error.localizedDescription }
             rows.append(row)
         }
         return Plan(sources: rows.map(\.source), existing: [], proposed: rows, undoID: batch.id)

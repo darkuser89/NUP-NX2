@@ -334,6 +334,26 @@ extension NUPCoreTests {
         try c.revision?.requireCurrent(at: c.id)
     }
 
+    func testBatchStaleLocalDateStillRejectsReadOnlyAndDeletingTasks() throws {
+        let queued = try batchSource("dated")
+        let url = queued.id
+        let contents = try Data(contentsOf: url)
+        let date = try XCTUnwrap(queued.entry.modified).addingTimeInterval(5)
+        try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        for selection in [queued, ConversionSource(queued.entry)] {
+            XCTAssertThrowsError(try selection.validate())
+            XCTAssertThrowsError(try selection.validate(deleteOriginals: true))
+            let task = ConversionTask(source: selection, destination: root.appendingPathComponent("result.nup"))
+            for delete in [false, true] {
+                let report = BatchConversion.run([task], options: .init(), deleteOriginals: delete, context: JobContext())
+                XCTAssertEqual(report.errorCount, 1)
+                XCTAssertTrue(report.deleted.isEmpty)
+                XCTAssertFalse(fm.fileExists(atPath: task.destination.path))
+                XCTAssertEqual(try Data(contentsOf: url), contents)
+            }
+        }
+    }
+
     func testBatchCancelDuringVerificationKeepsCurrentAndRemainingOriginals() throws {
         final class Cancellation: @unchecked Sendable { weak var context: JobContext? }
         let options = ArchiveConversionOptions()
@@ -635,5 +655,36 @@ extension NUPCoreTests {
         XCTAssertTrue(report.deleted.isEmpty)
         try source.validate()
         try NUPArchive(url: task.destination).verify(deep: true, context: JobContext())
+    }
+}
+
+extension NUPCoreTests {
+    func testSMBSourceRefreshDuringConversion() throws {
+        guard let path = ProcessInfo.processInfo.environment["NUP_STUDIO_SMB_TEST_FOLDER"] else {
+            throw XCTSkip("NUP_STUDIO_SMB_TEST_FOLDER")
+        }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(".nup-active-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let local = try packed()
+        let bytes = try Data(contentsOf: local.url)
+        let url = folder.appendingPathComponent("active.nup")
+        try bytes.write(to: url, options: .withoutOverwriting)
+        let input = try NUPArchive(url: url)
+        let job = JobContext { fraction, message in
+            if fraction == 0 && message.text(in: .de).hasPrefix("Konvertiere 1/") {
+                do {
+                    _ = try LibraryScanner.scan(folder)
+                    Thread.sleep(forTimeInterval: 4.2)
+                    print("SMB attribute change during conversion:", try FileRevision(at: url) != input.revision)
+                } catch { XCTFail(error.localizedDescription) }
+            }
+        }
+        let result = try input.converted(to: root.appendingPathComponent("active-raw.nup"),
+                                         options: .init(codec: .raw), context: job)
+        try result.verify(deep: true, context: JobContext())
+        XCTAssertEqual(result.packages.map(\.metadata), input.packages.map(\.metadata))
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
     }
 }

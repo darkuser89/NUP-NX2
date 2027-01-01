@@ -91,8 +91,9 @@ extension WorkspaceStore {
                 let current = retry ? try NUPArchive(url: source.url, context: context, recoverPendingMetadata: false, validation: .browsing) : source
                 try require(current.header == source.header && current.toc == source.toc &&
                             current.revision.size == source.revision.size &&
-                            current.revision.modifiedSeconds == source.revision.modifiedSeconds &&
-                            current.revision.modifiedNanoseconds == source.revision.modifiedNanoseconds,
+                            ((current.revision.modifiedSeconds == source.revision.modifiedSeconds &&
+                              current.revision.modifiedNanoseconds == source.revision.modifiedNanoseconds) ||
+                                current.revision.matchesSMBArchive(source.revision)),
                             L10n.text("Container wurde seit dem Öffnen verändert. Bitte erneut öffnen."))
                 return try current.converted(to: target, options: options, context: context)
             }

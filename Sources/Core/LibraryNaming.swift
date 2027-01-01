@@ -138,12 +138,18 @@ enum LibraryNaming {
     static func apply(_ rows: [Row], context: JobContext) -> Report {
         var report = Report(rows: rows)
         for (i, row) in rows.enumerated() {
-            guard let dest = row.destination, let revision = row.source.revision else { continue }
+            guard let dest = row.destination, let selected = row.source.revision else { continue }
             do {
                 try context.report(Double(i) / Double(rows.count), .verbatim(row.id.lastPathComponent))
                 try validate(row)
-                try revision.requireCurrent(at: row.id)
                 try context.check()
+                let revision = try selected.revalidated(at: row.id, context: context)
+                if revision != selected {
+                    // A full SMB recheck can take a while. Reconfirm the folder
+                    // contents, destination and journal right before the move.
+                    try validate(row)
+                    try revision.requireCurrent(at: row.id)
+                }
                 // Never use a copy/delete fallback or overwrite an existing name.
                 guard let target = row.to else { continue }
                 let recorded: FileRevision?
@@ -157,7 +163,9 @@ enum LibraryNaming {
                 }
                 report.changes[row.id] = dest
                 report.rows[i].renamed = true
-                report.records.append(Record(before: row.id, after: dest, folder: row.folder, revision: recorded ?? revision))
+                var forUndo = recorded ?? revision
+                forUndo.smbContentID = revision.smbContentID
+                report.records.append(Record(before: row.id, after: dest, folder: row.folder, revision: forUndo))
             } catch is CancellationError { report.cancelled = true; break }
             catch { report.rows[i].reason = error.localizedDescription }
         }

@@ -83,7 +83,8 @@ enum ArchiveDiagnosis {
     }
 
     static func inspectTitleIDs(_ archive: NUPArchive, context: JobContext) throws -> ArchiveRepairReport {
-        try inspectPackages(ArchiveRepairReport(url: archive.url, originalError: nil, scope: .titleIDs, source: archive),
+        let archive = try archive.refreshedSMBSource(context: context)
+        return try inspectPackages(ArchiveRepairReport(url: archive.url, originalError: nil, scope: .titleIDs, source: archive),
                             context: context)
     }
 
@@ -91,6 +92,7 @@ enum ArchiveDiagnosis {
     /// package payloads or starts a repair.
     static func metadataOnOpen(_ archive: NUPArchive, context: JobContext) throws -> ArchiveRepairReport? {
         guard archive.permitsEditing else { return nil }
+        let archive = try archive.refreshedSMBSource(context: context)
         let sources = try ArchiveApplicationSource.index(in: archive, context: context)
         let legacy = archive.packages.contains(where: ArchiveMetadataEvidence.isCandidate)
         guard legacy || !sources.isEmpty || archive.packages.contains(where: { $0.metadata[2]?.count == ApplicationControl.size })

@@ -180,7 +180,8 @@ enum LibraryDuplicateCheck {
                                completed: Double, total: Double) throws {
         let url = candidate.entry.url
         let archive = try read(url, context: context)
-        try require(try archive.revision == candidate.revision && manifest(archive, context: context) == key,
+        try require(try (archive.revision == candidate.revision || archive.revision.matchesSMBArchive(candidate.revision))
+                    && manifest(archive, context: context) == key,
                     L10n.text("Die NUP wurde während der Prüfung verändert. Bitte erneut prüfen."))
         try verifyPayload(archive, context: context) { fraction in
             let progress = completed + fraction * candidate.bytes

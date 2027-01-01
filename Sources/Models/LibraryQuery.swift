@@ -108,7 +108,7 @@ struct LibraryCheckIndex: Sendable {
     func status(_ entry: LibraryEntry, _ item: LibraryItemMetadata?) -> LibraryCondition? {
         guard !entry.isOffline, let item, item.notice == nil, let revision = item.revision,
               let header = item.archiveHeader else { return nil }
-        guard let stamp = stamps[entry.url], stamp.revision == revision, stamp.header == header,
+        guard let stamp = stamps[entry.url], stamp.covers(revision), stamp.header == header,
               header.count == 128, stamp.files >= 0 else { return .unchecked }
         if stamp.valid, stamp.date != nil, stamp.failedFiles == nil, stamp.repairable != true { return .verified }
         if !stamp.valid, stamp.repairable == true, stamp.failedFiles == nil { return .repairable }

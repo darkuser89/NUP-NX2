@@ -12,7 +12,7 @@ enum ArchiveRepair {
         }
         guard source.hasCanonicalLayout, !source.orderRepairs.isEmpty || !source.hasCanonicalUUID else { return source }
         do {
-            return try correctOnce(source, context: context)
+            return try correctOnce(source.refreshedSMBSource(context: context, verifyPayload: true), context: context)
         } catch is CancellationError { throw CancellationError() }
         catch {
             // macOS can update extended attributes while the Open panel hands
@@ -92,6 +92,10 @@ enum ArchiveRepair {
         let selected = selection ?? report.repairTargets
         if !report.metadataRepairs.isEmpty {
             let current = try NUPArchive(url: report.url, context: context, recoverPendingMetadata: false)
+            if current.revision != source.revision && current.revision.matchesSMBArchive(source.revision) {
+                let verified = try source.revision.revalidated(at: report.url, context: context)
+                try require(verified == current.revision, L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
+            }
             let changes = try report.selectedMetadata(selected, current: current)
             // The editor owns the write lock and the undo journal. Reproduce
             // the evidence under that same lock before touching any bytes.
@@ -106,7 +110,10 @@ enum ArchiveRepair {
         let file = try regularFile(report.url, writable: true); defer { try? file.close() }
         try MetadataTransaction.lock(file)
         try ArchiveRepairJournal.requireNoPendingChanges(at: report.url)
-        try source.revision.requireCurrent(at: report.url)
+        let baseline = try source.revision.revalidated(at: report.url, context: context)
+        try require(try FileRevision(handle: file) == baseline,
+                    L10n.text("Die Reparaturvorschau ist veraltet. Bitte erneut prüfen."))
+        try baseline.requireCurrent(at: report.url)
         // Re-read the same scope under the write lock; never act on a stale preview.
         let fresh: ArchiveRepairReport
         switch report.scope {
@@ -122,13 +129,13 @@ enum ArchiveRepair {
                     fresh.proposed?.header == complete.header && fresh.proposed?.toc == complete.toc,
                     L10n.text("Die Belege haben sich seit der Vorschau geändert. Bitte erneut diagnostizieren."))
         let proposed = try fresh.selectedLayout(selected, context: context)
-        try context.check(); try source.revision.requireCurrent(at: report.url)
+        try context.check(); try baseline.requireCurrent(at: report.url)
         let journal = try ArchiveRepairJournal(source: source, layout: proposed)
         _ = try journal.layouts(url: report.url, file: file)
         let record = try journal.prepare(url: report.url)
         var mutated = false, committed = false
         do {
-            try context.check(); try source.revision.requireCurrent(at: report.url)
+            try context.check(); try baseline.requireCurrent(at: report.url)
             if !journal.entries.isEmpty { mutated = true; try journal.writeRecords(to: file) }
             try context.report(0.8, .localized("Reparaturdatensätze korrigiert …"), force: true)
             try context.check(); mutated = true; try journal.writeHeader(to: file)

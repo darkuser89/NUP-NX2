@@ -8,6 +8,13 @@ Fertige, von GitHub Actions gebaute App: **[Releases herunterladen](https://gith
 
 Die durchsuchbare Offline-Hilfe öffnest du über **Hilfe → NUP Studio-Hilfe** oder **⌘?**. Das Fragezeichen in der Metadatenprüfung erklärt die Ergebnisse direkt. Das Handbuch gibt es auch als Datei auf [Deutsch](Help/de.md), [Englisch](Help/en.md) und [Rumänisch](Help/ro.md).
 
+## Änderungen in v1.7.5 (Build 68)
+
+- **NAS und SMB** – Meldet das NAS für eine unveränderte NUP nachträglich andere Zeitstempel oder Dateirechte, prüft NUP Studio die Datei erneut. Das vermeidet Fehlalarme beim Konvertieren, Kopieren, Umbenennen und Bearbeiten.
+- **Entpacken und Reparieren** – Bei abweichenden Dateiattributen prüft die App vor der Freigabe die Identität und den Inhalt der Ausgabe. Das gilt auch für neu erstellte NUPs und Reparaturen mit einer zweiten NUP.
+- **Bibliothek und Metadaten** – Die App prüft bei verspäteten SMB-Aktualisierungen auch die Stapelauswahl, Cover, NACP-Daten, Metadatenfreigaben und gespeicherte Prüfergebnisse erneut.
+- **Originale schützen** – Geänderte Inhalte können auch bei gleicher Dateigröße erkannt werden. Beim Löschen von Originalen gelten weiterhin strenge Prüfungen. Bei großen NUPs kann das erneute Lesen etwas dauern.
+
 ## Änderungen in v1.7.4 (Build 67)
 
 - **NAS und SMB** – Beim Rückgängigmachen einer Umbenennung erkennt NUP Studio den eigenen leeren Zielordner auch nach einer verzögerten Aktualisierung der Dateizeiten. Beim Speichern einer bearbeiteten Kopie prüft die App bei abweichenden Zeitstempeln die gesamte Kopie per SHA-256. Das kann bei großen Dateien etwas dauern.
